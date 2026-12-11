@@ -82,7 +82,7 @@ jobs:
       - name: Synthesize (fails on any unsuppressed cdk-nag finding)
         working-directory: infra
         run: npx --yes aws-cdk@${{ env.CDK_CLI_VERSION }} synth --quiet
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cloudformation-template
           path: infra/cdk.out/HadesStarHub.template.json
