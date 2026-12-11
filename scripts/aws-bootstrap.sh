@@ -6,7 +6,8 @@
 #
 # It creates:
 #   1. A GitHub OIDC identity provider + "hshub-github-deploy" role that ONLY the
-#      main branch of <owner>/<repo> can assume (main only changes via reviewed PRs).
+#      main branch of <owner>/<repo> can assume, pinned to GitHub's immutable owner
+#      and repo IDs (main only changes via reviewed PRs).
 #      No access keys exist anywhere.
 #   2. The CDK bootstrap stack (S3 asset bucket + deploy roles) for this account/region.
 # The deploy role may only assume the CDK bootstrap roles; CloudFormation does the rest.
@@ -18,8 +19,24 @@ if [[ ! "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
   exit 1
 fi
 REGION="${AWS_REGION:-us-east-2}"
+OWNER="${REPO%%/*}"; NAME="${REPO##*/}"
+
+# GitHub's OIDC subject pins immutable IDs: repo:<owner>@<ownerId>/<repo>@<repoId>:ref:...
+# Trusting the IDs (not just names) means a deleted and re-created repo or account with
+# the same name can never assume the role. IDs come from GitHub's public API.
+if [[ -z "${GITHUB_REPO_IDS:-}" ]]; then
+  GITHUB_REPO_IDS="$(curl -fsSL "https://api.github.com/repos/$REPO" \
+    | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["owner"]["id"], r["id"], r["full_name"])')"
+fi
+read -r OWNER_ID REPO_ID FULL_NAME <<<"$GITHUB_REPO_IDS"
+if [[ ! "$OWNER_ID" =~ ^[0-9]+$ || ! "$REPO_ID" =~ ^[0-9]+$ ]]; then
+  echo "could not resolve GitHub IDs for $REPO (set GITHUB_REPO_IDS='<ownerId> <repoId>')" >&2
+  exit 1
+fi
+if [[ -n "${FULL_NAME:-}" ]]; then OWNER="${FULL_NAME%%/*}"; NAME="${FULL_NAME##*/}"; fi
+SUBJECT="repo:${OWNER}@${OWNER_ID}/${NAME}@${REPO_ID}:ref:refs/heads/main"
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
-echo "Account $ACCOUNT, region $REGION, repo $REPO"
+echo "Account $ACCOUNT, region $REGION, trusting OIDC subject $SUBJECT"
 
 TEMPLATE="$(mktemp)"
 trap 'rm -f "$TEMPLATE"' EXIT
@@ -27,8 +44,9 @@ cat > "$TEMPLATE" <<'YAML'
 AWSTemplateFormatVersion: "2010-09-09"
 Description: GitHub Actions OIDC deploy role for Hades' Star Hub
 Parameters:
-  Repo:
+  Subject:
     Type: String
+    AllowedPattern: "^repo:[A-Za-z0-9_.-]+@[0-9]+/[A-Za-z0-9_.-]+@[0-9]+:ref:refs/heads/main$"
   CreateProvider:
     Type: String
     AllowedValues: ["true", "false"]
@@ -62,7 +80,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub repo:${Repo}:ref:refs/heads/main
+                token.actions.githubusercontent.com:sub: !Ref Subject
       Policies:
         - PolicyName: assume-cdk-bootstrap-roles-only
           PolicyDocument:
@@ -89,7 +107,7 @@ fi
 
 aws cloudformation deploy --region "$REGION" --stack-name hshub-github-oidc \
   --template-file "$TEMPLATE" --capabilities CAPABILITY_NAMED_IAM \
-  --parameter-overrides "Repo=$REPO" "CreateProvider=$CREATE_PROVIDER" --no-fail-on-empty-changeset
+  --parameter-overrides "Subject=$SUBJECT" "CreateProvider=$CREATE_PROVIDER" --no-fail-on-empty-changeset
 
 # Bootstrap trusts its own account by default (passing --trust for it now requires
 # --cloudformation-execution-policies). Pinned to the CLI version CI uses.
