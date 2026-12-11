@@ -17,14 +17,23 @@ GitHub setting: tokens only ever go into AWS Secrets Manager.
    portal URL it shows from now on, and enable MFA there too.
 4. Switch the console region (top right) to **US West (Oregon) us-west-2**.
 
-## 2. 👤 GitHub
+## 2. 👤 GitHub settings (Claude can't change repository settings)
 
-Connect GitHub to Claude (claude.ai → Settings → Connectors → GitHub) so Claude
-can create the private repository, push the code and configure branch
-protection. Branch protection matters for security: the AWS deploy role trusts
-the `main` branch, so `main` must only change through pull requests that pass CI. If you'd rather do it yourself: create an empty **private** repo,
-push this code to `main`, and turn on branch protection for `main` (require a
-pull request and the `CI` checks).
+The repo is public (branch protection is free on public repos, and nothing in it
+is secret). Branch protection matters for security: the AWS deploy role trusts
+the `main` branch, so `main` must only change through pull requests that pass CI.
+
+1. **Settings → Rules → Rulesets → New ruleset → New branch ruleset**
+   - Name `main`, Enforcement **Active**, Target branches → **Include default branch**
+   - ✅ Restrict deletions · ✅ Block force pushes
+   - ✅ Require a pull request before merging (required approvals: 0 while you're
+     the only maintainer; raise to 1 if anyone else gets write access)
+   - ✅ Require status checks to pass → add `Lint, types, security, tests`,
+     `Secret scan`, `CDK synth + cdk-nag`
+   - Leave the bypass list empty → **Create**
+2. **Settings → Actions → General → Fork pull request workflows** → choose
+   **Require approval for all external contributors**.
+3. **Settings → General → Pull Requests** → ✅ Automatically delete head branches.
 
 ## 3. 👤 Bootstrap AWS (one command)
 
@@ -38,8 +47,7 @@ bash aws-bootstrap.sh <github-owner>/<repo>
 This creates the GitHub deploy role (only workflows running on your repo's `main`
 branch can use it) and bootstraps CDK. It prints a role ARN. That ARN isn't
 secret: set it as the repository **variable** `AWS_DEPLOY_ROLE_ARN`
-(Settings → Secrets and variables → Actions → **Variables**). Claude can do this
-for you once GitHub is connected.
+(Settings → Secrets and variables → Actions → **Variables** tab → New repository variable).
 
 Then re-run the **Deploy** workflow (Actions → Deploy → Run workflow). The first
 deploy takes about 10 minutes. The site URL appears in the workflow summary.
