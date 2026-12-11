@@ -52,45 +52,44 @@ secret: set it as the repository **variable** `AWS_DEPLOY_ROLE_ARN`
 Then re-run the **Deploy** workflow (Actions → Deploy → Run workflow). The first
 deploy takes about 10 minutes. The site URL appears in the workflow summary.
 
-## 4. 👤 Discord application (slash commands)
+## 4. 👤 Discord application (bot + slash commands)
 
-1. <https://discord.com/developers/applications> → **New Application**.
-2. **General Information**: copy the **Application ID** and **Public Key**. Both
-   are public values; put them in `infra/cdk.json` (`discordAppId`,
-   `discordPublicKey`) via a pull request, or give them to Claude.
+1. <https://discord.com/developers/applications> → your application.
+2. **Bot** → **Privileged Gateway Intents** → turn on **Message Content Intent**
+   → Save. Without it Discord hides message attachments from bots, and the
+   `data.json` files can't be read.
 3. **Bot** → **Reset Token** → copy the token **straight into AWS**: Secrets
    Manager → secret whose name starts with `DiscordBotToken` → **Retrieve secret
-   value** → **Edit** → replace `REPLACE_ME` with the token → **Save**.
-4. After the next deploy, set **Interactions Endpoint URL** (General Information)
+   value** → **Edit** → replace `REPLACE_ME` with the token → **Save**. Never paste
+   it anywhere else.
+4. Add the bot to your server with this link (bot + slash commands, permissions
+   *View Channels* and *Read Message History* only):
+   <https://discord.com/oauth2/authorize?client_id=1580750277252878538&scope=bot+applications.commands&permissions=66560>
+   If the webhook channel is private, give the bot's role access to that channel.
+5. After the first deploy, set **General Information → Interactions Endpoint URL**
    to the stack output `DiscordInteractionsUrl`. Discord checks it immediately.
-5. **Installation** → install link with scope `applications.commands` → add the
-   app to your server. No bot permissions are needed.
 
 Commands are registered on each deploy and daily. To register right away:
 `aws lambda invoke --function-name <RegisterCommandsFunction output> /dev/null`.
 
-## 5. 👤 Keep your Discord channel feed
+## 5. 👤 Tell the hub which channel to read
 
-Your corp's existing Discord webhook URL (Discord channel → Edit Channel →
-Integrations → Webhooks → **Copy Webhook URL**) goes into the
-`DiscordForwardWebhook…` secret, the same way as the bot token. Every game event
-we receive is forwarded there unchanged.
+Keep the game's corporation webhook pointed at Discord, as it is today. In
+Discord: **User Settings → Advanced → Developer Mode** on, then right-click the
+channel the game posts to → **Copy Channel ID**. Channel IDs aren't secret: add
+them to `redStarChannelIds` in `infra/cdk.json` (pull request), or send them to
+Claude. Several channels are fine.
 
-## 6. 👤 Point the game at the hub
+Within a minute of the deploy, new Red Stars appear on the site. The channel's
+**history is backfilled automatically** over the following minutes, so past
+events are imported too.
 
-In CloudShell, from a copy of this repo (`scripts/show-webhook-url.sh`):
+## 6. Optional: webhook relay instead of channel reading
 
-```bash
-bash show-webhook-url.sh
-```
-
-Paste the printed URL into the game: **Corporation → Settings → Discord
-webhook**. Treat it like a password. Start a Red Star; within seconds it should
-show in your Discord channel and on the website.
-
-> **If the game rejects the URL** (it may only accept `discord.com` addresses),
-> tell Claude: the fallback is a small bot that reads the channel the webhook
-> already posts to. It needs a server running 24/7 (about $4–10/month).
+Set `redStarSource` to `"webhook-relay"` to deploy the original relay endpoint
+(ADR 0001): the game posts to us and we forward to Discord. It's instant and
+doesn't depend on Discord keeping the messages, but it adds a public endpoint
+and two more secrets. Not recommended unless channel reading is a problem.
 
 ## 7. Live White Star feed
 

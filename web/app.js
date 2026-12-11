@@ -85,7 +85,7 @@ async function viewHome() {
     h("h1", {}, "Corporations"),
     corps.length
       ? h("ul", { class: "cards" }, corps.map((c) => h("li", {}, corpLink(c.corporation_id, c.name))))
-      : h("p", { class: "muted" }, "No corporations yet. Data appears after the first Red Star webhook arrives."),
+      : h("p", { class: "muted" }, "No corporations yet. Data appears within a minute of the first Red Star in the Discord channel."),
   ];
 }
 

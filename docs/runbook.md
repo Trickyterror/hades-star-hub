@@ -7,7 +7,8 @@ outputs: `aws cloudformation describe-stacks --stack-name HadesStarHub --query "
 
 | Alarm | Meaning | First steps |
 |---|---|---|
-| `IngestErrors` / `IngestFailuresAlarm` | Webhook events failed to store, archive or forward | CloudWatch Logs → `Ingest` log group, search `failed`. Data is in S3 whenever archive succeeded; fix, then replay (below). |
+| `ChannelPollErrors` | Reading the Discord channel failed 5+ times in 15 minutes | `ChannelPoll` logs. A 401 means the bot token is wrong or was reset. A 403 means the bot lost access to the channel. Attachments missing means the Message Content intent was turned off. Nothing is skipped: the cursor only moves after a page is stored, so it catches up once fixed. |
+| `IngestErrors` / `IngestFailuresAlarm` (relay mode only) | Webhook events failed to store, archive or forward | CloudWatch Logs → `Ingest` log group, search `failed`. Data is in S3 whenever archive succeeded; fix, then replay (below). |
 | `WhiteStarPollErrors` | Bucket listing or fetches failing for 2+ runs | Check the `WhiteStarPoll` logs. The bucket name may have changed (`whitestarBucket` in `infra/cdk.json`). The watermark only advances past handled objects, and an incomplete bucket listing raises instead of advancing. Objects that return 403/404/410 are skipped and logged by name (`whitestar_object_skipped`). Matches stay in the source bucket for about a month, so fix within that window and nothing is lost. |
 | `WhiteStarLiveErrors` | Live feed fetch or parse failing 3+ times an hour | `WhiteStarLive` logs. The URL may have moved, or the format changed: a parse failure on the whole file raises; single bad matches are dropped and counted as `rejected`. In-progress data recovers on the next good poll. |
 | `ApiErrors` / `Api5xx` | Website API failing | `Api` logs; DynamoDB throttling or a bad deploy. Roll back by reverting the PR. |
@@ -25,6 +26,13 @@ outputs: `aws cloudformation describe-stacks --stack-name HadesStarHub --query "
   new 40-character random value (`python3 -c "import secrets;print(secrets.token_urlsafe(30))"`),
   then run `scripts/show-webhook-url.sh` and update the game setting. Events sent
   to the old URL get a 404 until then.
+
+## Re-read a channel from scratch
+
+Delete the channel's cursor items (DynamoDB → table → items `STATE#discord_after#<channel>`,
+`STATE#discord_backfill_before#<channel>`, `STATE#discord_backfill_done#<channel>`).
+The next runs re-read the whole channel. Storage is idempotent, so nothing is
+double counted.
 
 ## Replay archived events
 

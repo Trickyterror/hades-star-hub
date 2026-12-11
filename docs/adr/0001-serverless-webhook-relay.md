@@ -1,6 +1,6 @@
 # ADR 0001: Serverless webhook relay instead of an always-on bot
 
-**Status:** accepted (2026-12-10)
+**Status:** superseded by [ADR 0003](0003-read-red-stars-from-discord-channel.md) (2026-12-11). Still available as `redStarSource: "webhook-relay"`.
 
 ## Context
 The game's corporation webhook only knows how to post Discord-webhook requests
