@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  CDK_CLI_VERSION: "2.178.0" # pinned; keep in step with aws-cdk-lib in infra/requirements.txt
+  CDK_CLI_VERSION: "2.1149.0" # pinned; keep in step with aws-cdk-lib in infra/requirements.txt
 
 concurrency:
   group: deploy-production

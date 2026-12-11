@@ -1,0 +1,5 @@
+# Reviewed false positives (exact fingerprints only; never ignore whole rules).
+# Discord application *public* key: public by design, required to verify Discord's signatures.
+1b3ff5f1cfb86795139bd0a3fa7acb4379159b11:infra/cdk.json:discord-api-token:10
+# A White Star match object key (a UUID) used as a test fixture.
+a3b39ad3713b7a321172788635f87581fce95efd:tests/test_models.py:generic-api-key:19
