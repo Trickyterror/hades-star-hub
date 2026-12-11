@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-time AWS setup. Run in AWS CloudShell (console → the >_ icon, top bar), signed in
-# as an administrator, in the region you deploy to (default us-west-2):
+# as an administrator, in the region you deploy to (default us-east-2):
 #
 #   bash aws-bootstrap.sh <github-owner>/<repo>
 #
@@ -17,7 +17,7 @@ if [[ ! "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
   echo "usage: bash aws-bootstrap.sh <github-owner>/<repo>" >&2
   exit 1
 fi
-REGION="${AWS_REGION:-us-west-2}"
+REGION="${AWS_REGION:-us-east-2}"
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 echo "Account $ACCOUNT, region $REGION, repo $REPO"
 

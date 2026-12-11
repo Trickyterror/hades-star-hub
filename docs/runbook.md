@@ -1,6 +1,6 @@
 # Runbook
 
-All commands run in AWS CloudShell (us-west-2) unless stated otherwise. Stack
+All commands run in AWS CloudShell (us-east-2) unless stated otherwise. Stack
 outputs: `aws cloudformation describe-stacks --stack-name HadesStarHub --query "Stacks[0].Outputs"`.
 
 ## Alerts

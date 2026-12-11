@@ -24,7 +24,7 @@ GitHub setting: tokens only ever go into AWS Secrets Manager.
    Security credentials → Assign MFA device).
    *Don't* enable IAM Identity Center or AWS Organizations: either one creates
    an Organization, which makes Free Tier credits expire immediately.
-6. Switch the console region (top right) to **US West (Oregon) us-west-2**.
+6. Switch the console region (top right) to **US East (Ohio) us-east-2**.
 
 ## 2. 👤 GitHub settings (Claude can't change repository settings)
 
@@ -46,7 +46,7 @@ the `main` branch, so `main` must only change through pull requests that pass CI
 
 ## 3. 👤 Bootstrap AWS (one command)
 
-Open **CloudShell** (the `>_` icon in the AWS console top bar, region us-west-2).
+Open **CloudShell** (the `>_` icon in the AWS console top bar, region us-east-2).
 Upload `scripts/aws-bootstrap.sh` (Actions → Upload file), then run:
 
 ```bash
