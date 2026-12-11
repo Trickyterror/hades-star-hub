@@ -54,6 +54,11 @@ class Store(Protocol):
         """Upsert a live match. Older feed snapshots never overwrite newer ones.
         Returns False if a same-or-newer snapshot was already stored."""
 
+    def acquire_lease(self, name: str, owner: str, ttl_s: int, now: float | None = None) -> bool:
+        """Take a named lock until now+ttl_s. Succeeds if free, expired, or already ours."""
+
+    def release_lease(self, name: str, owner: str) -> None: ...
+
     def get_state(self, key: str) -> str | None: ...
 
     def set_state(self, key: str, value: str) -> None: ...
@@ -220,6 +225,7 @@ class MemoryStore:
         self.ws_stats: dict[str, dict[str, int]] = {}
         self.state: dict[str, str] = {}
         self.live: dict[str, tuple[str, LiveWhiteStar]] = {}
+        self.leases: dict[str, tuple[str, int]] = {}
         self.snapshots: dict[str, dict[str, Any]] = {}
         self.progression: dict[str, dict[str, dict[str, Any]]] = {}
 
@@ -319,6 +325,20 @@ class MemoryStore:
             if m.ended and s.level is not None:  # one history point per finished match
                 self.progression.setdefault(cid, {})[as_of] = {"as_of": as_of, "level": s.level, "xp": s.xp}
         return changed
+
+    def acquire_lease(self, name: str, owner: str, ttl_s: int, now: float | None = None) -> bool:
+        import time
+
+        t = int(now if now is not None else time.time())
+        cur = self.leases.get(name)
+        if cur is not None and cur[1] >= t and cur[0] != owner:
+            return False
+        self.leases[name] = (owner, t + ttl_s)
+        return True
+
+    def release_lease(self, name: str, owner: str) -> None:
+        if self.leases.get(name, ("", 0))[0] == owner:
+            del self.leases[name]
 
     def get_state(self, key: str) -> str | None:
         return self.state.get(key)

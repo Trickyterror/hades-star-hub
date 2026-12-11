@@ -257,3 +257,22 @@ def test_channel_poll_runs_each_channel(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(channel_poll, "ChannelSync", FakeSync)
     assert channel_poll.handler({}, None) == {"111": {"new": 0}, "222": {"new": 0}}
     assert seen == ["111", "222"]
+
+
+def test_channel_poll_skips_channel_while_another_run_holds_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hshub.handlers import channel_poll
+
+    st = MemoryStore()
+    assert st.acquire_lease("channel_poll#111", "other-run", ttl_s=120)
+
+    class NeverRun:
+        def __init__(self, *_a: Any) -> None: ...
+
+        def run(self, cid: str, _deadline: float) -> dict[str, int]:
+            raise AssertionError(f"{cid} should have been skipped")
+
+    monkeypatch.setattr(runtime, "secret", lambda _k: "tkn")
+    monkeypatch.setattr(runtime, "store", lambda: st)
+    monkeypatch.setenv("RED_STAR_CHANNEL_IDS", "111")
+    monkeypatch.setattr(channel_poll, "ChannelSync", NeverRun)
+    assert channel_poll.handler({}, None) == {"111": {"skipped_busy": 1}}

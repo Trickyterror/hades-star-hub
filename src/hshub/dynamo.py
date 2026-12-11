@@ -83,10 +83,45 @@ def _strip(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+WRITE_RETRIES = 5
+
+
+class _ConflictRetrying:
+    """Client wrapper: retry single-item writes that hit an in-flight transaction.
+
+    DynamoDB rejects a plain write to an item that another request's transaction is
+    touching (TransactionConflictException) and botocore doesn't retry it. Our writes
+    are idempotent or condition-guarded, so retrying with jitter is safe.
+    """
+
+    _WRITES = frozenset({"put_item", "update_item", "delete_item"})
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    def __getattr__(self, name: str) -> Any:
+        fn = getattr(self._client, name)
+        if name not in self._WRITES:
+            return fn
+
+        def call(**kw: Any) -> Any:
+            for attempt in range(WRITE_RETRIES + 1):
+                try:
+                    return fn(**kw)
+                except ClientError as exc:
+                    code = exc.response["Error"]["Code"]
+                    if code != "TransactionConflictException" or attempt == WRITE_RETRIES:
+                        raise
+                    time.sleep(random.uniform(0.05, 0.2) * (attempt + 1))  # noqa: S311  # nosec B311 - jitter
+            raise AssertionError("unreachable")
+
+        return call
+
+
 class DynamoStore:
     def __init__(self, table_name: str, client: Any | None = None) -> None:
         self.table = table_name
-        self.db = client or boto3.client("dynamodb")
+        self.db = _ConflictRetrying(client or boto3.client("dynamodb"))
 
     # ---------------------------------------------------------------- helpers
     def _tx(self, items: list[dict[str, Any]]) -> bool:
@@ -433,6 +468,36 @@ class DynamoStore:
                     },
                 )
         return changed
+
+    def acquire_lease(self, name: str, owner: str, ttl_s: int, now: float | None = None) -> bool:
+        """Take a named lock until now+ttl_s. Succeeds if free, expired, or already ours."""
+        t = int(now if now is not None else time.time())
+        try:
+            self.db.put_item(
+                TableName=self.table,
+                Item={**_key(f"LEASE#{name}", "LEASE"), "owner": _av(owner), "expires": _av(t + ttl_s)},
+                ConditionExpression="attribute_not_exists(PK) OR expires < :now OR #o = :me",
+                ExpressionAttributeValues=_vals(now=t, me=owner),
+                ExpressionAttributeNames={"#o": "owner"},
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
+
+    def release_lease(self, name: str, owner: str) -> None:
+        try:
+            self.db.delete_item(
+                TableName=self.table,
+                Key=_key(f"LEASE#{name}", "LEASE"),
+                ConditionExpression="#o = :me",
+                ExpressionAttributeValues=_vals(me=owner),
+                ExpressionAttributeNames={"#o": "owner"},
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
 
     def get_state(self, key: str) -> str | None:
         res = self.db.get_item(TableName=self.table, Key=_key(f"STATE#{key}", "STATE"), ConsistentRead=True)
