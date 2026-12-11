@@ -33,8 +33,8 @@ import boto3
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.exceptions import ClientError
 
-from .models import Corporation, RedStarEvent, WhiteStarMatch, iso, star_label
-from .store import duration_s, name_key, result_for, run_view, stats_view
+from .models import Corporation, LiveWhiteStar, RedStarEvent, WhiteStarMatch, iso, snapshot_as_of, star_label
+from .store import badge_dict, duration_s, live_view, name_key, result_for, run_view, stats_view
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -60,12 +60,19 @@ def _key(pk: str, sk: str) -> dict[str, Any]:
     return {"PK": {"S": pk}, "SK": {"S": sk}}
 
 
+def _num(v: Any) -> Any:
+    """Recursively turn DynamoDB Decimals back into int/float."""
+    if isinstance(v, Decimal):
+        return int(v) if v == v.to_integral_value() else float(v)
+    if isinstance(v, dict):
+        return {k: _num(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_num(x) for x in v]
+    return v
+
+
 def _plain(item: dict[str, Any]) -> dict[str, Any]:
-    out = {k: _de.deserialize(v) for k, v in item.items()}
-    for k, v in out.items():
-        if isinstance(v, Decimal):
-            out[k] = int(v) if v == v.to_integral_value() else float(v)
-    return out
+    return {k: _num(_de.deserialize(v)) for k, v in item.items()}
 
 
 def _strip(item: dict[str, Any]) -> dict[str, Any]:
@@ -359,6 +366,74 @@ class DynamoStore:
             self._upsert_corp(c, ts, tracked=False)
         return True
 
+    def record_live_white_star(self, m: LiveWhiteStar, feed_updated: str) -> bool:
+        start, sid = iso(m.start_time), m.solar_system_id
+        newer = "attribute_not_exists(PK) OR feed_updated < :u"
+        u = _vals(u=feed_updated)
+        base = live_view(m, None, feed_updated)
+        items: list[dict[str, Any]] = [
+            {
+                "Put": {
+                    "TableName": self.table,
+                    "ConditionExpression": newer,
+                    "ExpressionAttributeValues": u,
+                    "Item": {
+                        **_key(f"WSLIVE#{sid}", "WSLIVE"),
+                        "GSI1PK": _av("WSLIVEALL"),
+                        "GSI1SK": _av(f"{start}#{sid}"),
+                        **{k: _av(v) for k, v in base.items()},
+                    },
+                }
+            }
+        ]
+        cids = [m.side1.corporation.corporation_id, m.side2.corporation.corporation_id]
+        for cid in dict.fromkeys(cids):  # same corp on both sides: one view item
+            view = live_view(m, cid, feed_updated)
+            items.append(
+                {
+                    "Put": {
+                        "TableName": self.table,
+                        "ConditionExpression": newer,
+                        "ExpressionAttributeValues": u,
+                        "Item": {
+                            **_key(f"CORP#{cid}", f"WSLIVE#{start}#{sid}"),
+                            **{k: _av(v) for k, v in view.items()},
+                        },
+                    }
+                }
+            )
+        changed = self._tx(items)
+        # Corp snapshots are idempotent and condition-guarded, so they run even when the
+        # match itself was unchanged: that repairs a previous attempt that died midway.
+        as_of = snapshot_as_of(m, feed_updated)
+        for s in (m.side1, m.side2):
+            cid = s.corporation.corporation_id
+            self._upsert_corp(s.corporation, as_of, tracked=False)
+            try:
+                self.db.update_item(
+                    **self._update(
+                        _key(f"CORP#{cid}", "PROFILE"),
+                        "SET #lv = :lv, #xp = :xp, #bd = :bd, #asof = :s",
+                        _vals(lv=s.level, xp=s.xp, bd=badge_dict(s.badge), s=as_of),
+                        cond="attribute_not_exists(#asof) OR #asof <= :s",
+                        names={"#lv": "level", "#xp": "xp", "#bd": "badge", "#asof": "level_as_of"},
+                    )
+                )
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                    raise
+            if m.ended and s.level is not None:  # one history point per finished match
+                self.db.put_item(
+                    TableName=self.table,
+                    Item={
+                        **_key(f"CORP#{cid}", f"LEVEL#{as_of}"),
+                        "as_of": _av(as_of),
+                        "level": _av(s.level),
+                        "xp": _av(s.xp),
+                    },
+                )
+        return changed
+
     def get_state(self, key: str) -> str | None:
         res = self.db.get_item(TableName=self.table, Key=_key(f"STATE#{key}", "STATE"), ConsistentRead=True)
         return _plain(res["Item"]).get("value") if "Item" in res else None
@@ -415,6 +490,7 @@ class DynamoStore:
         ws = items.get("WSSTATS", {})
         return {
             **_strip(prof),
+            **{k: prof.get(k) for k in ("level", "xp", "badge", "level_as_of")},
             "tracked": prof.get("GSI1PK") == "CORPS",
             "white_star_record": {r: int(ws.get(r, 0)) for r in ("win", "loss", "draw")},
         }
@@ -480,6 +556,40 @@ class DynamoStore:
             }
             for r in rows
         ]
+
+    _LIVE_FIELDS = (
+        "solar_system_id",
+        "start_time",
+        "scheduled_end",
+        "ended",
+        "corporation",
+        "opponent",
+        "feed_updated",
+    )
+
+    def corp_live_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
+        rows = self._query(
+            limit=limit,
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :pre)",
+            ExpressionAttributeValues=_vals(pk=f"CORP#{corp_id}", pre="WSLIVE#"),
+            ScanIndexForward=False,
+        )
+        return [{k: r.get(k) for k in self._LIVE_FIELDS} for r in rows]
+
+    def active_white_stars(self, limit: int) -> list[dict[str, Any]]:
+        # Newest starts first; active matches are at most a few days old, so a bounded
+        # read of recent matches is enough to find them all.
+        rows = self._gsi("GSI1", "WSLIVEALL", limit=min(1000, limit * 5), newest_first=True)
+        return [{k: r.get(k) for k in self._LIVE_FIELDS} for r in rows if not r.get("ended")][:limit]
+
+    def corp_progression(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
+        rows = self._query(
+            limit=limit,
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :pre)",
+            ExpressionAttributeValues=_vals(pk=f"CORP#{corp_id}", pre="LEVEL#"),
+            ScanIndexForward=False,
+        )
+        return [{"as_of": r["as_of"], "level": r.get("level"), "xp": r.get("xp")} for r in rows]
 
     def get_player(self, player_id: str) -> dict[str, Any] | None:
         rows = self._query(

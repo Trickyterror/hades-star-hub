@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .models import UUID, PayloadError, parse_white_star_match
+from .models import UUID, PayloadError, iso, parse_live_feed, parse_white_star_match
 
 LIST_URL = "https://storage.googleapis.com/storage/v1/b/{bucket}/o"
 OBJECT_URL = "https://storage.googleapis.com/{bucket}/{name}"
@@ -131,4 +131,34 @@ def poll(
     finally:
         if newest is not None:
             store.set_state(STATE_KEY, newest.isoformat())
+    return stats
+
+
+# --------------------------------------------------------------------------- live feed
+LIVE_STATE_KEY = "whitestar_live_updated"
+MAX_LIVE_FEED_BYTES = 5_000_000
+
+
+def poll_live(
+    store: Any, url: str, fetch: Fetch, archive: Callable[[str, bytes], None] | None = None
+) -> dict[str, int]:
+    """Import the live White Star feed (in-progress matches, start/end times, corp
+    level/XP/badges). Skips work when the feed's Updated stamp hasn't moved."""
+    status, body = fetch(url)
+    if status != 200:
+        raise RuntimeError(f"live feed fetch failed: HTTP {status}")
+    if len(body) >= MAX_LIVE_FEED_BYTES:
+        raise RuntimeError("live feed too large")
+    feed, rejected = parse_live_feed(json.loads(body))
+    updated = iso(feed.updated)
+    stats = {"matches": len(feed.matches), "changed": 0, "rejected": rejected, "skipped_unchanged": 0}
+    last = store.get_state(LIVE_STATE_KEY)
+    if last is not None and updated <= last:
+        stats["skipped_unchanged"] = 1
+        return stats
+    if archive:
+        archive(updated, body)
+    for m in feed.matches:
+        stats["changed"] += int(store.record_live_white_star(m, updated))
+    store.set_state(LIVE_STATE_KEY, updated)
     return stats

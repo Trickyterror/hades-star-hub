@@ -104,6 +104,8 @@ class Config:
     discord_public_key: str
     whitestar_bucket: str
     whitestar_poll_minutes: int
+    whitestar_live_url: str
+    whitestar_live_poll_minutes: int
     log_retention_days: int
 
 
@@ -117,6 +119,8 @@ def load_config(scope: Construct) -> Config:
         discord_public_key=c.get("discordPublicKey", ""),
         whitestar_bucket=c["whitestarBucket"],
         whitestar_poll_minutes=int(c.get("whitestarPollMinutes", 30)),
+        whitestar_live_url=c.get("whitestarLiveUrl", ""),
+        whitestar_live_poll_minutes=int(c.get("whitestarLivePollMinutes", 10)),
         log_retention_days=int(c.get("logRetentionDays", 30)),
     )
 
@@ -268,6 +272,25 @@ class HsHubStack(cdk.Stack):
             schedule=events.Schedule.rate(Duration.minutes(cfg.whitestar_poll_minutes)),
             targets=[targets.LambdaFunction(poll_fn, retry_attempts=0)],
         )
+
+        live_fn = fn(
+            "WhiteStarLive",
+            "whitestar_poll.live_handler",
+            timeout=60,
+            memory=512,
+            env={"RAW_BUCKET": raw_bucket.bucket_name, "LIVE_FEED_URL": cfg.whitestar_live_url},
+        )
+        table.grant_read_write_data(live_fn)
+        raw_bucket.grant_put(live_fn, "whitestar-live/*")
+        if cfg.whitestar_live_url:
+            if not cfg.whitestar_live_url.startswith("https://"):
+                raise ValueError("whitestarLiveUrl must be an https:// URL")
+            events.Rule(
+                self,
+                "WhiteStarLiveSchedule",
+                schedule=events.Schedule.rate(Duration.minutes(cfg.whitestar_live_poll_minutes)),
+                targets=[targets.LambdaFunction(live_fn, retry_attempts=0)],
+            )
 
         # ------------------------------------------------------------ HTTP API
         access_logs = logs.LogGroup(
@@ -464,6 +487,11 @@ class HsHubStack(cdk.Stack):
             "WhiteStarPollErrors",
             poll_fn.metric_errors(period=Duration.hours(1), statistic="Sum"),
             threshold=2,
+        )
+        alarm(
+            "WhiteStarLiveErrors",
+            live_fn.metric_errors(period=Duration.hours(1), statistic="Sum"),
+            threshold=3,
         )
         # Handled failures inside ingest (store/archive) are logged, not thrown, so the
         # game's message still reaches Discord; alarm on them via a metric filter.

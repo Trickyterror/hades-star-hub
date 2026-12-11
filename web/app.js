@@ -41,6 +41,27 @@ function table(headers, rows, empty) {
       h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c)))))));
 }
 
+function fmtRelative(iso) {
+  if (!iso) return "–";
+  const mins = Math.round((new Date(iso) - Date.now()) / 60000);
+  const abs = Math.abs(mins);
+  const text = abs < 60 ? `${abs}m` : abs < 48 * 60 ? `${Math.round(abs / 60)}h` : `${Math.round(abs / 1440)}d`;
+  return mins >= 0 ? `in ${text}` : `${text} ago`;
+}
+
+const levelText = (side) => (side.level === null || side.level === undefined ? "–" : `L${side.level}`);
+
+function liveTable(rows, perspective) {
+  return table(
+    perspective ? ["Opponent", "Their level", "Started", "Ends"] : ["Corporation", "Opponent", "Started", "Ends"],
+    rows.map((w) => perspective
+      ? [w.opponent.name, levelText(w.opponent), fmtDay(w.start_time),
+         h("span", { title: fmtDate(w.scheduled_end) }, fmtRelative(w.scheduled_end))]
+      : [`${w.corporation.name} (${levelText(w.corporation)})`, `${w.opponent.name} (${levelText(w.opponent)})`,
+         fmtDay(w.start_time), h("span", { title: fmtDate(w.scheduled_end) }, fmtRelative(w.scheduled_end))]),
+    "No White Stars in progress.");
+}
+
 const corpLink = (id, name) => h("a", { href: `#/corp/${id}` }, name);
 const playerLink = (id, name) => h("a", { href: `#/player/${id}` }, name);
 const resultBadge = (r) => h("span", { class: `badge ${r}` }, r.toUpperCase());
@@ -73,9 +94,15 @@ async function viewCorp(id) {
   if (!data) return [h("h1", {}, "Corporation not found")];
   const c = data.corporation;
   const rec = c.white_star_record || {};
+  const active = (data.live_whitestars || []).filter((w) => !w.ended);
+  const progression = data.progression || [];
   return [
     h("h1", {}, c.name),
     h("div", { class: "stats" },
+      c.level !== null && c.level !== undefined
+        ? h("div", { title: `as of ${fmtDay(c.level_as_of)}` },
+            h("span", { class: "big" }, `L${c.level}`), h("span", {}, `${fmtNum(c.xp)} XP`))
+        : null,
       h("div", {}, h("span", { class: "big" }, `${rec.win || 0}–${rec.loss || 0}–${rec.draw || 0}`), h("span", {}, "White Star W–L–D")),
       h("div", {}, h("span", { class: "big" }, data.members.length), h("span", {}, "Members tracked"))),
     h("h2", {}, "Recent Red Stars"),
@@ -87,8 +114,14 @@ async function viewCorp(id) {
         r.status === "running" ? h("span", { class: "badge running" }, "running") : fmtDur(r.duration_s),
         fmtNum(r.points),
       ]), "No Red Stars recorded yet."),
-    h("h2", {}, "White Stars"),
+    h("h2", {}, "White Stars in progress"),
+    liveTable(active, true),
+    h("h2", {}, "White Star results"),
     wsTable(data.whitestars, true),
+    progression.length > 1
+      ? [h("h2", {}, "Level history"),
+         table(["As of", "Level", "XP"], progression.map((p) => [fmtDay(p.as_of), `L${p.level}`, fmtNum(p.xp)]), "")]
+      : null,
     h("h2", {}, "Members"),
     table(["Player", "Stars tracked"],
       data.members.map((m) => [playerLink(m.player_id, m.name), fmtNum(m.total_runs)]), "No members seen yet."),
@@ -111,8 +144,14 @@ async function viewPlayer(id) {
 }
 
 async function viewWhiteStars() {
-  const data = await api("/api/whitestars?limit=100");
-  return [h("h1", {}, "Recent White Stars"), wsTable(data ? data.whitestars : [], false)];
+  const [active, done] = await Promise.all([api("/api/whitestars/active?limit=100"), api("/api/whitestars?limit=100")]);
+  return [
+    h("h1", {}, "White Stars"),
+    h("h2", {}, "In progress"),
+    liveTable(active ? active.whitestars : [], false),
+    h("h2", {}, "Recent results"),
+    wsTable(done ? done.whitestars : [], false),
+  ];
 }
 
 async function viewSearch(q) {
@@ -136,7 +175,7 @@ async function render() {
     else if (parts[0] === "whitestars") nodes = await viewWhiteStars();
     else if (parts[0] === "search" && parts[1]) nodes = await viewSearch(decodeURIComponent(parts[1]).slice(0, 64));
     else nodes = await viewHome();
-    app.replaceChildren(...nodes);
+    app.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
     const title = nodes[0] && nodes[0].textContent;
     document.title = title ? `${title} · Hades' Star Hub` : "Hades' Star Hub";
   } catch (err) {

@@ -68,5 +68,6 @@ def dispatch(name: str | None, opts: dict[str, Any], store: Any, site_url: str) 
             return discord.message(f"No corporation named **{discord.esc(query)}** found.", ephemeral=True)
         cid = corps[0]["corporation_id"]
         corp = store.get_corp(cid) or corps[0]
-        return discord.message(discord.render_corp(corp, store.corp_white_stars(cid, 5), site_url))
+        live = store.corp_live_white_stars(cid, 5)
+        return discord.message(discord.render_corp(corp, store.corp_white_stars(cid, 5), site_url, live))
     return discord.message("Unknown command.", ephemeral=True)

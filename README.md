@@ -9,6 +9,10 @@ dollars a month or less.
   channel unchanged, so the channel keeps working as before.
 - **White Stars** come from the game's public match-report bucket, polled every
   30 minutes and archived permanently (the source only keeps about a month).
+- **Live White Stars** (matches in progress, scheduled end, corp level/XP/badge)
+  come from the game's live match feed, polled every 10 minutes once its URL is
+  set (`whitestarLiveUrl` in `infra/cdk.json`). Its scores are always 0, so
+  results still come from the final reports.
 - **Discord bot** commands (`/player`, `/corp`, `/site`) are served over HTTP by a
   Lambda, so there's no always-on server.
 

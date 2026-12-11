@@ -92,7 +92,12 @@ show in your Discord channel and on the website.
 > tell Claude: the fallback is a small bot that reads the channel the webhook
 > already posts to. It needs a server running 24/7 (about $4–10/month).
 
-## 7. Alerts and budget
+## 7. Live White Star feed
+
+Set `whitestarLiveUrl` in `infra/cdk.json` to the live matches file's `https://`
+URL (pull request). The 10-minute schedule is only created once a URL is set.
+
+## 8. Alerts and budget
 
 Set `alarmEmail` in `infra/cdk.json` (pull request). After deploying, confirm the
 SNS subscription email from AWS (budget alerts need no confirmation). You'll be emailed if
