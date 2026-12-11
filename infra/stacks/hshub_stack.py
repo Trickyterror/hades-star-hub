@@ -243,7 +243,8 @@ class HsHubStack(cdk.Stack):
         channel_fn = fn(
             "ChannelPoll",
             "channel_poll.handler",
-            timeout=60,
+            timeout=90,  # stops itself ~15 s early; overlapping runs skip via the lease
+            memory=512,
             env={
                 "RAW_BUCKET": raw_bucket.bucket_name,
                 "BOT_TOKEN_SECRET_ARN": bot_token.secret_arn,

@@ -123,58 +123,69 @@ class ChannelSync:
         self.store, self.api, self.archive = store, api, archive
         self.stats = {"pages": 0, "messages": 0, "new": 0, "duplicate": 0, "unsupported": 0}
 
-    def _process_page(self, channel_id: str, page: list[dict[str, Any]]) -> None:
-        self.stats["pages"] += 1
-        for msg in sorted(page, key=_sid):
-            self.stats["messages"] += 1
-            for raw in events_in(msg, self.api):
-                etype = event_type_of(raw) or "Unknown"
-                if self.archive:
-                    self.archive(raw, etype, f"discord/{channel_id}/{msg['id']}-{etype}.json")
-                try:
-                    ev = parse_red_star_event(raw)
-                except PayloadError:
-                    self.stats["unsupported"] += 1  # archived; replayable once supported
-                    continue
-                self.stats["new" if self.store.record_red_star_event(ev) else "duplicate"] += 1
+    def _process_message(self, channel_id: str, msg: dict[str, Any]) -> None:
+        self.stats["messages"] += 1
+        for raw in events_in(msg, self.api):
+            etype = event_type_of(raw) or "Unknown"
+            if self.archive:
+                self.archive(raw, etype, f"discord/{channel_id}/{msg['id']}-{etype}.json")
+            try:
+                ev = parse_red_star_event(raw)
+            except PayloadError:
+                self.stats["unsupported"] += 1  # archived; replayable once supported
+                continue
+            self.stats["new" if self.store.record_red_star_event(ev) else "duplicate"] += 1
 
     def run(self, channel_id: str, deadline: float, backfill: bool = True) -> dict[str, int]:
+        """Process new messages, then backfill history, until done or out of time.
+
+        Progress is saved after every message and time is checked before each one,
+        so a run always stops cleanly within its budget and the next run resumes
+        exactly where this one stopped.
+        """
         k_after, k_before, k_done = (
             f"discord_after#{channel_id}",
             f"discord_backfill_before#{channel_id}",
             f"discord_backfill_done#{channel_id}",
         )
         after = self.store.get_state(k_after)
-        if after is None:  # first run: start from the newest page, backfill the rest later
+        if after is None:
+            # First run: future messages are read forward from the newest one, and
+            # everything up to and including it is left to the backfill.
             page = self.api.messages(channel_id)
             if not page:
                 return self.stats
-            self._process_page(channel_id, page)
-            self.store.set_state(k_after, str(max(map(_sid, page))))
-            if len(page) < PAGE:
-                self.store.set_state(k_done, "1")
-            else:
-                self.store.set_state(k_before, str(min(map(_sid, page))))
-            after = self.store.get_state(k_after)
+            newest = max(map(_sid, page))
+            self.store.set_state(k_before, str(newest + 1))
+            self.store.set_state(k_after, str(newest))
+            after = str(newest)
 
-        # Forward: everything newer than the cursor, oldest pages first.
-        while time.monotonic() < deadline:
+        def out_of_time() -> bool:
+            return time.monotonic() >= deadline
+
+        # Forward: everything newer than the cursor, oldest first.
+        while not out_of_time():
             page = self.api.messages(channel_id, after=after)
-            if not page:
-                break
-            self._process_page(channel_id, page)
-            after = str(max(map(_sid, page)))
-            self.store.set_state(k_after, after)
+            self.stats["pages"] += 1
+            for msg in sorted(page, key=_sid):
+                if out_of_time():
+                    return self.stats
+                self._process_message(channel_id, msg)
+                after = str(msg["id"])
+                self.store.set_state(k_after, after)
             if len(page) < PAGE:
                 break
 
-        # Backfill: walk back through history with whatever time is left.
-        while backfill and self.store.get_state(k_done) is None and time.monotonic() < deadline:
+        # Backfill: walk back through history, newest first, with the time left.
+        while backfill and not out_of_time() and self.store.get_state(k_done) is None:
             before = self.store.get_state(k_before)
             page = self.api.messages(channel_id, before=before)
-            if page:
-                self._process_page(channel_id, page)
-                self.store.set_state(k_before, str(min(map(_sid, page))))
+            self.stats["pages"] += 1
+            for msg in sorted(page, key=_sid, reverse=True):
+                if out_of_time():
+                    return self.stats
+                self._process_message(channel_id, msg)
+                self.store.set_state(k_before, str(msg["id"]))
             if len(page) < PAGE:
                 self.store.set_state(k_done, "1")
         return self.stats
