@@ -6,8 +6,8 @@
       "region": "us-west-2",
       "alarmEmail": "",
       "monthlyBudgetUsd": 10,
-      "discordAppId": "0",
-      "discordPublicKey": "",
+      "discordAppId": "1580750277252878538",
+      "discordPublicKey": "9f403094f83741e3f28d02b94d94a078eb6d7946ea04d2c4619c80c44b1c3e8c",
       "whitestarBucket": "hades-star-public-xq8f-d4rg-v0d9",
       "whitestarPollMinutes": 30,
       "logRetentionDays": 30
