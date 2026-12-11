@@ -12,7 +12,7 @@
       "whitestarPollMinutes": 30,
       "whitestarLiveUrl": "",
       "redStarSource": "discord-channel",
-      "redStarChannelIds": [],
+      "redStarChannelIds": ["1358904544725176361"],
       "whitestarLivePollMinutes": 10,
       "logRetentionDays": 30
     },
