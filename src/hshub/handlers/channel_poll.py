@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from typing import Any
 
 from .. import runtime
 from ..discord_channel import ChannelApi, ChannelSync
+
+LEASE_S = 120  # longer than the function timeout, so a crashed run's lock expires on its own
 
 
 def _http(url: str, hdrs: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
@@ -35,7 +38,18 @@ def handler(_event: dict[str, Any], ctx: Any) -> dict[str, Any]:
     deadline = time.monotonic() + max(5.0, remaining - 15.0)
     api, store = ChannelApi(token, _http), runtime.store()
     results: dict[str, Any] = {}
+    owner = getattr(ctx, "aws_request_id", None) or uuid.uuid4().hex
     for cid in channels:
-        results[cid] = ChannelSync(store, api, _archive).run(cid, deadline)
+        # One reader per channel at a time: runs overlap while a backfill is going,
+        # and two readers on one channel only waste work and contend on writes.
+        lease = f"channel_poll#{cid}"
+        if not store.acquire_lease(lease, owner, ttl_s=LEASE_S):
+            results[cid] = {"skipped_busy": 1}
+            runtime.log_event("channel_poll_busy", channel=cid)
+            continue
+        try:
+            results[cid] = ChannelSync(store, api, _archive).run(cid, deadline)
+        finally:
+            store.release_lease(lease, owner)
         runtime.log_event("channel_poll", channel=cid, **results[cid])
     return results

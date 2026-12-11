@@ -115,3 +115,15 @@ def test_state_roundtrip(store: Any) -> None:
     assert store.get_state("x") is None
     store.set_state("x", "2026-12-01T00:00:00+00:00")
     assert store.get_state("x") == "2026-12-01T00:00:00+00:00"
+
+
+def test_leases(store: Any) -> None:
+    assert store.acquire_lease("poll#1", "a", ttl_s=60, now=1000) is True
+    assert store.acquire_lease("poll#1", "b", ttl_s=60, now=1030) is False  # held by a
+    assert store.acquire_lease("poll#1", "a", ttl_s=60, now=1030) is True  # re-entrant for the owner
+    assert store.acquire_lease("poll#2", "b", ttl_s=60, now=1030) is True  # other names independent
+    store.release_lease("poll#1", "b")  # not the owner: no effect
+    assert store.acquire_lease("poll#1", "b", ttl_s=60, now=1040) is False
+    store.release_lease("poll#1", "a")
+    assert store.acquire_lease("poll#1", "b", ttl_s=60, now=1040) is True
+    assert store.acquire_lease("poll#1", "c", ttl_s=60, now=1200) is True  # b's lease expired

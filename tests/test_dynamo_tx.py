@@ -52,3 +52,36 @@ def test_persistent_conflict_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ClientError):
         DynamoStore("t", c)._tx([{}])
     assert c.calls == 4
+
+
+class FlakyWrites:
+    def __init__(self, failures: int) -> None:
+        self.failures, self.calls = failures, 0
+
+    def update_item(self, **_: Any) -> dict[str, Any]:
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise ClientError(
+                {"Error": {"Code": "TransactionConflictException", "Message": "x"}}, "UpdateItem"
+            )
+        return {}
+
+    def get_item(self, **_: Any) -> dict[str, Any]:
+        return {}
+
+
+def test_single_writes_retry_transaction_conflicts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hshub.dynamo.time.sleep", lambda _s: None)
+    raw = FlakyWrites(failures=2)
+    store = DynamoStore("t", raw)
+    store.db.update_item(TableName="t")
+    assert raw.calls == 3
+    store.db.get_item(TableName="t")  # reads pass straight through
+
+
+def test_single_write_conflict_gives_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hshub.dynamo.time.sleep", lambda _s: None)
+    raw = FlakyWrites(failures=100)
+    with pytest.raises(ClientError):
+        DynamoStore("t", raw).db.update_item(TableName="t")
+    assert raw.calls == 6
