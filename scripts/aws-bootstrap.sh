@@ -91,8 +91,10 @@ aws cloudformation deploy --region "$REGION" --stack-name hshub-github-oidc \
   --template-file "$TEMPLATE" --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides "Repo=$REPO" "CreateProvider=$CREATE_PROVIDER" --no-fail-on-empty-changeset
 
-npx --yes aws-cdk@2 bootstrap "aws://$ACCOUNT/$REGION" \
-  --trust "$ACCOUNT" --termination-protection true
+# Bootstrap trusts its own account by default (passing --trust for it now requires
+# --cloudformation-execution-policies). Pinned to the CLI version CI uses.
+CDK_DISABLE_CLI_TELEMETRY=true npx --yes aws-cdk@2.1149.0 bootstrap "aws://$ACCOUNT/$REGION" \
+  --termination-protection true --no-notices
 
 ROLE_ARN="$(aws cloudformation describe-stacks --region "$REGION" --stack-name hshub-github-oidc \
   --query "Stacks[0].Outputs[?OutputKey=='DeployRoleArn'].OutputValue" --output text)"
