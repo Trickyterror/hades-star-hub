@@ -8,14 +8,23 @@ GitHub setting: tokens only ever go into AWS Secrets Manager.
 ## 1. 👤 Create and secure the AWS account
 
 1. Go to <https://aws.amazon.com> → **Create an AWS account**. Use an email
-   address only you control. Choose the **Basic (free) support** plan.
-2. Signed in as root: **IAM** → **Add MFA** for the root user (an authenticator
-   app or a passkey).
-3. Create an everyday admin login so root stays locked away: **IAM Identity
-   Center** → **Enable** → **Users** → add yourself → **AWS accounts** → assign
-   your user with the **AdministratorAccess** permission set. Use the access
-   portal URL it shows from now on, and enable MFA there too.
-4. Switch the console region (top right) to **US West (Oregon) us-west-2**.
+   address only you control and a strong, unique root password.
+2. **Choose the Paid plan.** The site runs for good, and the Free plan stops
+   after 6 months and blocks some services. New accounts still get the Free Tier
+   credits on the Paid plan, and our budget alarm caps surprises.
+3. Card, phone verification, **Basic support (free)**. Wait for the "account
+   ready" email (usually minutes).
+4. Signed in as root: account menu (top right) → **Security credentials** →
+   **Assign MFA device** (an authenticator app or a passkey).
+5. Create an everyday admin login so root stays locked away. **IAM → Users →
+   Create user**: name e.g. `admin`, ✅ *Provide user access to the AWS Management
+   Console*, custom password → **Attach policies directly → AdministratorAccess**
+   → Create. Note the account-specific sign-in URL it shows. Sign out of root,
+   sign in as `admin`, and add MFA to it as well (IAM → Users → admin →
+   Security credentials → Assign MFA device).
+   *Don't* enable IAM Identity Center or AWS Organizations: either one creates
+   an Organization, which makes Free Tier credits expire immediately.
+6. Switch the console region (top right) to **US West (Oregon) us-west-2**.
 
 ## 2. 👤 GitHub settings (Claude can't change repository settings)
 
