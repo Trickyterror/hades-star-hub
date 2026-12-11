@@ -112,12 +112,29 @@ def render_player(p: dict[str, Any], level: int | None, dark: bool) -> str:
     return "\n".join(lines)
 
 
-def render_corp(c: dict[str, Any], whitestars: list[dict[str, Any]], site_url: str) -> str:
+def _unix(iso_ts: str) -> int:
+    from datetime import datetime
+
+    return int(datetime.fromisoformat(iso_ts.replace("Z", "+00:00")).timestamp())
+
+
+def render_corp(
+    c: dict[str, Any],
+    whitestars: list[dict[str, Any]],
+    site_url: str,
+    live: list[dict[str, Any]] | None = None,
+) -> str:
     rec = c.get("white_star_record", {})
+    level = f"  ·  level {c['level']}" if c.get("level") is not None else ""
     lines = [
-        f"**{esc(c['name'])}**",
+        f"**{esc(c['name'])}**{level}",
         f"White Stars: {rec.get('win', 0)}W / {rec.get('loss', 0)}L / {rec.get('draw', 0)}D",
     ]
+    for w in [x for x in (live or []) if not x.get("ended")]:
+        opp = w["opponent"]
+        opp_level = f" (L{opp['level']})" if opp.get("level") is not None else ""
+        # <t:...:R> renders as a live relative time in each reader's own timezone.
+        lines.append(f"In progress vs {esc(opp['name'])}{opp_level}, ends <t:{_unix(w['scheduled_end'])}:R>")
     for w in whitestars:
         lines.append(
             f"{w['ended_at'][:10]}  {w['result'].upper():<4}  {w['score']}–{w['opponent_score']}"

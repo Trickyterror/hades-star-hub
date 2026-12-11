@@ -15,6 +15,7 @@ _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/players/([0-9a-f]{64})$"), "player"),
     (re.compile(r"^/api/players$"), "player_search"),
     (re.compile(r"^/api/whitestars$"), "whitestars"),
+    (re.compile(r"^/api/whitestars/active$"), "whitestars_active"),
 ]
 
 
@@ -42,6 +43,8 @@ def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
                 "members": store.corp_members(cid) if corp.get("tracked") else [],
                 "runs": store.corp_runs(cid, _limit(qs, 50, 200)),
                 "whitestars": store.corp_white_stars(cid, 25),
+                "live_whitestars": store.corp_live_white_stars(cid, 10),
+                "progression": store.corp_progression(cid, 30),
             }
         if name == "player":
             p = store.get_player(m.group(1))
@@ -54,6 +57,8 @@ def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return (200, {"players": store.find_player(q)}) if q else (400, {"message": "name required"})
         if name == "whitestars":
             return 200, {"whitestars": store.recent_white_stars(_limit(qs, 50, 200))}
+        if name == "whitestars_active":
+            return 200, {"whitestars": store.active_white_stars(_limit(qs, 100, 500))}
     return 404, {"message": "not found"}
 
 

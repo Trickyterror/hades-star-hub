@@ -195,3 +195,110 @@ def parse_white_star_match(object_key: str, raw: Any) -> WhiteStarMatch:
 
 def star_label(level: int, dark: bool) -> str:
     return f"{'DRS' if dark else 'RS'}{level}"
+
+
+# --------------------------------------------------------------------------- live White Stars
+MAX_LIVE_MATCHES = 5000
+MAX_SOLAR_SYSTEM_ID = 2**63 - 1
+
+
+@dataclass(frozen=True)
+class Badge:
+    symbol: int
+    shape: int
+    color1: int
+    color2: int
+
+
+@dataclass(frozen=True)
+class LiveSide:
+    corporation: Corporation
+    badge: Badge | None
+    score: int
+    level: int | None
+    xp: int | None
+
+
+@dataclass(frozen=True)
+class LiveWhiteStar:
+    """One White Star from the live feed.
+
+    Level, XP and badge are as of the match's end for ended matches, and current
+    for running ones (observed: a corp's XP steps up between two matches that ended
+    minutes apart, and running matches show the newest value). Scores are not
+    reliable (0 even after the match ends), so results come from the final reports.
+    """
+
+    solar_system_id: str
+    side1: LiveSide
+    side2: LiveSide
+    start_time: datetime
+    scheduled_end: datetime
+    ended: bool
+
+
+def snapshot_as_of(m: LiveWhiteStar, feed_updated: str) -> str:
+    """When this match's level/XP/badge values were true (sortable ISO string)."""
+    return iso(m.scheduled_end) if m.ended else feed_updated
+
+
+@dataclass(frozen=True)
+class LiveFeed:
+    updated: datetime
+    matches: tuple[LiveWhiteStar, ...]
+
+
+def _badge(raw: Any) -> Badge | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise PayloadError("bad badge")
+    return Badge(*(_int(raw.get(k), f"badge {k}", 0, 1000) for k in ("Symbol", "Shape", "Color1", "Color2")))
+
+
+def _live_side(raw: dict[str, Any], n: int) -> LiveSide:
+    def opt(key: str, hi: int) -> int | None:
+        v = raw.get(key)
+        return None if v is None else _int(v, key, 0, hi)
+
+    return LiveSide(
+        corporation=Corporation(
+            _hex64(raw.get(f"Corporation{n}Id"), f"Corporation{n}Id"),
+            _name(raw.get(f"Corporation{n}Name"), f"Corporation{n}Name"),
+        ),
+        badge=_badge(raw.get(f"Corporation{n}Badge")),
+        score=_int(raw.get(f"Corporation{n}Score", 0), f"Corporation{n}Score", 0, 10**6),
+        level=opt(f"Corporation{n}Level", 1000),
+        xp=opt(f"Corporation{n}XP", 10**12),
+    )
+
+
+def parse_live_white_star(raw: Any) -> LiveWhiteStar:
+    if not isinstance(raw, dict):
+        raise PayloadError("match must be an object")
+    ssid = raw.get("SolarSystemId")
+    ssid = _int(ssid, "SolarSystemId", 0, MAX_SOLAR_SYSTEM_ID)
+    ended = raw.get("Ended")
+    if not isinstance(ended, bool):
+        raise PayloadError("bad Ended")
+    start, end = parse_ts(raw.get("StartTime")), parse_ts(raw.get("ScheduledEndTime"))
+    if end < start:
+        raise PayloadError("end before start")
+    return LiveWhiteStar(str(ssid), _live_side(raw, 1), _live_side(raw, 2), start, end, ended)
+
+
+def parse_live_feed(raw: Any) -> tuple[LiveFeed, int]:
+    """Parse the whole feed. Invalid matches are dropped (and counted), so one bad
+    entry can't block the rest. Returns (feed, number_of_rejected_matches)."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("Matches"), list):
+        raise PayloadError("feed must be an object with a Matches list")
+    if len(raw["Matches"]) > MAX_LIVE_MATCHES:
+        raise PayloadError("too many matches")
+    matches: list[LiveWhiteStar] = []
+    rejected = 0
+    for m in raw["Matches"]:
+        try:
+            matches.append(parse_live_white_star(m))
+        except PayloadError:
+            rejected += 1
+    return LiveFeed(parse_ts(raw.get("Updated")), tuple(matches)), rejected

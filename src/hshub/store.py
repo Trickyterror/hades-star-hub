@@ -17,7 +17,17 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from .models import Corporation, RedStarEvent, WhiteStarMatch, iso, star_label
+from .models import (
+    Badge,
+    Corporation,
+    LiveSide,
+    LiveWhiteStar,
+    RedStarEvent,
+    WhiteStarMatch,
+    iso,
+    snapshot_as_of,
+    star_label,
+)
 
 
 def name_key(name: str) -> str:
@@ -40,6 +50,10 @@ class Store(Protocol):
     def record_white_star_match(self, m: WhiteStarMatch) -> bool:
         """Store a match. Returns False if it was already stored."""
 
+    def record_live_white_star(self, m: LiveWhiteStar, feed_updated: str) -> bool:
+        """Upsert a live match. Older feed snapshots never overwrite newer ones.
+        Returns False if a same-or-newer snapshot was already stored."""
+
     def get_state(self, key: str) -> str | None: ...
 
     def set_state(self, key: str, value: str) -> None: ...
@@ -56,6 +70,12 @@ class Store(Protocol):
     def corp_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]: ...
 
     def recent_white_stars(self, limit: int) -> list[dict[str, Any]]: ...
+
+    def corp_live_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]: ...
+
+    def active_white_stars(self, limit: int) -> list[dict[str, Any]]: ...
+
+    def corp_progression(self, corp_id: str, limit: int) -> list[dict[str, Any]]: ...
 
     def get_player(self, player_id: str) -> dict[str, Any] | None: ...
 
@@ -84,6 +104,38 @@ def stats_view(raw: dict[str, Any]) -> dict[str, Any]:
         "avg_duration_s": round(float(raw["dur_sum"]) / dur_n, 1) if dur_n else None,
         "avg_points": round(float(raw["pts_sum"]) / pts_n) if pts_n else None,
         "best_points": int(raw["pts_max"]) if raw.get("pts_max") is not None else None,
+    }
+
+
+def badge_dict(b: Badge | None) -> dict[str, int] | None:
+    return (
+        None if b is None else {"symbol": b.symbol, "shape": b.shape, "color1": b.color1, "color2": b.color2}
+    )
+
+
+def live_view(m: LiveWhiteStar, perspective: str | None, feed_updated: str) -> dict[str, Any]:
+    """A live match as seen from one corp (or from side 1 when perspective is None)."""
+    me, them = m.side1, m.side2
+    if perspective == m.side2.corporation.corporation_id:
+        me, them = them, me
+
+    def side(s: LiveSide) -> dict[str, Any]:
+        return {
+            "corporation_id": s.corporation.corporation_id,
+            "name": s.corporation.name,
+            "level": s.level,
+            "xp": s.xp,
+            "badge": badge_dict(s.badge),
+        }
+
+    return {
+        "solar_system_id": m.solar_system_id,
+        "start_time": iso(m.start_time),
+        "scheduled_end": iso(m.scheduled_end),
+        "ended": m.ended,
+        "corporation": side(me),
+        "opponent": side(them),
+        "feed_updated": feed_updated,
     }
 
 
@@ -167,6 +219,9 @@ class MemoryStore:
         self.matches: dict[str, WhiteStarMatch] = {}
         self.ws_stats: dict[str, dict[str, int]] = {}
         self.state: dict[str, str] = {}
+        self.live: dict[str, tuple[str, LiveWhiteStar]] = {}
+        self.snapshots: dict[str, dict[str, Any]] = {}
+        self.progression: dict[str, dict[str, dict[str, Any]]] = {}
 
     # -- writes ---------------------------------------------------------------
     def _upsert_corp(self, c: Corporation, ts: str, tracked: bool) -> None:
@@ -244,6 +299,27 @@ class MemoryStore:
             del them
         return True
 
+    def record_live_white_star(self, m: LiveWhiteStar, feed_updated: str) -> bool:
+        cur = self.live.get(m.solar_system_id)
+        changed = cur is None or cur[0] < feed_updated
+        if changed:
+            self.live[m.solar_system_id] = (feed_updated, m)
+        as_of = snapshot_as_of(m, feed_updated)
+        for s in (m.side1, m.side2):
+            cid = s.corporation.corporation_id
+            self._upsert_corp(s.corporation, as_of, tracked=False)
+            snap = self.snapshots.get(cid)
+            if snap is None or snap["as_of"] <= as_of:
+                self.snapshots[cid] = {
+                    "level": s.level,
+                    "xp": s.xp,
+                    "badge": badge_dict(s.badge),
+                    "as_of": as_of,
+                }
+            if m.ended and s.level is not None:  # one history point per finished match
+                self.progression.setdefault(cid, {})[as_of] = {"as_of": as_of, "level": s.level, "xp": s.xp}
+        return changed
+
     def get_state(self, key: str) -> str | None:
         return self.state.get(key)
 
@@ -263,7 +339,16 @@ class MemoryStore:
         if c is None:
             return None
         ws = self.ws_stats.get(corp_id, {"win": 0, "loss": 0, "draw": 0})
-        return {**self._clean(c), "tracked": corp_id in self.tracked, "white_star_record": dict(ws)}
+        snap = self.snapshots.get(corp_id, {})
+        return {
+            **self._clean(c),
+            "tracked": corp_id in self.tracked,
+            "white_star_record": dict(ws),
+            "level": snap.get("level"),
+            "xp": snap.get("xp"),
+            "badge": snap.get("badge"),
+            "level_as_of": snap.get("as_of"),
+        }
 
     def corp_runs(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
         runs = [r for r in self.runs.values() if r.corporation_id == corp_id]
@@ -302,6 +387,24 @@ class MemoryStore:
     def recent_white_stars(self, limit: int) -> list[dict[str, Any]]:
         ms = sorted(self.matches.values(), key=lambda m: (m.ended_at, m.object_key), reverse=True)
         return [self._ws_view(m, None) for m in ms[:limit]]
+
+    def _live_sorted(self) -> list[tuple[str, LiveWhiteStar]]:
+        return sorted(self.live.values(), key=lambda t: (t[1].start_time, t[1].solar_system_id), reverse=True)
+
+    def corp_live_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
+        rows = [
+            live_view(m, corp_id, u)
+            for u, m in self._live_sorted()
+            if corp_id in (m.side1.corporation.corporation_id, m.side2.corporation.corporation_id)
+        ]
+        return rows[:limit]
+
+    def active_white_stars(self, limit: int) -> list[dict[str, Any]]:
+        return [live_view(m, None, u) for u, m in self._live_sorted() if not m.ended][:limit]
+
+    def corp_progression(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
+        rows = sorted(self.progression.get(corp_id, {}).values(), key=lambda r: r["as_of"], reverse=True)
+        return rows[:limit]
 
     def get_player(self, player_id: str) -> dict[str, Any] | None:
         p = self.players.get(player_id)

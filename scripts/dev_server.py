@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from hshub.handlers.api import route  # noqa: E402
-from hshub.models import parse_red_star_event, parse_white_star_match  # noqa: E402
+from hshub.models import iso, parse_live_feed, parse_red_star_event, parse_white_star_match  # noqa: E402
 from hshub.store import MemoryStore  # noqa: E402
 
 STORE = MemoryStore()
@@ -36,6 +36,11 @@ for i, (opp, s1, s2) in enumerate([("Eretria", 31, 12), ("Red Star", 8, 8), ("No
             },
         )
     )
+
+
+_feed, _ = parse_live_feed(json.loads((ROOT / "tests/fixtures/whitestar_live.json").read_text("utf-8")))
+for _m in _feed.matches:
+    STORE.record_live_white_star(_m, iso(_feed.updated))
 
 
 class Handler(SimpleHTTPRequestHandler):

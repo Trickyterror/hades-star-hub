@@ -11,6 +11,7 @@
 | `GET /api/*` | Public | Read-only Lambda role; strict path regexes; CloudFront caching (60s); API Gateway throttling (20 rps, burst 50). |
 | Website | Public | Private S3 behind CloudFront OAC; strict CSP (`default-src 'none'`, no inline script); HSTS, DENY framing, nosniff. Data is rendered with `textContent` only. |
 | White Star poller | Outbound only | HTTPS only, size-capped objects, UUID-validated keys; the bucket is treated as untrusted. |
+| Live White Star poller | Outbound only | HTTPS only (enforced at synth and request time), 5 MB cap, every match validated; bad entries dropped individually; older snapshots can never overwrite newer ones. |
 | Discord forwarding | Outbound only | Target must be `https://discord.com/api/webhooks/...` (SSRF guard); only `wait`/`thread_id` query params pass through. |
 
 ## Secrets

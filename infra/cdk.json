@@ -10,6 +10,8 @@
       "discordPublicKey": "9f403094f83741e3f28d02b94d94a078eb6d7946ea04d2c4619c80c44b1c3e8c",
       "whitestarBucket": "hades-star-public-xq8f-d4rg-v0d9",
       "whitestarPollMinutes": 30,
+      "whitestarLiveUrl": "",
+      "whitestarLivePollMinutes": 10,
       "logRetentionDays": 30
     },
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,

@@ -9,6 +9,7 @@ outputs: `aws cloudformation describe-stacks --stack-name HadesStarHub --query "
 |---|---|---|
 | `IngestErrors` / `IngestFailuresAlarm` | Webhook events failed to store, archive or forward | CloudWatch Logs → `Ingest` log group, search `failed`. Data is in S3 whenever archive succeeded; fix, then replay (below). |
 | `WhiteStarPollErrors` | Bucket listing or fetches failing for 2+ runs | Check the `WhiteStarPoll` logs. The bucket name may have changed (`whitestarBucket` in `infra/cdk.json`). The watermark only advances past handled objects, and an incomplete bucket listing raises instead of advancing. Objects that return 403/404/410 are skipped and logged by name (`whitestar_object_skipped`). Matches stay in the source bucket for about a month, so fix within that window and nothing is lost. |
+| `WhiteStarLiveErrors` | Live feed fetch or parse failing 3+ times an hour | `WhiteStarLive` logs. The URL may have moved, or the format changed: a parse failure on the whole file raises; single bad matches are dropped and counted as `rejected`. In-progress data recovers on the next good poll. |
 | `ApiErrors` / `Api5xx` | Website API failing | `Api` logs; DynamoDB throttling or a bad deploy. Roll back by reverting the PR. |
 | `InteractionsErrors` | Slash commands failing | `Interactions` logs. A 401 storm means the public key in `cdk.json` is wrong. |
 | Budget | Spend above 80% of the monthly budget | Cost Explorer → by service. Most likely abuse of the API: lower throttling, or add WAF. |
