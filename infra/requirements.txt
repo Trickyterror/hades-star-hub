@@ -2,4 +2,4 @@
 # aws-cdk-lib and the CLI (CDK_CLI_VERSION in the workflows) are pinned together.
 aws-cdk-lib==2.253.0
 constructs>=10.5.0,<11
-cdk-nag>=2.35.0,<3
+cdk-nag>=3.1.0,<4
