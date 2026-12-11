@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+build/
+infra/cdk.out/
+infra/outputs.json
+.env
+*.pem
+.DS_Store

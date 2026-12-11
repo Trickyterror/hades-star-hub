@@ -1,0 +1,8 @@
+-r requirements-lambda.txt
+boto3>=1.35,<2
+moto[dynamodb]>=5.0,<6
+pytest==9.1.1
+ruff==0.16.9
+mypy==2.3.1
+bandit>=1.8,<2
+pip-audit>=2.7,<3

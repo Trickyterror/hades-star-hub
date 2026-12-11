@@ -1,0 +1,197 @@
+"""Strict parsing of untrusted game payloads.
+
+Everything arriving from the webhook or the public White Star bucket is untrusted input,
+so every field is type-checked and length-bounded before it reaches storage.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+MAX_NAME_LEN = 64
+MAX_PLAYERS = 8  # Red Stars hold 4 today; headroom if that changes
+_TS = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z$")
+
+RED_STAR_EVENTS = frozenset({"RedStarStarted", "RedStarEnded"})
+
+
+class PayloadError(ValueError):
+    """Raised when an untrusted payload fails validation."""
+
+
+def parse_ts(value: Any) -> datetime:
+    """Parse .NET-style UTC timestamps (up to 7 fractional digits, trailing Z)."""
+    if not isinstance(value, str) or len(value) > 40:
+        raise PayloadError("bad timestamp")
+    m = _TS.match(value)
+    if not m:
+        raise PayloadError("bad timestamp")
+    frac = (m.group(2) or ".0")[1:7].ljust(6, "0")
+    try:
+        return datetime.fromisoformat(f"{m.group(1)}.{frac}").replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise PayloadError("bad timestamp") from exc
+
+
+def iso(dt: datetime) -> str:
+    """Canonical sortable UTC string used as storage sort keys."""
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _hex64(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not HEX64.match(value):
+        raise PayloadError(f"bad {field}")
+    return value
+
+
+def _name(value: Any, field: str) -> str:
+    if not isinstance(value, str):
+        raise PayloadError(f"bad {field}")
+    # Strip control characters; keep the decorative Unicode players use.
+    cleaned = "".join(ch for ch in value if ch.isprintable()).strip()
+    if not cleaned or len(cleaned) > MAX_NAME_LEN:
+        raise PayloadError(f"bad {field}")
+    return cleaned
+
+
+def _int(value: Any, field: str, lo: int, hi: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+        raise PayloadError(f"bad {field}")
+    return value
+
+
+@dataclass(frozen=True)
+class Player:
+    player_id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class Corporation:
+    corporation_id: str
+    name: str
+    symbol_idx: int | None = None
+    border_idx: int | None = None
+    color1_idx: int | None = None
+    color2_idx: int | None = None
+
+
+@dataclass(frozen=True)
+class RedStarEvent:
+    event_type: str  # RedStarStarted | RedStarEnded
+    star_system_id: str
+    star_level: int
+    dark: bool
+    players: tuple[Player, ...]
+    corporation: Corporation
+    timestamp: datetime
+    rs_event_points: int | None  # only on RedStarEnded
+
+    @property
+    def started(self) -> bool:
+        return self.event_type == "RedStarStarted"
+
+    @property
+    def dedupe_key(self) -> str:
+        return f"{self.event_type}#{self.star_system_id}"
+
+
+@dataclass(frozen=True)
+class WhiteStarMatch:
+    object_key: str
+    corp1: Corporation
+    corp2: Corporation
+    score1: int
+    score2: int
+    ended_at: datetime
+
+
+def _corp(raw: Any) -> Corporation:
+    if not isinstance(raw, dict):
+        raise PayloadError("bad Corporation")
+
+    def opt(key: str) -> int | None:
+        v = raw.get(key)
+        return None if v is None else _int(v, key, 0, 255)
+
+    return Corporation(
+        corporation_id=_hex64(raw.get("CorporationID"), "CorporationID"),
+        name=_name(raw.get("CorporationName"), "CorporationName"),
+        symbol_idx=opt("SymbolIdx"),
+        border_idx=opt("BorderIdx"),
+        color1_idx=opt("Color1Idx"),
+        color2_idx=opt("Color2Idx"),
+    )
+
+
+def event_type_of(raw: Any) -> str | None:
+    if isinstance(raw, dict) and isinstance(raw.get("EventType"), str):
+        return str(raw["EventType"])[:64]
+    return None
+
+
+def parse_red_star_event(raw: Any) -> RedStarEvent:
+    if not isinstance(raw, dict):
+        raise PayloadError("payload must be an object")
+    etype = raw.get("EventType")
+    if etype not in RED_STAR_EVENTS:
+        raise PayloadError("not a red star event")
+    started = etype == "RedStarStarted"
+    plist = raw.get("Players" if started else "PlayersWhoContributed")
+    if plist is None:
+        plist = []
+    if not isinstance(plist, list) or len(plist) > MAX_PLAYERS:
+        raise PayloadError("bad players")
+    players: list[Player] = []
+    seen: set[str] = set()
+    for p in plist:
+        if not isinstance(p, dict):
+            raise PayloadError("bad player")
+        pid = _hex64(p.get("PlayerID"), "PlayerID")
+        if pid not in seen:
+            seen.add(pid)
+            players.append(Player(pid, _name(p.get("PlayerName"), "PlayerName")))
+    dark = raw.get("DarkRedStar")
+    if not isinstance(dark, bool):
+        raise PayloadError("bad DarkRedStar")
+    points = None if started else _int(raw.get("RSEventPoints", 0), "RSEventPoints", 0, 10**9)
+    return RedStarEvent(
+        event_type=etype,
+        star_system_id=_hex64(raw.get("StarSystemID"), "StarSystemID"),
+        star_level=_int(raw.get("StarLevel"), "StarLevel", 1, 20),
+        dark=dark,
+        players=tuple(players),
+        corporation=_corp(raw.get("Corporation")),
+        timestamp=parse_ts(raw.get("Timestamp")),
+        rs_event_points=points,
+    )
+
+
+def parse_white_star_match(object_key: str, raw: Any) -> WhiteStarMatch:
+    if not UUID.match(object_key):
+        raise PayloadError("bad object key")
+    if not isinstance(raw, dict):
+        raise PayloadError("payload must be an object")
+    return WhiteStarMatch(
+        object_key=object_key,
+        corp1=Corporation(
+            _hex64(raw.get("Corporation1Id"), "Corporation1Id"),
+            _name(raw.get("Corporation1Name"), "Corporation1Name"),
+        ),
+        corp2=Corporation(
+            _hex64(raw.get("Corporation2Id"), "Corporation2Id"),
+            _name(raw.get("Corporation2Name"), "Corporation2Name"),
+        ),
+        score1=_int(raw.get("Corporation1Score"), "Corporation1Score", 0, 10**6),
+        score2=_int(raw.get("Corporation2Score"), "Corporation2Score", 0, 10**6),
+        ended_at=parse_ts(raw.get("DateEnded")),
+    )
+
+
+def star_label(level: int, dark: bool) -> str:
+    return f"{'DRS' if dark else 'RS'}{level}"

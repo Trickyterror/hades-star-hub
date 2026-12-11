@@ -1,0 +1,33 @@
+[project]
+name = "hshub"
+version = "0.1.0"
+description = "Hades' Star Red Star + White Star stats: website, API and Discord bot on AWS"
+requires-python = ">=3.13"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+src = ["src", "tests", "infra"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PTH", "N"]
+ignore = ["RUF001", "RUF003"]  # player/corp names legitimately use look-alike Unicode
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.mypy]
+python_version = "3.13"
+mypy_path = "src"
+packages = ["hshub"]
+strict = true
+ignore_missing_imports = true
+warn_unused_ignores = false
+
+[tool.bandit]
+exclude_dirs = ["tests", "infra/cdk.out"]

@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, types, security, tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Ruff
+        run: ruff check . && ruff format --check .
+      - name: Mypy (strict)
+        run: mypy
+      - name: Bandit
+        run: bandit -c pyproject.toml -r src -q
+      - name: Dependency vulnerabilities
+        run: pip-audit -r requirements-lambda.txt -r requirements-dev.txt -r infra/requirements.txt
+      - name: Tests (memory + DynamoDB via moto)
+        run: pytest -rs
+      - name: Check every contract test ran against DynamoDB
+        run: |
+          pytest -q -k "dynamo" 2>&1 | tee /tmp/dyn.txt
+          ! grep -q "skipped" /tmp/dyn.txt
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  synth:
+    name: CDK synth + cdk-nag
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: infra/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r infra/requirements.txt
+      - run: scripts/build_lambda.sh
+      - name: Synthesize (fails on any unsuppressed cdk-nag finding)
+        working-directory: infra
+        run: npx --yes aws-cdk@2 synth --quiet
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloudformation-template
+          path: infra/cdk.out/HadesStarHub.template.json
+          retention-days: 14

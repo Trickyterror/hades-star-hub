@@ -1,0 +1,320 @@
+"""Storage contract and an in-memory implementation (used by tests and local dev).
+
+The production implementation is :mod:`hshub.dynamo`. Both implement the same
+:class:`Store` protocol and are run through the same contract tests.
+
+Idempotency rules (shared by both implementations):
+* A webhook event is identified by ``EventType + StarSystemID``; replays are ignored.
+* A run is *counted* (runs, points) exactly once, when its end event is seen.
+* A run is *timed* (duration) exactly once, when both start and end are known,
+  in whatever order they arrive.
+* A White Star match is identified by its bucket object key and counted once.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from .models import Corporation, RedStarEvent, WhiteStarMatch, iso, star_label
+
+
+def name_key(name: str) -> str:
+    return unicodedata.normalize("NFKC", name).casefold().strip()
+
+
+def result_for(score_self: int, score_other: int) -> str:
+    if score_self > score_other:
+        return "win"
+    if score_self < score_other:
+        return "loss"
+    return "draw"
+
+
+class Store(Protocol):
+    # --- writes -------------------------------------------------------------
+    def record_red_star_event(self, ev: RedStarEvent) -> bool:
+        """Store an event. Returns False if it was already stored (replay)."""
+
+    def record_white_star_match(self, m: WhiteStarMatch) -> bool:
+        """Store a match. Returns False if it was already stored."""
+
+    def get_state(self, key: str) -> str | None: ...
+
+    def set_state(self, key: str, value: str) -> None: ...
+
+    # --- reads --------------------------------------------------------------
+    def list_corps(self) -> list[dict[str, Any]]: ...
+
+    def get_corp(self, corp_id: str) -> dict[str, Any] | None: ...
+
+    def corp_runs(self, corp_id: str, limit: int) -> list[dict[str, Any]]: ...
+
+    def corp_members(self, corp_id: str) -> list[dict[str, Any]]: ...
+
+    def corp_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]: ...
+
+    def recent_white_stars(self, limit: int) -> list[dict[str, Any]]: ...
+
+    def get_player(self, player_id: str) -> dict[str, Any] | None: ...
+
+    def find_player(self, name: str) -> list[dict[str, Any]]: ...
+
+    def find_corp(self, name: str) -> list[dict[str, Any]]: ...
+
+
+def corp_profile(c: Corporation) -> dict[str, Any]:
+    return {
+        "corporation_id": c.corporation_id,
+        "name": c.name,
+        "symbol_idx": c.symbol_idx,
+        "border_idx": c.border_idx,
+        "color1_idx": c.color1_idx,
+        "color2_idx": c.color2_idx,
+    }
+
+
+def stats_view(raw: dict[str, Any]) -> dict[str, Any]:
+    """Turn running sums into the numbers shown to users."""
+    runs = int(raw.get("runs", 0))
+    dur_n, pts_n = int(raw.get("dur_n", 0)), int(raw.get("pts_n", 0))
+    return {
+        "runs": runs,
+        "avg_duration_s": round(float(raw["dur_sum"]) / dur_n, 1) if dur_n else None,
+        "avg_points": round(float(raw["pts_sum"]) / pts_n) if pts_n else None,
+        "best_points": int(raw["pts_max"]) if raw.get("pts_max") is not None else None,
+    }
+
+
+@dataclass
+class _Run:
+    star_system_id: str
+    corporation_id: str
+    star_level: int
+    dark: bool
+    started_at: str | None = None
+    ended_at: str | None = None
+    points: int | None = None
+    joined: list[dict[str, str]] = field(default_factory=list)
+    contributors: list[dict[str, str]] = field(default_factory=list)
+    counted: bool = False
+    timed: bool = False
+
+    def sort_ts(self) -> str:
+        return self.started_at or self.ended_at or ""
+
+    def view(self) -> dict[str, Any]:
+        return run_view(
+            self.star_system_id,
+            self.corporation_id,
+            self.star_level,
+            self.dark,
+            self.started_at,
+            self.ended_at,
+            self.points,
+            self.joined,
+            self.contributors,
+        )
+
+
+def duration_s(started_at: str | None, ended_at: str | None) -> float | None:
+    if not started_at or not ended_at:
+        return None
+    from datetime import datetime
+
+    fmt = "%Y-%m-%dT%H:%M:%S.%fZ"
+    d = (datetime.strptime(ended_at, fmt) - datetime.strptime(started_at, fmt)).total_seconds()
+    return round(d, 1) if d >= 0 else None
+
+
+def run_view(
+    sid: str,
+    cid: str,
+    level: int,
+    dark: bool,
+    started_at: str | None,
+    ended_at: str | None,
+    points: int | None,
+    joined: list[dict[str, str]],
+    contributors: list[dict[str, str]],
+) -> dict[str, Any]:
+    return {
+        "star_system_id": sid,
+        "corporation_id": cid,
+        "label": star_label(level, dark),
+        "star_level": level,
+        "dark": dark,
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "duration_s": duration_s(started_at, ended_at),
+        "points": points,
+        "players": contributors or joined,
+        "status": "ended" if ended_at else "running",
+    }
+
+
+class MemoryStore:
+    """Thread-unsafe in-memory Store, for tests and local development."""
+
+    def __init__(self) -> None:
+        self.events: set[str] = set()
+        self.runs: dict[str, _Run] = {}
+        self.corps: dict[str, dict[str, Any]] = {}
+        self.tracked: set[str] = set()
+        self.players: dict[str, dict[str, Any]] = {}
+        self.stats: dict[tuple[str, str], dict[str, Any]] = {}
+        self.matches: dict[str, WhiteStarMatch] = {}
+        self.ws_stats: dict[str, dict[str, int]] = {}
+        self.state: dict[str, str] = {}
+
+    # -- writes ---------------------------------------------------------------
+    def _upsert_corp(self, c: Corporation, ts: str, tracked: bool) -> None:
+        cur = self.corps.get(c.corporation_id)
+        if cur is None or cur["_ts"] <= ts:
+            prof = corp_profile(c)
+            if cur is not None and c.symbol_idx is None:  # WS data has no emblem; keep ours
+                for k in ("symbol_idx", "border_idx", "color1_idx", "color2_idx"):
+                    prof[k] = cur.get(k)
+            self.corps[c.corporation_id] = {**prof, "_ts": ts}
+        if tracked:
+            self.tracked.add(c.corporation_id)
+
+    def _bump(self, pid: str, sk: str, **adds: float) -> None:
+        s = self.stats.setdefault((pid, sk), {})
+        for k, v in adds.items():
+            if k == "pts_max":
+                s[k] = max(s.get(k, v), v)
+            else:
+                s[k] = s.get(k, 0) + v
+
+    def record_red_star_event(self, ev: RedStarEvent) -> bool:
+        ts = iso(ev.timestamp)
+        new = ev.dedupe_key not in self.events
+        self.events.add(ev.dedupe_key)
+        cid = ev.corporation.corporation_id
+        self._upsert_corp(ev.corporation, ts, tracked=True)
+        players = [{"player_id": p.player_id, "name": p.name} for p in ev.players]
+        for p in ev.players:
+            cur = self.players.get(p.player_id)
+            if cur is None or cur["_ts"] <= ts:
+                self.players[p.player_id] = {
+                    "player_id": p.player_id,
+                    "name": p.name,
+                    "corporation_id": cid,
+                    "_ts": ts,
+                }
+        run = self.runs.setdefault(ev.star_system_id, _Run(ev.star_system_id, cid, ev.star_level, ev.dark))
+        if new:
+            if ev.started:
+                run.started_at, run.joined = ts, players
+            else:
+                run.ended_at, run.points, run.contributors = ts, ev.rs_event_points, players
+        self._aggregate(run)
+        return new
+
+    def _aggregate(self, run: _Run) -> None:
+        label = star_label(run.star_level, run.dark)
+        if run.ended_at and not run.counted:
+            run.counted = True
+            for p in run.contributors:
+                self._bump(p["player_id"], "ALL", runs=1)
+                if run.points is not None:
+                    self._bump(p["player_id"], label, runs=1, pts_sum=run.points, pts_n=1, pts_max=run.points)
+                else:
+                    self._bump(p["player_id"], label, runs=1)
+        d = duration_s(run.started_at, run.ended_at)
+        if d is not None and run.counted and not run.timed:
+            run.timed = True
+            for p in run.contributors:
+                self._bump(p["player_id"], label, dur_sum=d, dur_n=1)
+
+    def record_white_star_match(self, m: WhiteStarMatch) -> bool:
+        if m.object_key in self.matches:
+            return False
+        self.matches[m.object_key] = m
+        ts = iso(m.ended_at)
+        for me, them, s_me, s_them in (
+            (m.corp1, m.corp2, m.score1, m.score2),
+            (m.corp2, m.corp1, m.score2, m.score1),
+        ):
+            self._upsert_corp(me, ts, tracked=False)
+            s = self.ws_stats.setdefault(me.corporation_id, {"win": 0, "loss": 0, "draw": 0})
+            s[result_for(s_me, s_them)] += 1
+            del them
+        return True
+
+    def get_state(self, key: str) -> str | None:
+        return self.state.get(key)
+
+    def set_state(self, key: str, value: str) -> None:
+        self.state[key] = value
+
+    # -- reads ----------------------------------------------------------------
+    @staticmethod
+    def _clean(d: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in d.items() if not k.startswith("_")}
+
+    def list_corps(self) -> list[dict[str, Any]]:
+        return sorted((self._clean(self.corps[c]) for c in self.tracked), key=lambda c: name_key(c["name"]))
+
+    def get_corp(self, corp_id: str) -> dict[str, Any] | None:
+        c = self.corps.get(corp_id)
+        if c is None:
+            return None
+        ws = self.ws_stats.get(corp_id, {"win": 0, "loss": 0, "draw": 0})
+        return {**self._clean(c), "tracked": corp_id in self.tracked, "white_star_record": dict(ws)}
+
+    def corp_runs(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
+        runs = [r for r in self.runs.values() if r.corporation_id == corp_id]
+        runs.sort(key=lambda r: r.sort_ts(), reverse=True)
+        return [r.view() for r in runs[:limit]]
+
+    def corp_members(self, corp_id: str) -> list[dict[str, Any]]:
+        out = []
+        for p in self.players.values():
+            if p["corporation_id"] == corp_id:
+                total = self.stats.get((p["player_id"], "ALL"), {})
+                out.append({**self._clean(p), "total_runs": int(total.get("runs", 0))})
+        return sorted(out, key=lambda p: (-p["total_runs"], name_key(p["name"])))
+
+    def _ws_view(self, m: WhiteStarMatch, perspective: str | None) -> dict[str, Any]:
+        a, b, sa, sb = m.corp1, m.corp2, m.score1, m.score2
+        if perspective == m.corp2.corporation_id:
+            a, b, sa, sb = b, a, sb, sa
+        return {
+            "match_id": m.object_key,
+            "ended_at": iso(m.ended_at),
+            "corporation_id": a.corporation_id,
+            "corporation_name": a.name,
+            "score": sa,
+            "opponent_id": b.corporation_id,
+            "opponent_name": b.name,
+            "opponent_score": sb,
+            "result": result_for(sa, sb),
+        }
+
+    def corp_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
+        ms = [m for m in self.matches.values() if corp_id in (m.corp1.corporation_id, m.corp2.corporation_id)]
+        ms.sort(key=lambda m: (m.ended_at, m.object_key), reverse=True)
+        return [self._ws_view(m, corp_id) for m in ms[:limit]]
+
+    def recent_white_stars(self, limit: int) -> list[dict[str, Any]]:
+        ms = sorted(self.matches.values(), key=lambda m: (m.ended_at, m.object_key), reverse=True)
+        return [self._ws_view(m, None) for m in ms[:limit]]
+
+    def get_player(self, player_id: str) -> dict[str, Any] | None:
+        p = self.players.get(player_id)
+        if p is None:
+            return None
+        stats = {sk: stats_view(v) for (pid, sk), v in self.stats.items() if pid == player_id}
+        total = stats.pop("ALL", {"runs": 0})
+        return {**self._clean(p), "total_runs": total["runs"], "stats": dict(sorted(stats.items()))}
+
+    def find_player(self, name: str) -> list[dict[str, Any]]:
+        k = name_key(name)
+        return [self._clean(p) for p in self.players.values() if name_key(p["name"]) == k]
+
+    def find_corp(self, name: str) -> list[dict[str, Any]]:
+        k = name_key(name)
+        return [self._clean(c) for c in self.corps.values() if name_key(c["name"]) == k]

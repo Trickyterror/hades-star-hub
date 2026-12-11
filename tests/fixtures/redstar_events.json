@@ -1,0 +1,525 @@
+[
+ {
+  "StarSystemID": "5f3dc5f7d1305388e2a75c93364fa73ef250bb835c271303201b392a4dc5cfea",
+  "StarLevel": 7,
+  "DarkRedStar": true,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "35624304f7a47da9ac5e90b53d89b9edd7b1765e9dae4dd3698d433982bbd392",
+    "PlayerName": "Zawajiri"
+   }
+  ],
+  "RSEventPoints": 6776,
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarEnded",
+  "Timestamp": "2026-12-06T22:45:17.0365006Z"
+ },
+ {
+  "StarSystemID": "7a354935d3c4fe81cfc3b033e47cdb9a4b264576b01dd1992e3f61c66d7c09d9",
+  "StarLevel": 5,
+  "DarkRedStar": false,
+  "Players": [
+   {
+    "PlayerID": "708186f1a0960690a0f6f11da2b0ff0cdbc35a82bee2baebb4f1905f52406220",
+    "PlayerName": "Jimmy Fenomeno"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f",
+   "CorporationName": "Nebulae Traders",
+   "SymbolIdx": 15,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 10
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T22:46:29.1696537Z"
+ },
+ {
+  "StarSystemID": "bffab89adef13c23ee138c6c819506bd2e537abf10ff3d64c88415cb8806eb61",
+  "StarLevel": 10,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "11ce5b0fa6342b87c7887bae8ae707dda7bd3714e716c2b3bc4b48f6ec1684fa",
+    "PlayerName": "Badger One"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T22:49:51.0897157Z"
+ },
+ {
+  "StarSystemID": "7a354935d3c4fe81cfc3b033e47cdb9a4b264576b01dd1992e3f61c66d7c09d9",
+  "StarLevel": 5,
+  "DarkRedStar": false,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "708186f1a0960690a0f6f11da2b0ff0cdbc35a82bee2baebb4f1905f52406220",
+    "PlayerName": "Jimmy Fenomeno"
+   }
+  ],
+  "RSEventPoints": 249,
+  "Corporation": {
+   "CorporationID": "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f",
+   "CorporationName": "Nebulae Traders",
+   "SymbolIdx": 15,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 10
+  },
+  "EventType": "RedStarEnded",
+  "Timestamp": "2026-12-06T22:56:28.3670344Z"
+ },
+ {
+  "StarSystemID": "bffab89adef13c23ee138c6c819506bd2e537abf10ff3d64c88415cb8806eb61",
+  "StarLevel": 10,
+  "DarkRedStar": true,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "11ce5b0fa6342b87c7887bae8ae707dda7bd3714e716c2b3bc4b48f6ec1684fa",
+    "PlayerName": "Badger One"
+   }
+  ],
+  "RSEventPoints": 16596,
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarEnded",
+  "Timestamp": "2026-12-06T22:59:50.2515841Z"
+ },
+ {
+  "StarSystemID": "6cbe1943d2c01506b158604133f01d8ab3ff4ee47a933d1a7827014989d4fadc",
+  "StarLevel": 11,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "0081738b390e5c157b4ef2d3d2e3c9e170414581d4465def364d7d9ad4341914",
+    "PlayerName": "Jimmy211"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T23:00:27.0680834Z"
+ },
+ {
+  "StarSystemID": "5d38a26317636e481195b5458f13f888fd5f00a3a489b3d87653b8c19d30d9ec",
+  "StarLevel": 10,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "df4d6d45fecb9abe433dfbd4ae3fa3c6159a62e0cd80b644f57132efb56a73be",
+    "PlayerName": "Ƭʀιƈӄʏ Ф ᴛɛʀʀօƦ"
+   },
+   {
+    "PlayerID": "6082a213b10bd921b6547143574d47f429f2c1dd623736f0de5960399772197e",
+    "PlayerName": "Jacob Rock"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T23:05:26.3860867Z"
+ },
+ {
+  "StarSystemID": "0dd1819b298d2a311db9b7bdeb97d8103244b92874b9f581da61449e922bf12d",
+  "StarLevel": 12,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "0968515d6db987a061785e0826e9de75eadf38d4ddc7cda982d1d375186efd33",
+    "PlayerName": "Afbombers"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+   "CorporationName": "three kitties",
+   "SymbolIdx": 4,
+   "BorderIdx": 5,
+   "Color1Idx": 5,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T23:05:28.66182Z"
+ },
+ {
+  "StarSystemID": "5d38a26317636e481195b5458f13f888fd5f00a3a489b3d87653b8c19d30d9ec",
+  "StarLevel": 10,
+  "DarkRedStar": true,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "df4d6d45fecb9abe433dfbd4ae3fa3c6159a62e0cd80b644f57132efb56a73be",
+    "PlayerName": "Ƭʀιƈӄʏ Ф ᴛɛʀʀօƦ"
+   },
+   {
+    "PlayerID": "6082a213b10bd921b6547143574d47f429f2c1dd623736f0de5960399772197e",
+    "PlayerName": "Jacob Rock"
+   }
+  ],
+  "RSEventPoints": 33336,
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarEnded",
+  "Timestamp": "2026-12-06T23:15:25.5959507Z"
+ },
+ {
+  "StarSystemID": "0dd1819b298d2a311db9b7bdeb97d8103244b92874b9f581da61449e922bf12d",
+  "StarLevel": 12,
+  "DarkRedStar": true,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "0968515d6db987a061785e0826e9de75eadf38d4ddc7cda982d1d375186efd33",
+    "PlayerName": "Afbombers"
+   }
+  ],
+  "RSEventPoints": 107304,
+  "Corporation": {
+   "CorporationID": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+   "CorporationName": "three kitties",
+   "SymbolIdx": 4,
+   "BorderIdx": 5,
+   "Color1Idx": 5,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarEnded",
+  "Timestamp": "2026-12-06T23:15:27.9581871Z"
+ },
+ {
+  "StarSystemID": "3cdb2f3479ebc8e48044cadf607b708de7c088654b6c0a98cd8913e17f66bab9",
+  "StarLevel": 12,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "0968515d6db987a061785e0826e9de75eadf38d4ddc7cda982d1d375186efd33",
+    "PlayerName": "Afbombers"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+   "CorporationName": "three kitties",
+   "SymbolIdx": 4,
+   "BorderIdx": 5,
+   "Color1Idx": 5,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T23:16:33.210834Z"
+ },
+ {
+  "StarSystemID": "6cbe1943d2c01506b158604133f01d8ab3ff4ee47a933d1a7827014989d4fadc",
+  "StarLevel": 11,
+  "DarkRedStar": true,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "0081738b390e5c157b4ef2d3d2e3c9e170414581d4465def364d7d9ad4341914",
+    "PlayerName": "Jimmy211"
+   }
+  ],
+  "RSEventPoints": 69520,
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarEnded",
+  "Timestamp": "2026-12-06T23:23:13.1028389Z"
+ },
+ {
+  "StarSystemID": "bcd4ae16347c486cdef12beb4d54ba4d255f02d9392d0689558a8b70e326091a",
+  "StarLevel": 10,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "c499eecfd90a28cf5627400e0b0cd474c6dbc06dc570111d81f337169d0b2197",
+    "PlayerName": "Menemyr"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T23:25:03.0151229Z"
+ },
+ {
+  "StarSystemID": "3cdb2f3479ebc8e48044cadf607b708de7c088654b6c0a98cd8913e17f66bab9",
+  "StarLevel": 12,
+  "DarkRedStar": true,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "0968515d6db987a061785e0826e9de75eadf38d4ddc7cda982d1d375186efd33",
+    "PlayerName": "Afbombers"
+   }
+  ],
+  "RSEventPoints": 60144,
+  "Corporation": {
+   "CorporationID": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+   "CorporationName": "three kitties",
+   "SymbolIdx": 4,
+   "BorderIdx": 5,
+   "Color1Idx": 5,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarEnded",
+  "Timestamp": "2026-12-06T23:26:32.428377Z"
+ },
+ {
+  "StarSystemID": "4501ad78f9744de202d0fb18a0bba237a8cecdd278defdbecdb9d98e757e1854",
+  "StarLevel": 7,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "35624304f7a47da9ac5e90b53d89b9edd7b1765e9dae4dd3698d433982bbd392",
+    "PlayerName": "Zawajiri"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T23:28:40.5003429Z"
+ },
+ {
+  "StarSystemID": "bcd4ae16347c486cdef12beb4d54ba4d255f02d9392d0689558a8b70e326091a",
+  "StarLevel": 10,
+  "DarkRedStar": true,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "c499eecfd90a28cf5627400e0b0cd474c6dbc06dc570111d81f337169d0b2197",
+    "PlayerName": "Menemyr"
+   }
+  ],
+  "RSEventPoints": 24456,
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarEnded",
+  "Timestamp": "2026-12-06T23:35:01.2020041Z"
+ },
+ {
+  "StarSystemID": "24260269344a3cf3994e8f11c3feca77d17e7128025a40a1398f35e635246adf",
+  "StarLevel": 10,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "c499eecfd90a28cf5627400e0b0cd474c6dbc06dc570111d81f337169d0b2197",
+    "PlayerName": "Menemyr"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T23:37:12.8027911Z"
+ },
+ {
+  "StarSystemID": "4501ad78f9744de202d0fb18a0bba237a8cecdd278defdbecdb9d98e757e1854",
+  "StarLevel": 7,
+  "DarkRedStar": true,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "35624304f7a47da9ac5e90b53d89b9edd7b1765e9dae4dd3698d433982bbd392",
+    "PlayerName": "Zawajiri"
+   }
+  ],
+  "RSEventPoints": 6804,
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarEnded",
+  "Timestamp": "2026-12-06T23:38:39.696574Z"
+ },
+ {
+  "StarSystemID": "1d6da836c0e2efb0158a5ef1bf8a9ddc24a33a7ce06642cb3412ce9f914d1ab6",
+  "StarLevel": 12,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "f3c48dd690f5873a0bc10b6c80f99fb2d2b4c27b45812d1e2533c59b7362d0fe",
+    "PlayerName": "Captain Awesome"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T23:40:07.5424781Z"
+ },
+ {
+  "StarSystemID": "24260269344a3cf3994e8f11c3feca77d17e7128025a40a1398f35e635246adf",
+  "StarLevel": 10,
+  "DarkRedStar": true,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "c499eecfd90a28cf5627400e0b0cd474c6dbc06dc570111d81f337169d0b2197",
+    "PlayerName": "Menemyr"
+   }
+  ],
+  "RSEventPoints": 32706,
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarEnded",
+  "Timestamp": "2026-12-06T23:47:11.9958394Z"
+ },
+ {
+  "StarSystemID": "1d6da836c0e2efb0158a5ef1bf8a9ddc24a33a7ce06642cb3412ce9f914d1ab6",
+  "StarLevel": 12,
+  "DarkRedStar": true,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "f3c48dd690f5873a0bc10b6c80f99fb2d2b4c27b45812d1e2533c59b7362d0fe",
+    "PlayerName": "Captain Awesome"
+   }
+  ],
+  "RSEventPoints": 91500,
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarEnded",
+  "Timestamp": "2026-12-06T23:50:06.7855125Z"
+ },
+ {
+  "StarSystemID": "8d0e0fc9e42e55a9b1b8fb00d7fde1b7173ef45e270fdf206c8c8970aba18fe0",
+  "StarLevel": 9,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "049447e6fe4714567ef4b75bf781264c82b80c441cabc914debb882dfa02b172",
+    "PlayerName": "StarChaser"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T23:50:57.3343284Z"
+ },
+ {
+  "StarSystemID": "1b67d49b8d93c749cf2dd957e5ab6bbdaeb34a4e98d6a3f3f07f2a89e63b5fb4",
+  "StarLevel": 12,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "f3c48dd690f5873a0bc10b6c80f99fb2d2b4c27b45812d1e2533c59b7362d0fe",
+    "PlayerName": "Captain Awesome"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T23:51:28.0323737Z"
+ },
+ {
+  "StarSystemID": "cf67edc447763f1ec840d77d7e9ecd2ed86a42735a69143affdbb93be099dca2",
+  "StarLevel": 9,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "b232f78a126f05205380fff8c5f38efd78c6082b3e89e3b6d352f8a75aa8b60f",
+    "PlayerName": "QuantumKnight"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+   "CorporationName": "three kitties",
+   "SymbolIdx": 4,
+   "BorderIdx": 5,
+   "Color1Idx": 5,
+   "Color2Idx": 11
+  },
+  "EventType": "RedStarStarted",
+  "Timestamp": "2026-12-06T23:57:35.5556984Z"
+ }
+]

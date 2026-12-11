@@ -1,0 +1,490 @@
+"""DynamoDB single-table implementation of :class:`hshub.store.Store`.
+
+Key design (PK / SK, plus two overloaded GSIs)::
+
+  EVT#<type>#<starSystemId> / EVT                  webhook replay guard
+  RUN#<starSystemId>        / RUN                  one Red Star run
+        GSI1: CORP#<corpId> / RS#<startOrEndTs>#<starSystemId>
+  CORP#<corpId>             / PROFILE              name + emblem
+        GSI1: CORPS / <corpId>   (only corps seen on the webhook = "tracked")
+        GSI2: CNAME#<nameKey> / CORP#<corpId>
+  CORP#<corpId>             / WSSTATS              White Star win/loss/draw counters
+  CORP#<corpId>             / WS#<endedTs>#<key>   per-corp White Star history
+  PLAYER#<playerId>         / PROFILE
+        GSI1: CORP#<corpId> / PLAYER#<playerId>
+        GSI2: PNAME#<nameKey> / PLAYER#<playerId>
+  PLAYER#<playerId>         / STATS#<label|ALL>    running sums for averages
+  WS#<objectKey>            / WS                   one White Star match
+        GSI1: WSALL / <endedTs>#<objectKey>
+  STATE#<name>              / STATE                poller watermarks
+
+Every multi-item write that must be all-or-nothing uses TransactWriteItems with
+condition expressions, so retries and replays never double count.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any
+
+import boto3
+from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
+from botocore.exceptions import ClientError
+
+from .models import Corporation, RedStarEvent, WhiteStarMatch, iso, star_label
+from .store import duration_s, name_key, result_for, run_view, stats_view
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+_ser = TypeSerializer()
+_de = TypeDeserializer()
+MAX_TX_ITEMS = 100
+
+
+def _av(v: Any) -> dict[str, Any]:
+    if isinstance(v, float):
+        v = Decimal(str(v))
+    out: dict[str, Any] = _ser.serialize(v)
+    return out
+
+
+def _vals(**kw: Any) -> dict[str, Any]:
+    return {f":{k}": _av(v) for k, v in kw.items()}
+
+
+def _key(pk: str, sk: str) -> dict[str, Any]:
+    return {"PK": {"S": pk}, "SK": {"S": sk}}
+
+
+def _plain(item: dict[str, Any]) -> dict[str, Any]:
+    out = {k: _de.deserialize(v) for k, v in item.items()}
+    for k, v in out.items():
+        if isinstance(v, Decimal):
+            out[k] = int(v) if v == v.to_integral_value() else float(v)
+    return out
+
+
+def _strip(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        k: v
+        for k, v in item.items()
+        if k not in ("PK", "SK", "GSI1PK", "GSI1SK", "GSI2PK", "GSI2SK") and not k.startswith("_")
+    }
+
+
+class DynamoStore:
+    def __init__(self, table_name: str, client: Any | None = None) -> None:
+        self.table = table_name
+        self.db = client or boto3.client("dynamodb")
+
+    # ---------------------------------------------------------------- helpers
+    def _tx(self, items: list[dict[str, Any]]) -> bool:
+        """Run one atomic transaction. Returns False if a condition check failed."""
+        if len(items) > MAX_TX_ITEMS:  # never split: splitting would break atomicity
+            raise ValueError("transaction too large")
+        try:
+            self.db.transact_write_items(TransactItems=items)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "TransactionCanceledException":
+                reasons = exc.response.get("CancellationReasons", [])
+                if any(r.get("Code") == "ConditionalCheckFailed" for r in reasons):
+                    return False
+            raise
+        return True
+
+    def _update(
+        self,
+        key: dict[str, Any],
+        expr: str,
+        values: dict[str, Any],
+        cond: str | None = None,
+        names: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        op: dict[str, Any] = {
+            "TableName": self.table,
+            "Key": key,
+            "UpdateExpression": expr,
+            "ExpressionAttributeValues": values,
+        }
+        if cond:
+            op["ConditionExpression"] = cond
+        if names:
+            op["ExpressionAttributeNames"] = names
+        return op
+
+    def _upsert_corp(self, c: Corporation, ts: str, tracked: bool) -> None:
+        sets = ["#n = :n", "#ts = :ts", "GSI2PK = :g2pk", "GSI2SK = :g2sk"]
+        vals = _vals(
+            n=c.name,
+            ts=ts,
+            g2pk=f"CNAME#{name_key(c.name)}",
+            g2sk=f"CORP#{c.corporation_id}",
+            cid=c.corporation_id,
+        )
+        sets.append("corporation_id = :cid")
+        if c.symbol_idx is not None:
+            sets += ["symbol_idx = :si", "border_idx = :bi", "color1_idx = :c1", "color2_idx = :c2"]
+            vals.update(_vals(si=c.symbol_idx, bi=c.border_idx, c1=c.color1_idx, c2=c.color2_idx))
+        if tracked:
+            sets += ["GSI1PK = :g1pk", "GSI1SK = :cid"]
+            vals.update(_vals(g1pk="CORPS"))
+        try:
+            self.db.update_item(
+                **self._update(
+                    _key(f"CORP#{c.corporation_id}", "PROFILE"),
+                    "SET " + ", ".join(sets),
+                    vals,
+                    cond="attribute_not_exists(#ts) OR #ts <= :ts",
+                    names={"#n": "name", "#ts": "_ts"},
+                )
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            if tracked:  # older event, but it still proves we track this corp
+                self.db.update_item(
+                    **self._update(
+                        _key(f"CORP#{c.corporation_id}", "PROFILE"),
+                        "SET GSI1PK = :g1pk, GSI1SK = :cid",
+                        _vals(g1pk="CORPS", cid=c.corporation_id),
+                    )
+                )
+
+    def _upsert_player(self, pid: str, name: str, cid: str, ts: str) -> None:
+        try:
+            self.db.update_item(
+                **self._update(
+                    _key(f"PLAYER#{pid}", "PROFILE"),
+                    "SET #n = :n, corporation_id = :cid, player_id = :pid, #ts = :ts, "
+                    "GSI1PK = :g1pk, GSI1SK = :g1sk, GSI2PK = :g2pk, GSI2SK = :g1sk",
+                    _vals(
+                        n=name,
+                        cid=cid,
+                        pid=pid,
+                        ts=ts,
+                        g1pk=f"CORP#{cid}",
+                        g1sk=f"PLAYER#{pid}",
+                        g2pk=f"PNAME#{name_key(name)}",
+                    ),
+                    cond="attribute_not_exists(#ts) OR #ts <= :ts",
+                    names={"#n": "name", "#ts": "_ts"},
+                )
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+
+    # ----------------------------------------------------------------- writes
+    def record_red_star_event(self, ev: RedStarEvent) -> bool:
+        ts = iso(ev.timestamp)
+        sid, cid = ev.star_system_id, ev.corporation.corporation_id
+        players = [{"player_id": p.player_id, "name": p.name} for p in ev.players]
+        common = (
+            "corporation_id = if_not_exists(corporation_id, :cid), "
+            "star_level = if_not_exists(star_level, :lvl), dark = if_not_exists(dark, :dark), "
+            "GSI1PK = if_not_exists(GSI1PK, :g1pk)"
+        )
+        vals = _vals(
+            cid=cid,
+            lvl=ev.star_level,
+            dark=ev.dark,
+            g1pk=f"CORP#{cid}",
+            ts=ts,
+            p=players,
+            g1sk=f"RS#{ts}#{sid}",
+        )
+        if ev.started:
+            expr = f"SET {common}, started_at = :ts, joined = :p, GSI1SK = :g1sk"
+        else:
+            expr = (
+                f"SET {common}, ended_at = :ts, contributors = :p, points = :pts, "
+                "GSI1SK = if_not_exists(GSI1SK, :g1sk)"
+            )
+            vals.update(_vals(pts=ev.rs_event_points))
+        new = self._tx(
+            [
+                {
+                    "Put": {
+                        "TableName": self.table,
+                        "Item": {**_key(f"EVT#{ev.dedupe_key}", "EVT"), "received_ts": _av(ts)},
+                        "ConditionExpression": "attribute_not_exists(PK)",
+                    }
+                },
+                {"Update": self._update(_key(f"RUN#{sid}", "RUN"), expr, vals)},
+            ]
+        )
+        self._upsert_corp(ev.corporation, ts, tracked=True)
+        for p in ev.players:
+            self._upsert_player(p.player_id, p.name, cid, ts)
+        # Always attempt aggregation: it is guarded by flags, and running it on a
+        # replay repairs a previous attempt that crashed between the two steps.
+        self._aggregate(sid)
+        return new
+
+    def _aggregate(self, sid: str) -> None:
+        res = self.db.get_item(TableName=self.table, Key=_key(f"RUN#{sid}", "RUN"), ConsistentRead=True)
+        if "Item" not in res:
+            return
+        run = _plain(res["Item"])
+        label = star_label(int(run["star_level"]), bool(run["dark"]))
+        contributors: list[dict[str, str]] = run.get("contributors") or []
+        run_key = _key(f"RUN#{sid}", "RUN")
+        if run.get("ended_at") and not run.get("counted"):
+            pts = run.get("points")
+            if pts is not None:
+                # Raising a maximum is idempotent, so it is safe to do before (and
+                # outside) the counting transaction and to repeat on retries.
+                for p in contributors:
+                    self._raise_max(p["player_id"], label, pts)
+            items: list[dict[str, Any]] = [
+                {
+                    "Update": self._update(
+                        run_key, "SET counted = :t", _vals(t=True), cond="attribute_not_exists(counted)"
+                    )
+                }
+            ]
+            for p in contributors:
+                items.append(self._stats_op(p["player_id"], "ALL", runs=1))
+                if pts is not None:
+                    items.append(self._stats_op(p["player_id"], label, runs=1, pts_sum=pts, pts_n=1))
+                else:
+                    items.append(self._stats_op(p["player_id"], label, runs=1))
+            if not self._tx(items):
+                return
+            run["counted"] = True
+        d = duration_s(run.get("started_at"), run.get("ended_at"))
+        if d is not None and run.get("counted") and not run.get("timed"):
+            items = [
+                {
+                    "Update": self._update(
+                        run_key, "SET timed = :t", _vals(t=True), cond="attribute_not_exists(timed)"
+                    )
+                }
+            ]
+            for p in contributors:
+                items.append(self._stats_op(p["player_id"], label, dur_sum=d, dur_n=1))
+            self._tx(items)
+
+    def _stats_op(self, pid: str, sk: str, **adds: float) -> dict[str, Any]:
+        expr = "ADD " + ", ".join(f"{k} :{k}" for k in adds)
+        return {"Update": self._update(_key(f"PLAYER#{pid}", f"STATS#{sk}"), expr, _vals(**adds))}
+
+    def _raise_max(self, pid: str, sk: str, value: float) -> None:
+        try:
+            self.db.update_item(
+                **self._update(
+                    _key(f"PLAYER#{pid}", f"STATS#{sk}"),
+                    "SET pts_max = :v",
+                    _vals(v=value),
+                    cond="attribute_not_exists(pts_max) OR pts_max < :v",
+                )
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+
+    def record_white_star_match(self, m: WhiteStarMatch) -> bool:
+        ts = iso(m.ended_at)
+        k = m.object_key
+        match_item = {
+            **_key(f"WS#{k}", "WS"),
+            "GSI1PK": _av("WSALL"),
+            "GSI1SK": _av(f"{ts}#{k}"),
+            "match_id": _av(k),
+            "ended_at": _av(ts),
+            "corp1_id": _av(m.corp1.corporation_id),
+            "corp1_name": _av(m.corp1.name),
+            "corp2_id": _av(m.corp2.corporation_id),
+            "corp2_name": _av(m.corp2.name),
+            "score1": _av(m.score1),
+            "score2": _av(m.score2),
+        }
+        items: list[dict[str, Any]] = [
+            {
+                "Put": {
+                    "TableName": self.table,
+                    "Item": match_item,
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            }
+        ]
+        sides = ((m.corp1, m.corp2, m.score1, m.score2), (m.corp2, m.corp1, m.score2, m.score1))
+        same_corp = m.corp1.corporation_id == m.corp2.corporation_id
+        for i, (me, them, s_me, s_them) in enumerate(sides):
+            if same_corp and i == 1:
+                break
+            res = result_for(s_me, s_them)
+            items.append(
+                {
+                    "Put": {
+                        "TableName": self.table,
+                        "Item": {
+                            **_key(f"CORP#{me.corporation_id}", f"WS#{ts}#{k}"),
+                            "match_id": _av(k),
+                            "ended_at": _av(ts),
+                            "corporation_id": _av(me.corporation_id),
+                            "corporation_name": _av(me.name),
+                            "score": _av(s_me),
+                            "opponent_id": _av(them.corporation_id),
+                            "opponent_name": _av(them.name),
+                            "opponent_score": _av(s_them),
+                            "result": _av(res),
+                        },
+                    }
+                }
+            )
+            items.append(
+                {
+                    "Update": self._update(
+                        _key(f"CORP#{me.corporation_id}", "WSSTATS"),
+                        "ADD #r :one",
+                        _vals(one=1),
+                        names={"#r": res},
+                    )
+                }
+            )
+        if not self._tx(items):
+            return False
+        for c in (m.corp1, m.corp2):
+            self._upsert_corp(c, ts, tracked=False)
+        return True
+
+    def get_state(self, key: str) -> str | None:
+        res = self.db.get_item(TableName=self.table, Key=_key(f"STATE#{key}", "STATE"), ConsistentRead=True)
+        return _plain(res["Item"]).get("value") if "Item" in res else None
+
+    def set_state(self, key: str, value: str) -> None:
+        self.db.put_item(TableName=self.table, Item={**_key(f"STATE#{key}", "STATE"), "value": _av(value)})
+
+    # ------------------------------------------------------------------ reads
+    def _query(self, limit: int | None = None, **kw: Any) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        args: dict[str, Any] = {"TableName": self.table, **kw}
+        while True:
+            if limit is not None:
+                args["Limit"] = limit - len(out)
+            res = self.db.query(**args)
+            out += [_plain(i) for i in res.get("Items", [])]
+            if "LastEvaluatedKey" not in res or (limit is not None and len(out) >= limit):
+                return out
+            args["ExclusiveStartKey"] = res["LastEvaluatedKey"]
+
+    def _gsi(
+        self,
+        index: str,
+        pk: str,
+        prefix: str | None = None,
+        limit: int | None = None,
+        newest_first: bool = False,
+    ) -> list[dict[str, Any]]:
+        n = "1" if index == "GSI1" else "2"
+        cond = f"GSI{n}PK = :pk" + (f" AND begins_with(GSI{n}SK, :pre)" if prefix else "")
+        vals = _vals(pk=pk, **({"pre": prefix} if prefix else {}))
+        return self._query(
+            limit=limit,
+            IndexName=index,
+            KeyConditionExpression=cond,
+            ExpressionAttributeValues=vals,
+            ScanIndexForward=not newest_first,
+        )
+
+    def list_corps(self) -> list[dict[str, Any]]:
+        corps = [_strip(c) for c in self._gsi("GSI1", "CORPS")]
+        return sorted(corps, key=lambda c: name_key(c["name"]))
+
+    def get_corp(self, corp_id: str) -> dict[str, Any] | None:
+        res = self.db.batch_get_item(
+            RequestItems={
+                self.table: {"Keys": [_key(f"CORP#{corp_id}", "PROFILE"), _key(f"CORP#{corp_id}", "WSSTATS")]}
+            }
+        )
+        items = {i["SK"]: i for i in (_plain(x) for x in res["Responses"].get(self.table, []))}
+        prof = items.get("PROFILE")
+        if prof is None:
+            return None
+        ws = items.get("WSSTATS", {})
+        return {
+            **_strip(prof),
+            "tracked": prof.get("GSI1PK") == "CORPS",
+            "white_star_record": {r: int(ws.get(r, 0)) for r in ("win", "loss", "draw")},
+        }
+
+    def corp_runs(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
+        rows = self._gsi("GSI1", f"CORP#{corp_id}", "RS#", limit=limit, newest_first=True)
+        return [
+            run_view(
+                r["PK"][4:],
+                r["corporation_id"],
+                int(r["star_level"]),
+                bool(r["dark"]),
+                r.get("started_at"),
+                r.get("ended_at"),
+                r.get("points"),
+                r.get("joined") or [],
+                r.get("contributors") or [],
+            )
+            for r in rows
+        ]
+
+    def corp_members(self, corp_id: str) -> list[dict[str, Any]]:
+        members = [_strip(p) for p in self._gsi("GSI1", f"CORP#{corp_id}", "PLAYER#")]
+        totals = self._batch_get([_key(f"PLAYER#{p['player_id']}", "STATS#ALL") for p in members])
+        by_pid = {t["PK"][7:]: int(t.get("runs", 0)) for t in totals}
+        for p in members:
+            p["total_runs"] = by_pid.get(p["player_id"], 0)
+        return sorted(members, key=lambda p: (-p["total_runs"], name_key(p["name"])))
+
+    def _batch_get(self, keys: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+        keys = list(keys)
+        out: list[dict[str, Any]] = []
+        for i in range(0, len(keys), 100):
+            req: dict[str, Any] = {self.table: {"Keys": keys[i : i + 100]}}
+            while req:
+                res = self.db.batch_get_item(RequestItems=req)
+                out += [_plain(x) for x in res["Responses"].get(self.table, [])]
+                req = res.get("UnprocessedKeys") or {}
+        return out
+
+    def corp_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
+        rows = self._query(
+            limit=limit,
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :pre)",
+            ExpressionAttributeValues=_vals(pk=f"CORP#{corp_id}", pre="WS#"),
+            ScanIndexForward=False,
+        )
+        return [_strip(r) for r in rows]
+
+    def recent_white_stars(self, limit: int) -> list[dict[str, Any]]:
+        rows = self._gsi("GSI1", "WSALL", limit=limit, newest_first=True)
+        return [
+            {
+                "match_id": r["match_id"],
+                "ended_at": r["ended_at"],
+                "corporation_id": r["corp1_id"],
+                "corporation_name": r["corp1_name"],
+                "score": r["score1"],
+                "opponent_id": r["corp2_id"],
+                "opponent_name": r["corp2_name"],
+                "opponent_score": r["score2"],
+                "result": result_for(int(r["score1"]), int(r["score2"])),
+            }
+            for r in rows
+        ]
+
+    def get_player(self, player_id: str) -> dict[str, Any] | None:
+        rows = self._query(
+            KeyConditionExpression="PK = :pk", ExpressionAttributeValues=_vals(pk=f"PLAYER#{player_id}")
+        )
+        prof = next((r for r in rows if r["SK"] == "PROFILE"), None)
+        if prof is None:
+            return None
+        stats = {r["SK"][6:]: stats_view(r) for r in rows if r["SK"].startswith("STATS#")}
+        total = stats.pop("ALL", {"runs": 0})
+        return {**_strip(prof), "total_runs": total["runs"], "stats": dict(sorted(stats.items()))}
+
+    def find_player(self, name: str) -> list[dict[str, Any]]:
+        return [_strip(p) for p in self._gsi("GSI2", f"PNAME#{name_key(name)}", limit=10)]
+
+    def find_corp(self, name: str) -> list[dict[str, Any]]:
+        return [_strip(c) for c in self._gsi("GSI2", f"CNAME#{name_key(name)}", limit=10)]

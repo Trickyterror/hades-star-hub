@@ -1,0 +1,3 @@
+# Shipped inside the Lambda bundle. Keep this list minimal: every entry is attack surface.
+# boto3 is provided by the Lambda Python runtime.
+cryptography==50.0.1

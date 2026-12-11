@@ -1,0 +1,15 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      dev-tools: { patterns: ["*"], dependency-type: development }
+  - package-ecosystem: pip
+    directory: /infra
+    schedule: { interval: weekly }
+    groups:
+      cdk: { patterns: ["aws-cdk-lib", "constructs", "cdk-nag"] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

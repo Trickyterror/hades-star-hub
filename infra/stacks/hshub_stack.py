@@ -1,0 +1,599 @@
+"""All AWS resources for Hades' Star Hub, in one stack.
+
+Request paths:
+  browser ──► CloudFront ──► S3 (static site, private via OAC)
+                         └─► /api/* ──► HTTP API ──► api Lambda ──► DynamoDB (cached 60s at edge)
+  game webhook ──► HTTP API /hook/{secret} ──► ingest Lambda ──► S3 raw + DynamoDB ──► Discord webhook
+  Discord ──► HTTP API /discord/interactions ──► interactions Lambda ──► DynamoDB
+  EventBridge (every 30 min) ──► whitestar Lambda ──► public GCS bucket ──► S3 raw + DynamoDB
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import aws_cdk as cdk
+from aws_cdk import (
+    Duration,
+    RemovalPolicy,
+)
+from aws_cdk import (
+    aws_apigatewayv2 as apigw,
+)
+from aws_cdk import (
+    aws_apigatewayv2_integrations as integrations,
+)
+from aws_cdk import (
+    aws_budgets as budgets,
+)
+from aws_cdk import (
+    aws_cloudfront as cf,
+)
+from aws_cdk import (
+    aws_cloudfront_origins as origins,
+)
+from aws_cdk import (
+    aws_cloudwatch as cw,
+)
+from aws_cdk import (
+    aws_cloudwatch_actions as cw_actions,
+)
+from aws_cdk import (
+    aws_dynamodb as ddb,
+)
+from aws_cdk import (
+    aws_events as events,
+)
+from aws_cdk import (
+    aws_events_targets as targets,
+)
+from aws_cdk import (
+    aws_lambda as lambda_,
+)
+from aws_cdk import (
+    aws_logs as logs,
+)
+from aws_cdk import (
+    aws_s3 as s3,
+)
+from aws_cdk import (
+    aws_s3_deployment as s3deploy,
+)
+from aws_cdk import (
+    aws_secretsmanager as sm,
+)
+from aws_cdk import (
+    aws_sns as sns,
+)
+from aws_cdk import (
+    aws_sns_subscriptions as subs,
+)
+from aws_cdk import (
+    custom_resources as cr,
+)
+from cdk_nag import NagPackSuppression, NagSuppressions
+from constructs import Construct
+
+ROOT = Path(__file__).resolve().parents[2]
+LAMBDA_BUILD = ROOT / "build" / "lambda"
+PLACEHOLDER = "REPLACE_ME"  # must match hshub.runtime.PLACEHOLDER
+
+CSP = "; ".join(
+    [
+        "default-src 'none'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "img-src 'self' data:",
+        "connect-src 'self'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'",
+    ]
+)
+
+
+@dataclass(frozen=True)
+class Config:
+    region: str
+    alarm_email: str
+    monthly_budget_usd: int
+    discord_app_id: str
+    discord_public_key: str
+    whitestar_bucket: str
+    whitestar_poll_minutes: int
+    log_retention_days: int
+
+
+def load_config(scope: Construct) -> Config:
+    c = scope.node.try_get_context("hshub") or {}
+    return Config(
+        region=c.get("region", "us-west-2"),
+        alarm_email=c.get("alarmEmail", ""),
+        monthly_budget_usd=int(c.get("monthlyBudgetUsd", 10)),
+        discord_app_id=str(c.get("discordAppId", "0")),
+        discord_public_key=c.get("discordPublicKey", ""),
+        whitestar_bucket=c["whitestarBucket"],
+        whitestar_poll_minutes=int(c.get("whitestarPollMinutes", 30)),
+        log_retention_days=int(c.get("logRetentionDays", 30)),
+    )
+
+
+class HsHubStack(cdk.Stack):
+    def __init__(self, scope: Construct, cid: str, *, cfg: Config, **kw: object) -> None:
+        super().__init__(scope, cid, **kw)  # type: ignore[arg-type]
+        if not (LAMBDA_BUILD / "hshub").is_dir():
+            raise RuntimeError("Lambda bundle missing: run scripts/build_lambda.sh first")
+        self.cfg = cfg
+        retention = (
+            logs.RetentionDays.ONE_MONTH if cfg.log_retention_days <= 30 else logs.RetentionDays.THREE_MONTHS
+        )
+
+        # ------------------------------------------------------------ storage
+        log_bucket = s3.Bucket(
+            self,
+            "AccessLogs",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            object_ownership=s3.ObjectOwnership.BUCKET_OWNER_PREFERRED,  # CloudFront logging needs ACLs
+            lifecycle_rules=[s3.LifecycleRule(expiration=Duration.days(90))],
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        raw_bucket = s3.Bucket(
+            self,
+            "RawArchive",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            versioned=True,
+            server_access_logs_bucket=log_bucket,
+            server_access_logs_prefix="raw-archive/",
+            lifecycle_rules=[s3.LifecycleRule(noncurrent_version_expiration=Duration.days(90))],
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        site_bucket = s3.Bucket(
+            self,
+            "Site",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            server_access_logs_bucket=log_bucket,
+            server_access_logs_prefix="site/",
+            removal_policy=RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
+        )
+
+        table = ddb.TableV2(
+            self,
+            "Table",
+            partition_key=ddb.Attribute(name="PK", type=ddb.AttributeType.STRING),
+            sort_key=ddb.Attribute(name="SK", type=ddb.AttributeType.STRING),
+            billing=ddb.Billing.on_demand(),
+            point_in_time_recovery=True,
+            deletion_protection=True,
+            removal_policy=RemovalPolicy.RETAIN,
+            global_secondary_indexes=[
+                ddb.GlobalSecondaryIndexPropsV2(
+                    index_name=f"GSI{n}",
+                    partition_key=ddb.Attribute(name=f"GSI{n}PK", type=ddb.AttributeType.STRING),
+                    sort_key=ddb.Attribute(name=f"GSI{n}SK", type=ddb.AttributeType.STRING),
+                )
+                for n in (1, 2)
+            ],
+        )
+
+        # ------------------------------------------------------------ secrets
+        # Values are set by a human in the console; they never pass through CI or git.
+        ingest_secret = sm.Secret(
+            self,
+            "IngestPathSecret",
+            description="Random path segment authenticating the game webhook (auto-generated).",
+            generate_secret_string=sm.SecretStringGenerator(exclude_punctuation=True, password_length=40),
+        )
+        bot_token = sm.Secret(
+            self,
+            "DiscordBotToken",
+            description="Discord bot token. Set in the console; see docs/setup.md.",
+            secret_string_value=cdk.SecretValue.unsafe_plain_text(PLACEHOLDER),
+        )
+        forward_url = sm.Secret(
+            self,
+            "DiscordForwardWebhook",
+            description="The corp channel's real Discord webhook URL. Set in the console; see docs/setup.md.",
+            secret_string_value=cdk.SecretValue.unsafe_plain_text(PLACEHOLDER),
+        )
+
+        # ------------------------------------------------------------ functions
+        code = lambda_.Code.from_asset(str(LAMBDA_BUILD))
+        common_env = {"TABLE_NAME": table.table_name, "LOG_LEVEL": "INFO"}
+
+        def fn(
+            name: str, handler: str, *, timeout: int, memory: int = 256, env: dict[str, str] | None = None
+        ) -> lambda_.Function:
+            group = logs.LogGroup(
+                self, f"{name}Logs", retention=retention, removal_policy=RemovalPolicy.DESTROY
+            )
+            return lambda_.Function(
+                self,
+                name,
+                runtime=lambda_.Runtime.PYTHON_3_13,
+                architecture=lambda_.Architecture.ARM_64,
+                code=code,
+                handler=f"hshub.handlers.{handler}",
+                timeout=Duration.seconds(timeout),
+                memory_size=memory,
+                environment={**common_env, **(env or {})},
+                tracing=lambda_.Tracing.ACTIVE,
+                log_group=group,
+            )
+
+        ingest_fn = fn(
+            "Ingest",
+            "ingest.handler",
+            timeout=15,
+            env={
+                "RAW_BUCKET": raw_bucket.bucket_name,
+                "INGEST_SECRET_ARN": ingest_secret.secret_arn,
+                "FORWARD_WEBHOOK_SECRET_ARN": forward_url.secret_arn,
+            },
+        )
+        table.grant_read_write_data(ingest_fn)
+        raw_bucket.grant_put(ingest_fn, "webhook/*")
+        ingest_secret.grant_read(ingest_fn)
+        forward_url.grant_read(ingest_fn)
+
+        api_fn = fn("Api", "api.handler", timeout=10)
+        table.grant_read_data(api_fn)
+
+        poll_fn = fn(
+            "WhiteStarPoll",
+            "whitestar_poll.handler",
+            timeout=300,
+            memory=512,
+            env={
+                "RAW_BUCKET": raw_bucket.bucket_name,
+                "WHITESTAR_BUCKET": cfg.whitestar_bucket,
+            },
+        )
+        table.grant_read_write_data(poll_fn)
+        raw_bucket.grant_put(poll_fn, "whitestar/*")
+        events.Rule(
+            self,
+            "WhiteStarSchedule",
+            schedule=events.Schedule.rate(Duration.minutes(cfg.whitestar_poll_minutes)),
+            targets=[targets.LambdaFunction(poll_fn, retry_attempts=0)],
+        )
+
+        # ------------------------------------------------------------ HTTP API
+        access_logs = logs.LogGroup(
+            self, "HttpApiAccessLogs", retention=retention, removal_policy=RemovalPolicy.DESTROY
+        )
+        http_api = apigw.HttpApi(self, "HttpApi", description="Hades' Star Hub public API")
+        http_api.add_routes(
+            path="/api/{proxy+}",
+            methods=[apigw.HttpMethod.GET],
+            integration=integrations.HttpLambdaIntegration("ApiInt", api_fn),
+        )
+        http_api.add_routes(
+            path="/hook/{secret}",
+            methods=[apigw.HttpMethod.POST],
+            integration=integrations.HttpLambdaIntegration("IngestInt", ingest_fn),
+        )
+
+        stage = http_api.default_stage.node.default_child  # type: ignore[union-attr]
+        if not isinstance(stage, apigw.CfnStage):
+            raise TypeError("expected CfnStage")
+        stage.default_route_settings = apigw.CfnStage.RouteSettingsProperty(
+            throttling_burst_limit=50, throttling_rate_limit=20
+        )
+        # routeKey (the template, e.g. "POST /hook/{secret}") is logged, never the real path,
+        # so the webhook secret can't leak into logs.
+        stage.access_log_settings = apigw.CfnStage.AccessLogSettingsProperty(
+            destination_arn=access_logs.log_group_arn,
+            format=json.dumps(
+                {
+                    "requestId": "$context.requestId",
+                    "ip": "$context.identity.sourceIp",
+                    "time": "$context.requestTime",
+                    "routeKey": "$context.routeKey",
+                    "status": "$context.status",
+                    "latencyMs": "$context.responseLatency",
+                    "length": "$context.responseLength",
+                    "error": "$context.integrationErrorMessage",
+                }
+            ),
+        )
+
+        # ------------------------------------------------------------ CloudFront
+        security_headers = cf.ResponseHeadersPolicy(
+            self,
+            "SecurityHeaders",
+            security_headers_behavior=cf.ResponseSecurityHeadersBehavior(
+                content_security_policy=cf.ResponseHeadersContentSecurityPolicy(
+                    content_security_policy=CSP, override=True
+                ),
+                strict_transport_security=cf.ResponseHeadersStrictTransportSecurity(
+                    access_control_max_age=Duration.days(365), include_subdomains=True, override=True
+                ),
+                content_type_options=cf.ResponseHeadersContentTypeOptions(override=True),
+                frame_options=cf.ResponseHeadersFrameOptions(
+                    frame_option=cf.HeadersFrameOption.DENY, override=True
+                ),
+                referrer_policy=cf.ResponseHeadersReferrerPolicy(
+                    referrer_policy=cf.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN, override=True
+                ),
+            ),
+            custom_headers_behavior=cf.ResponseCustomHeadersBehavior(
+                custom_headers=[
+                    cf.ResponseCustomHeader(
+                        header="Permissions-Policy",
+                        value="camera=(), microphone=(), geolocation=()",
+                        override=True,
+                    ),
+                ]
+            ),
+        )
+        api_cache = cf.CachePolicy(
+            self,
+            "ApiCache",
+            default_ttl=Duration.seconds(60),
+            min_ttl=Duration.seconds(0),
+            max_ttl=Duration.minutes(5),
+            query_string_behavior=cf.CacheQueryStringBehavior.allow_list("limit", "name"),
+            header_behavior=cf.CacheHeaderBehavior.none(),
+            cookie_behavior=cf.CacheCookieBehavior.none(),
+            enable_accept_encoding_gzip=True,
+            enable_accept_encoding_brotli=True,
+        )
+        api_domain = cdk.Fn.select(2, cdk.Fn.split("/", http_api.api_endpoint))
+        dist = cf.Distribution(
+            self,
+            "Cdn",
+            comment="Hades' Star Hub",
+            default_root_object="index.html",
+            price_class=cf.PriceClass.PRICE_CLASS_100,
+            http_version=cf.HttpVersion.HTTP2_AND_3,
+            enable_logging=True,
+            log_bucket=log_bucket,
+            log_file_prefix="cloudfront/",
+            default_behavior=cf.BehaviorOptions(
+                origin=origins.S3BucketOrigin.with_origin_access_control(site_bucket),
+                viewer_protocol_policy=cf.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+                cache_policy=cf.CachePolicy.CACHING_OPTIMIZED,
+                response_headers_policy=security_headers,
+                compress=True,
+            ),
+            additional_behaviors={
+                "/api/*": cf.BehaviorOptions(
+                    origin=origins.HttpOrigin(api_domain, protocol_policy=cf.OriginProtocolPolicy.HTTPS_ONLY),
+                    viewer_protocol_policy=cf.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+                    allowed_methods=cf.AllowedMethods.ALLOW_GET_HEAD,
+                    cache_policy=api_cache,
+                    origin_request_policy=cf.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+                    response_headers_policy=security_headers,
+                    compress=True,
+                ),
+            },
+        )
+        site_url = f"https://{dist.distribution_domain_name}"
+
+        s3deploy.BucketDeployment(
+            self,
+            "DeploySite",
+            sources=[s3deploy.Source.asset(str(ROOT / "web"))],
+            destination_bucket=site_bucket,
+            distribution=dist,
+            distribution_paths=["/*"],
+            cache_control=[s3deploy.CacheControl.from_string("public, max-age=300")],
+            memory_limit=256,
+        )
+
+        # ------------------------------------------------------------ Discord
+        interactions_fn = fn(
+            "Interactions",
+            "interactions.handler",
+            timeout=5,
+            memory=512,
+            env={
+                "DISCORD_PUBLIC_KEY": cfg.discord_public_key,
+                "SITE_URL": site_url,
+            },
+        )
+        table.grant_read_data(interactions_fn)
+        http_api.add_routes(
+            path="/discord/interactions",
+            methods=[apigw.HttpMethod.POST],
+            integration=integrations.HttpLambdaIntegration("InteractionsInt", interactions_fn),
+        )
+
+        register_fn = fn(
+            "RegisterCommands",
+            "register_commands.handler",
+            timeout=30,
+            env={
+                "BOT_TOKEN_SECRET_ARN": bot_token.secret_arn,
+                "DISCORD_APP_ID": cfg.discord_app_id,
+            },
+        )
+        bot_token.grant_read(register_fn)
+        commands_hash = hashlib.sha256((ROOT / "src/hshub/discord.py").read_bytes()).hexdigest()
+        provider = cr.Provider(
+            self, "RegisterCommandsProvider", on_event_handler=register_fn, log_retention=retention
+        )
+        cdk.CustomResource(
+            self,
+            "DiscordCommands",
+            service_token=provider.service_token,
+            properties={"commandsHash": commands_hash, "appId": cfg.discord_app_id},
+        )
+        # Also re-register daily, so commands appear within a day of the token being set.
+        events.Rule(
+            self,
+            "RegisterCommandsDaily",
+            schedule=events.Schedule.rate(Duration.days(1)),
+            targets=[targets.LambdaFunction(register_fn, retry_attempts=0)],
+        )
+
+        # ------------------------------------------------------------ alarms & budget
+        topic = sns.Topic(self, "Alerts", display_name="Hades' Star Hub alerts", enforce_ssl=True)
+        if cfg.alarm_email:
+            topic.add_subscription(subs.EmailSubscription(cfg.alarm_email))
+        alarm_action = cw_actions.SnsAction(topic)
+
+        def alarm(name: str, metric: cw.IMetric, threshold: float = 1, periods: int = 1) -> None:
+            a = cw.Alarm(
+                self,
+                name,
+                metric=metric,
+                threshold=threshold,
+                evaluation_periods=periods,
+                comparison_operator=cw.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+                treat_missing_data=cw.TreatMissingData.NOT_BREACHING,
+            )
+            a.add_alarm_action(alarm_action)
+
+        five_min = Duration.minutes(5)
+        for name, f in (("Ingest", ingest_fn), ("Api", api_fn), ("Interactions", interactions_fn)):
+            alarm(f"{name}Errors", f.metric_errors(period=five_min, statistic="Sum"))
+        alarm(
+            "WhiteStarPollErrors",
+            poll_fn.metric_errors(period=Duration.hours(1), statistic="Sum"),
+            threshold=2,
+        )
+        # Handled failures inside ingest (store/archive) are logged, not thrown, so the
+        # game's message still reaches Discord; alarm on them via a metric filter.
+        ingest_failures = logs.MetricFilter(
+            self,
+            "IngestFailures",
+            log_group=ingest_fn.log_group,
+            metric_namespace="HadesStarHub",
+            metric_name="IngestFailures",
+            filter_pattern=logs.FilterPattern.any_term("store failed", "archive failed", "forward failed"),
+            metric_value="1",
+        )
+        alarm("IngestFailuresAlarm", ingest_failures.metric(period=five_min, statistic="Sum"))
+        alarm("Api5xx", http_api.metric_server_error(period=five_min), threshold=5)
+
+        if cfg.alarm_email:
+            budgets.CfnBudget(
+                self,
+                "MonthlyBudget",
+                budget=budgets.CfnBudget.BudgetDataProperty(
+                    budget_type="COST",
+                    time_unit="MONTHLY",
+                    budget_limit=budgets.CfnBudget.SpendProperty(amount=cfg.monthly_budget_usd, unit="USD"),
+                ),
+                notifications_with_subscribers=[
+                    budgets.CfnBudget.NotificationWithSubscribersProperty(
+                        notification=budgets.CfnBudget.NotificationProperty(
+                            notification_type=kind,
+                            comparison_operator="GREATER_THAN",
+                            threshold=pct,
+                            threshold_type="PERCENTAGE",
+                        ),
+                        subscribers=[
+                            budgets.CfnBudget.SubscriberProperty(
+                                subscription_type="EMAIL", address=cfg.alarm_email
+                            )
+                        ],
+                    )
+                    for kind, pct in (("ACTUAL", 80), ("FORECASTED", 100))
+                ],
+            )
+
+        # ------------------------------------------------------------ outputs
+        cdk.CfnOutput(self, "SiteUrl", value=site_url)
+        cdk.CfnOutput(self, "DiscordInteractionsUrl", value=f"{http_api.api_endpoint}/discord/interactions")
+        cdk.CfnOutput(
+            self,
+            "WebhookBaseUrl",
+            value=f"{http_api.api_endpoint}/hook/",
+            description="Append the IngestPathSecret value (scripts/show-webhook-url.sh does this)",
+        )
+        cdk.CfnOutput(self, "IngestSecretArn", value=ingest_secret.secret_arn)
+        cdk.CfnOutput(self, "BotTokenSecretArn", value=bot_token.secret_arn)
+        cdk.CfnOutput(self, "ForwardWebhookSecretArn", value=forward_url.secret_arn)
+        cdk.CfnOutput(self, "RegisterCommandsFunction", value=register_fn.function_name)
+
+        self._suppressions()
+
+    def _suppressions(self) -> None:
+        """Every cdk-nag finding we accept, with the reason. Anything new fails CI."""
+        NagSuppressions.add_stack_suppressions(
+            self,
+            [
+                NagPackSuppression(
+                    id="AwsSolutions-IAM4",
+                    reason=(
+                        "AWSLambdaBasicExecutionRole is only used by CDK-managed helper functions "
+                        "(BucketDeployment, custom resource provider, auto-delete objects)."
+                    ),
+                ),
+                NagPackSuppression(
+                    id="AwsSolutions-IAM5",
+                    reason=(
+                        "Wildcards come from CDK grant helpers scoped to one bucket prefix / table and "
+                        "its indexes, X-Ray PutTraceSegments (no resource-level support) "
+                        "and CDK helper functions."
+                    ),
+                ),
+                NagPackSuppression(
+                    id="AwsSolutions-L1",
+                    reason=(
+                        "Our functions use Python 3.13 (latest); "
+                        "CDK-managed helper functions pin their own runtime."
+                    ),
+                ),
+                NagPackSuppression(
+                    id="AwsSolutions-SMG4",
+                    reason=(
+                        "Third-party credentials (Discord token, Discord webhook URL) can't be auto-rotated; "
+                        "manual rotation is documented in docs/runbook.md. The ingest secret is rotatable by "
+                        "re-generating it and updating the game setting."
+                    ),
+                ),
+                NagPackSuppression(
+                    id="AwsSolutions-SNS2",
+                    reason=("Alert topic carries no sensitive data; SSE-KMS would add a CMK cost."),
+                ),
+                NagPackSuppression(
+                    id="AwsSolutions-CFR1", reason="Public stats site; no geo restriction needed."
+                ),
+                NagPackSuppression(
+                    id="AwsSolutions-CFR2",
+                    reason=(
+                        "WAF (~$6+/month) not justified at this scale; API Gateway throttling and CloudFront "
+                        "caching cap abuse. Revisit if traffic grows (docs/adr/0002-security-model.md)."
+                    ),
+                ),
+                NagPackSuppression(
+                    id="AwsSolutions-CFR4",
+                    reason=(
+                        "Default *.cloudfront.net certificate is used until a custom domain is added; "
+                        "TLSv1.2_2021 applies automatically once one is."
+                    ),
+                ),
+                NagPackSuppression(
+                    id="AwsSolutions-APIG1",
+                    reason=(
+                        "Access logging is configured on the default stage via the CfnStage escape hatch."
+                    ),
+                ),
+                NagPackSuppression(
+                    id="AwsSolutions-APIG4",
+                    reason=(
+                        "Public read-only API; /hook is authenticated by an unguessable secret path and "
+                        "/discord/interactions by Ed25519 request signatures checked in the handler."
+                    ),
+                ),
+                NagPackSuppression(
+                    id="AwsSolutions-S1",
+                    reason=("The access-log bucket itself does not log to another bucket (would recurse)."),
+                ),
+            ],
+        )

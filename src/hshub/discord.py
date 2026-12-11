@@ -1,0 +1,128 @@
+"""Discord interactions: signature verification, command definitions, rendering."""
+
+from __future__ import annotations
+
+import re
+import time
+from typing import Any
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from .models import star_label
+
+MAX_SKEW_S = 300
+PING, APPLICATION_COMMAND = 1, 2
+PONG, CHANNEL_MESSAGE = 1, 4
+EPHEMERAL = 1 << 6
+NO_MENTIONS: dict[str, list[str]] = {"parse": []}
+
+COMMANDS: list[dict[str, Any]] = [
+    {
+        "name": "player",
+        "description": "Red Star stats for a player",
+        "options": [
+            {"type": 3, "name": "name", "description": "In-game name", "required": True, "max_length": 64},
+            {
+                "type": 4,
+                "name": "level",
+                "description": "Only this star level",
+                "required": False,
+                "min_value": 1,
+                "max_value": 12,
+            },
+            {"type": 5, "name": "dark", "description": "Dark Red Star (default: true)", "required": False},
+        ],
+    },
+    {
+        "name": "corp",
+        "description": "Corporation summary with recent White Stars",
+        "options": [
+            {
+                "type": 3,
+                "name": "name",
+                "description": "Corporation name",
+                "required": True,
+                "max_length": 64,
+            },
+        ],
+    },
+    {"name": "site", "description": "Link to the stats website"},
+]
+
+
+def verify(
+    public_key_hex: str, signature_hex: str, timestamp: str, body: bytes, now: float | None = None
+) -> bool:
+    """Verify Discord's Ed25519 request signature and reject stale timestamps."""
+    try:
+        ts = int(timestamp)
+        if abs((now if now is not None else time.time()) - ts) > MAX_SKEW_S:
+            return False
+        key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_key_hex))
+        key.verify(bytes.fromhex(signature_hex), timestamp.encode() + body)
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
+
+_MD = re.compile(r"([\\*_~`|>#\[\]()-])")
+
+
+def esc(text: str) -> str:
+    """Escape Discord markdown in names chosen by players."""
+    return _MD.sub(r"\\\1", text)
+
+
+def fmt_duration(seconds: float | None) -> str:
+    if seconds is None:
+        return "-"
+    s = round(seconds)
+    return f"{s // 60}m{s % 60:02d}s"
+
+
+def message(content: str, ephemeral: bool = False) -> dict[str, Any]:
+    data: dict[str, Any] = {"content": content[:2000], "allowed_mentions": NO_MENTIONS}
+    if ephemeral:
+        data["flags"] = EPHEMERAL
+    return {"type": CHANNEL_MESSAGE, "data": data}
+
+
+def options(interaction: dict[str, Any]) -> dict[str, Any]:
+    return {o["name"]: o.get("value") for o in interaction.get("data", {}).get("options", []) or []}
+
+
+def render_player(p: dict[str, Any], level: int | None, dark: bool) -> str:
+    lines = [f"**{esc(p['name'])}**  ·  total stars tracked: {p.get('total_runs', 0)}"]
+    stats: dict[str, dict[str, Any]] = p.get("stats", {})
+    if level is not None:
+        label = star_label(level, dark)
+        stats = {label: stats[label]} if label in stats else {}
+        if not stats:
+            lines.append(f"No {label} runs tracked yet.")
+    for label, s in sorted(
+        stats.items(), key=lambda kv: (kv[0].startswith("D"), int(re.sub(r"\D", "", kv[0])))
+    ):
+        pts = f"{s['avg_points']:,}" if s.get("avg_points") is not None else "-"
+        best = f"{s['best_points']:,}" if s.get("best_points") is not None else "-"
+        lines.append(
+            f"`{label:>5}`  runs {s['runs']:>4}  ·  avg {fmt_duration(s['avg_duration_s'])}"
+            f"  ·  avg pts {pts}  ·  best {best}"
+        )
+    return "\n".join(lines)
+
+
+def render_corp(c: dict[str, Any], whitestars: list[dict[str, Any]], site_url: str) -> str:
+    rec = c.get("white_star_record", {})
+    lines = [
+        f"**{esc(c['name'])}**",
+        f"White Stars: {rec.get('win', 0)}W / {rec.get('loss', 0)}L / {rec.get('draw', 0)}D",
+    ]
+    for w in whitestars:
+        lines.append(
+            f"{w['ended_at'][:10]}  {w['result'].upper():<4}  {w['score']}–{w['opponent_score']}"
+            f"  vs {esc(w['opponent_name'])}"
+        )
+    if c.get("tracked") and site_url:
+        lines.append(f"{site_url}/#/corp/{c['corporation_id']}")
+    return "\n".join(lines)

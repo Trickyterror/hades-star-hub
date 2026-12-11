@@ -1,0 +1,75 @@
+"""GET /api/*: read-only JSON API behind CloudFront (which caches responses)."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from .. import runtime
+from ..models import HEX64
+
+CACHE_S = 60
+_ROUTES: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"^/api/corps$"), "corps"),
+    (re.compile(r"^/api/corps/([0-9a-f]{64})$"), "corp"),
+    (re.compile(r"^/api/players/([0-9a-f]{64})$"), "player"),
+    (re.compile(r"^/api/players$"), "player_search"),
+    (re.compile(r"^/api/whitestars$"), "whitestars"),
+]
+
+
+def _limit(qs: dict[str, str], default: int, cap: int) -> int:
+    try:
+        return max(1, min(cap, int(qs.get("limit", default))))
+    except ValueError:
+        return default
+
+
+def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
+    for pattern, name in _ROUTES:
+        m = pattern.match(path)
+        if not m:
+            continue
+        if name == "corps":
+            return 200, {"corporations": store.list_corps()}
+        if name == "corp":
+            cid = m.group(1)
+            corp = store.get_corp(cid)
+            if corp is None:
+                return 404, {"message": "corporation not found"}
+            return 200, {
+                "corporation": corp,
+                "members": store.corp_members(cid) if corp.get("tracked") else [],
+                "runs": store.corp_runs(cid, _limit(qs, 50, 200)),
+                "whitestars": store.corp_white_stars(cid, 25),
+            }
+        if name == "player":
+            p = store.get_player(m.group(1))
+            if not p:
+                return 404, {"message": "player not found"}
+            corp = store.get_corp(p["corporation_id"])
+            return 200, {"player": {**p, "corporation_name": corp["name"] if corp else None}}
+        if name == "player_search":
+            q = qs.get("name", "")[:64]
+            return (200, {"players": store.find_player(q)}) if q else (400, {"message": "name required"})
+        if name == "whitestars":
+            return 200, {"whitestars": store.recent_white_stars(_limit(qs, 50, 200))}
+    return 404, {"message": "not found"}
+
+
+def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
+    method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
+    if method != "GET":
+        return runtime.respond(405, {"message": "method not allowed"})
+    path = event.get("rawPath", "")
+    if len(path) > 200:
+        return runtime.respond(414, {"message": "uri too long"})
+    try:
+        status, body = route(path, event.get("queryStringParameters") or {}, runtime.store())
+    except Exception:
+        runtime.log.exception("api failed")
+        return runtime.respond(500, {"message": "internal error"})
+    return runtime.respond(status, body, cache_s=CACHE_S if status == 200 else 10)
+
+
+__all__ = ["HEX64", "handler", "route"]

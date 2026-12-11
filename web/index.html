@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hades' Star Hub</title>
+  <meta name="description" content="Red Star and White Star stats for Hades' Star corporations">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="data:,">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/">Hades' Star Hub</a>
+    <nav><a href="#/">Corporations</a><a href="#/whitestars">White Stars</a></nav>
+    <form id="search" class="search" role="search">
+      <label for="q" class="sr-only">Find a player</label>
+      <input id="q" name="q" type="search" placeholder="Find a player…" maxlength="64" autocomplete="off">
+    </form>
+  </header>
+  <main id="app" aria-live="polite"><p class="muted">Loading…</p></main>
+  <footer class="muted">Red Star data from corporation webhooks · White Star data from the public Hades' Star API</footer>
+</body>
+</html>

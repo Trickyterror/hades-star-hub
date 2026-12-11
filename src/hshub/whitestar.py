@@ -1,0 +1,117 @@
+"""Pull finished White Star matches from the game's public Google Cloud Storage bucket.
+
+Each match is one small JSON object named by a UUID. Objects appear to expire after
+about a month, so we poll on a schedule and keep our own permanent copy.
+
+Incremental: only objects updated after (watermark - overlap) are fetched; storage
+is idempotent on the object key, so the overlap never double counts.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.parse
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from .models import UUID, PayloadError, parse_white_star_match
+
+LIST_URL = "https://storage.googleapis.com/storage/v1/b/{bucket}/o"
+OBJECT_URL = "https://storage.googleapis.com/{bucket}/{name}"
+MAX_OBJECT_BYTES = 16 * 1024
+OVERLAP = timedelta(hours=2)
+STATE_KEY = "whitestar_watermark"
+
+Fetch = Callable[[str], tuple[int, bytes]]
+
+
+def _rfc3339(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def list_objects(bucket: str, fetch: Fetch, max_pages: int = 50) -> Iterator[dict[str, Any]]:
+    token: str | None = None
+    for _ in range(max_pages):
+        q = {"fields": "items(name,updated,size),nextPageToken", "maxResults": "1000"}
+        if token:
+            q["pageToken"] = token
+        status, body = fetch(
+            LIST_URL.format(bucket=urllib.parse.quote(bucket, safe="")) + "?" + urllib.parse.urlencode(q)
+        )
+        if status != 200:
+            raise RuntimeError(f"bucket listing failed: HTTP {status}")
+        page = json.loads(body)
+        yield from page.get("items", [])
+        token = page.get("nextPageToken")
+        if not token:
+            return
+
+
+def poll(
+    store: Any,
+    bucket: str,
+    fetch: Fetch,
+    archive: Callable[[str, bytes], None] | None = None,
+    deadline_s: float = 240.0,
+    workers: int = 8,
+) -> dict[str, int]:
+    started = time.monotonic()
+    wm_raw = store.get_state(STATE_KEY)
+    since = _rfc3339(wm_raw) - OVERLAP if wm_raw else datetime.min.replace(tzinfo=UTC)
+
+    todo: list[tuple[str, datetime]] = []
+    newest = _rfc3339(wm_raw) if wm_raw else None
+    for obj in list_objects(bucket, fetch):
+        name, updated = obj.get("name", ""), obj.get("updated")
+        if not UUID.match(name) or not updated or int(obj.get("size", 0)) > MAX_OBJECT_BYTES:
+            continue
+        ts = _rfc3339(updated)
+        if ts > since:
+            todo.append((name, ts))
+    todo.sort(key=lambda t: t[1])
+
+    stats = {"listed_new": len(todo), "stored": 0, "duplicate": 0, "invalid": 0, "failed": 0}
+
+    def get(name: str) -> tuple[int, bytes]:
+        return fetch(
+            OBJECT_URL.format(
+                bucket=urllib.parse.quote(bucket, safe=""), name=urllib.parse.quote(name, safe="")
+            )
+        )
+
+    # Fetch in parallel, store in order, and only advance the watermark past
+    # objects that were handled, so a timeout or failure resumes correctly.
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            step = workers * 4
+            for i in range(0, len(todo), step):
+                if time.monotonic() - started > deadline_s:
+                    return stats  # watermark below covers what was finished
+                batch = todo[i : i + step]
+                for (name, ts), (status, body) in zip(
+                    batch, pool.map(lambda t: get(t[0]), batch), strict=True
+                ):
+                    if status == 404:  # expired between listing and fetch: nothing to keep
+                        stats["invalid"] += 1
+                    elif status != 200:
+                        stats["failed"] += 1
+                        return stats  # stop in order; retry from here next run
+                    else:
+                        try:
+                            match = parse_white_star_match(name, json.loads(body))
+                        except (PayloadError, ValueError):
+                            stats["invalid"] += 1
+                        else:
+                            if archive:
+                                archive(name, body)
+                            stored = store.record_white_star_match(match)
+                            stats["stored" if stored else "duplicate"] += 1
+                    if newest is None or ts > newest:
+                        newest = ts
+    finally:
+        if newest is not None:
+            store.set_state(STATE_KEY, newest.isoformat())
+    return stats
