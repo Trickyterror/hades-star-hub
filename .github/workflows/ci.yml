@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  CDK_CLI_VERSION: "2.178.0" # pinned; keep in step with aws-cdk-lib in infra/requirements.txt
+  CDK_CLI_VERSION: "2.1149.0" # pinned; keep in step with aws-cdk-lib in infra/requirements.txt
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -56,9 +56,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Gitleaks (full history, pinned image)
+        run: >
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3
+          git /repo --redact --verbose --exit-code 1
 
   synth:
     name: CDK synth + cdk-nag
