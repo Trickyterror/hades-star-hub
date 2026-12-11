@@ -118,7 +118,7 @@ RED_STAR_SOURCES = ("discord-channel", "webhook-relay")
 def load_config(scope: Construct) -> Config:
     c = scope.node.try_get_context("hshub") or {}
     cfg = Config(
-        region=c.get("region", "us-west-2"),
+        region=c.get("region", "us-east-2"),
         alarm_email=c.get("alarmEmail", ""),
         monthly_budget_usd=int(c.get("monthlyBudgetUsd", 10)),
         discord_app_id=str(c.get("discordAppId", "0")),

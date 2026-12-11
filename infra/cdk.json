@@ -3,7 +3,7 @@
   "watch": { "include": ["**"] },
   "context": {
     "hshub": {
-      "region": "us-west-2",
+      "region": "us-east-2",
       "alarmEmail": "",
       "monthlyBudgetUsd": 10,
       "discordAppId": "1580750277252878538",
