@@ -97,7 +97,7 @@ class DynamoStore:
                 if "ConditionalCheckFailed" in codes:
                     return False
                 if codes == {"TransactionConflict"} and attempt < TX_RETRIES:
-                    time.sleep(random.uniform(0.05, 0.2) * (attempt + 1))  # noqa: S311 - jitter only
+                    time.sleep(random.uniform(0.05, 0.2) * (attempt + 1))  # noqa: S311  # nosec B311 - retry jitter, not security
                     continue
                 raise
         return True
