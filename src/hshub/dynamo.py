@@ -24,6 +24,8 @@ condition expressions, so retries and replays never double count.
 
 from __future__ import annotations
 
+import random
+import time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -40,6 +42,7 @@ if TYPE_CHECKING:
 _ser = TypeSerializer()
 _de = TypeDeserializer()
 MAX_TX_ITEMS = 100
+TX_RETRIES = 3
 
 
 def _av(v: Any) -> dict[str, Any]:
@@ -83,14 +86,20 @@ class DynamoStore:
         """Run one atomic transaction. Returns False if a condition check failed."""
         if len(items) > MAX_TX_ITEMS:  # never split: splitting would break atomicity
             raise ValueError("transaction too large")
-        try:
-            self.db.transact_write_items(TransactItems=items)
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "TransactionCanceledException":
-                reasons = exc.response.get("CancellationReasons", [])
-                if any(r.get("Code") == "ConditionalCheckFailed" for r in reasons):
+        for attempt in range(TX_RETRIES + 1):
+            try:
+                self.db.transact_write_items(TransactItems=items)
+                return True
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] != "TransactionCanceledException":
+                    raise
+                codes = {r.get("Code") for r in exc.response.get("CancellationReasons", [])} - {None, "None"}
+                if "ConditionalCheckFailed" in codes:
                     return False
-            raise
+                if codes == {"TransactionConflict"} and attempt < TX_RETRIES:
+                    time.sleep(random.uniform(0.05, 0.2) * (attempt + 1))  # noqa: S311 - jitter only
+                    continue
+                raise
         return True
 
     def _update(

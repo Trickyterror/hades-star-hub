@@ -21,7 +21,8 @@ GitHub setting: tokens only ever go into AWS Secrets Manager.
 
 Connect GitHub to Claude (claude.ai → Settings → Connectors → GitHub) so Claude
 can create the private repository, push the code and configure branch
-protection. If you'd rather do it yourself: create an empty **private** repo,
+protection. Branch protection matters for security: the AWS deploy role trusts
+the `main` branch, so `main` must only change through pull requests that pass CI. If you'd rather do it yourself: create an empty **private** repo,
 push this code to `main`, and turn on branch protection for `main` (require a
 pull request and the `CI` checks).
 
@@ -34,8 +35,8 @@ Upload `scripts/aws-bootstrap.sh` (Actions → Upload file), then run:
 bash aws-bootstrap.sh <github-owner>/<repo>
 ```
 
-This creates the GitHub deploy role (only the `production` environment of your
-repo can use it) and bootstraps CDK. It prints a role ARN. That ARN isn't
+This creates the GitHub deploy role (only workflows running on your repo's `main`
+branch can use it) and bootstraps CDK. It prints a role ARN. That ARN isn't
 secret: set it as the repository **variable** `AWS_DEPLOY_ROLE_ARN`
 (Settings → Secrets and variables → Actions → **Variables**). Claude can do this
 for you once GitHub is connected.
@@ -86,5 +87,5 @@ show in your Discord channel and on the website.
 ## 7. Alerts and budget
 
 Set `alarmEmail` in `infra/cdk.json` (pull request). After deploying, confirm the
-two emails from AWS (alarm topic subscription and budget). You'll be emailed if
+SNS subscription email from AWS (budget alerts need no confirmation). You'll be emailed if
 errors occur or spend passes 80% of `monthlyBudgetUsd` (default $10).

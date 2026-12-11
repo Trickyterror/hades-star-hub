@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CDK_CLI_VERSION: "2.178.0" # pinned; keep in step with aws-cdk-lib in infra/requirements.txt
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -38,9 +41,11 @@ jobs:
       - name: Tests (memory + DynamoDB via moto)
         run: pytest -rs
       - name: Check every contract test ran against DynamoDB
+        shell: bash # implies -eo pipefail, so a pytest failure isn't hidden by tee
         run: |
-          pytest -q -k "dynamo" 2>&1 | tee /tmp/dyn.txt
-          ! grep -q "skipped" /tmp/dyn.txt
+          python -c "import moto, boto3"
+          pytest -k dynamo -o addopts="" -rs | tee /tmp/dyn.txt
+          ! grep -qiE '[0-9]+ skipped' /tmp/dyn.txt
 
   secrets:
     name: Secret scan
@@ -76,7 +81,7 @@ jobs:
       - run: scripts/build_lambda.sh
       - name: Synthesize (fails on any unsuppressed cdk-nag finding)
         working-directory: infra
-        run: npx --yes aws-cdk@2 synth --quiet
+        run: npx --yes aws-cdk@${{ env.CDK_CLI_VERSION }} synth --quiet
       - uses: actions/upload-artifact@v4
         with:
           name: cloudformation-template

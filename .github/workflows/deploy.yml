@@ -1,5 +1,7 @@
 name: Deploy
 
+# Only main can deploy: the AWS role trusts repo:<owner>/<repo>:ref:refs/heads/main,
+# and main only changes through pull requests that pass CI (branch protection).
 on:
   push:
     branches: [main]
@@ -7,21 +9,19 @@ on:
 
 permissions:
   contents: read
-  id-token: write # OIDC: short-lived AWS credentials, no stored keys
+
+env:
+  CDK_CLI_VERSION: "2.178.0" # pinned; keep in step with aws-cdk-lib in infra/requirements.txt
 
 concurrency:
   group: deploy-production
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy to AWS
-    if: vars.AWS_DEPLOY_ROLE_ARN != ''
+  test:
+    name: Test (no AWS access)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    environment:
-      name: production
-      url: ${{ steps.smoke.outputs.site_url }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,15 +30,30 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: |
-            requirements-*.txt
-            infra/requirements.txt
+          cache-dependency-path: requirements-*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+
+  deploy:
+    name: Deploy to AWS
+    needs: test
+    if: github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # OIDC: short-lived AWS credentials; this job installs only pinned CDK deps
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: pip install -r requirements-dev.txt -r infra/requirements.txt
-      - name: Tests (gate deploy even if branch protection is bypassed)
-        run: pytest -q
+      - run: pip install -r infra/requirements.txt
       - run: scripts/build_lambda.sh
       - name: Read region
         id: cfg
@@ -50,15 +65,14 @@ jobs:
           role-session-name: gh-${{ github.run_id }}
       - name: Diff (logged for review)
         working-directory: infra
-        run: npx --yes aws-cdk@2 diff || true
+        run: npx --yes aws-cdk@${{ env.CDK_CLI_VERSION }} diff || true
       - name: Deploy
         working-directory: infra
-        run: npx --yes aws-cdk@2 deploy --require-approval never --outputs-file outputs.json
+        run: npx --yes aws-cdk@${{ env.CDK_CLI_VERSION }} deploy --require-approval never --outputs-file outputs.json
       - name: Smoke test
-        id: smoke
         run: |
           SITE=$(jq -r '.HadesStarHub.SiteUrl' infra/outputs.json)
-          echo "site_url=$SITE" >> "$GITHUB_OUTPUT"
+          echo "Site: $SITE" >> "$GITHUB_STEP_SUMMARY"
           for path in / /api/corps /api/whitestars; do
             code=$(curl -s -o /dev/null -w '%{http_code}' --retry 5 --retry-all-errors --retry-delay 10 "$SITE$path")
             echo "$path -> $code"

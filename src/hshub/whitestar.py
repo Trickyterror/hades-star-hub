@@ -10,6 +10,7 @@ is idempotent on the object key, so the overlap never double counts.
 from __future__ import annotations
 
 import json
+import logging
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator
@@ -26,15 +27,24 @@ OVERLAP = timedelta(hours=2)
 STATE_KEY = "whitestar_watermark"
 
 Fetch = Callable[[str], tuple[int, bytes]]
+log = logging.getLogger("hshub")
 
 
 def _rfc3339(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def list_objects(bucket: str, fetch: Fetch, max_pages: int = 50) -> Iterator[dict[str, Any]]:
+class ListingIncompleteError(RuntimeError):
+    """The bucket listing could not be completed; the watermark must not advance."""
+
+
+def list_objects(bucket: str, fetch: Fetch, deadline: float | None = None) -> Iterator[dict[str, Any]]:
+    """List every object. Names are random UUIDs (not time-ordered), so a partial
+    listing could miss new matches: it raises instead of returning early."""
     token: str | None = None
-    for _ in range(max_pages):
+    while True:
+        if deadline is not None and time.monotonic() > deadline:
+            raise ListingIncompleteError("deadline reached while listing")
         q = {"fields": "items(name,updated,size),nextPageToken", "maxResults": "1000"}
         if token:
             q["pageToken"] = token
@@ -64,7 +74,8 @@ def poll(
 
     todo: list[tuple[str, datetime]] = []
     newest = _rfc3339(wm_raw) if wm_raw else None
-    for obj in list_objects(bucket, fetch):
+    # Listing must finish within half the budget, leaving the rest for fetching.
+    for obj in list_objects(bucket, fetch, deadline=started + deadline_s / 2):
         name, updated = obj.get("name", ""), obj.get("updated")
         if not UUID.match(name) or not updated or int(obj.get("size", 0)) > MAX_OBJECT_BYTES:
             continue
@@ -94,9 +105,15 @@ def poll(
                 for (name, ts), (status, body) in zip(
                     batch, pool.map(lambda t: get(t[0]), batch), strict=True
                 ):
-                    if status == 404:  # expired between listing and fetch: nothing to keep
+                    if status in (403, 404, 410):  # expired or forbidden: retrying won't help
+                        log.warning(
+                            json.dumps({"msg": "whitestar_object_skipped", "object": name, "status": status})
+                        )
                         stats["invalid"] += 1
                     elif status != 200:
+                        log.warning(
+                            json.dumps({"msg": "whitestar_object_failed", "object": name, "status": status})
+                        )
                         stats["failed"] += 1
                         return stats  # stop in order; retry from here next run
                     else:

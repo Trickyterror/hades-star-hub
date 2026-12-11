@@ -6,7 +6,8 @@
 #
 # It creates:
 #   1. A GitHub OIDC identity provider + "hshub-github-deploy" role that ONLY the
-#      production environment of <owner>/<repo> can assume. No access keys exist anywhere.
+#      main branch of <owner>/<repo> can assume (main only changes via reviewed PRs).
+#      No access keys exist anywhere.
 #   2. The CDK bootstrap stack (S3 asset bucket + deploy roles) for this account/region.
 # The deploy role may only assume the CDK bootstrap roles; CloudFormation does the rest.
 set -euo pipefail
@@ -38,6 +39,8 @@ Resources:
   GitHubOidc:
     Type: AWS::IAM::OIDCProvider
     Condition: MakeProvider
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       Url: https://token.actions.githubusercontent.com
       ClientIdList: [sts.amazonaws.com]
@@ -59,7 +62,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub repo:${Repo}:environment:production
+                token.actions.githubusercontent.com:sub: !Sub repo:${Repo}:ref:refs/heads/main
       Policies:
         - PolicyName: assume-cdk-bootstrap-roles-only
           PolicyDocument:
@@ -73,8 +76,13 @@ Outputs:
     Value: !GetAtt DeployRole.Arn
 YAML
 
+# Create the provider unless one exists that this stack doesn't own. (If this stack owns
+# it, keep CreateProvider=true: flipping it would make CloudFormation remove it.)
 CREATE_PROVIDER=true
-if aws iam list-open-id-connect-providers --query 'OpenIDConnectProviderList[].Arn' --output text \
+if aws cloudformation describe-stack-resource --region "$REGION" --stack-name hshub-github-oidc \
+    --logical-resource-id GitHubOidc >/dev/null 2>&1; then
+  CREATE_PROVIDER=true
+elif aws iam list-open-id-connect-providers --query 'OpenIDConnectProviderList[].Arn' --output text \
     | grep -q 'token.actions.githubusercontent.com'; then
   CREATE_PROVIDER=false
 fi

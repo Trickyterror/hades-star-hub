@@ -106,3 +106,35 @@ def test_invalid_and_oversized_objects_skipped() -> None:
     b.objects["not-a-uuid"] = ("2026-12-03T10:00:00.000+00:00", b"{}")
     stats = poll(st, BUCKET, b)
     assert stats == {"listed_new": 1, "stored": 0, "duplicate": 0, "invalid": 1, "failed": 0}
+
+
+def test_incomplete_listing_raises_and_keeps_watermark(monkeypatch: Any) -> None:
+    import pytest
+
+    from hshub import whitestar
+
+    b, st = FakeBucket(), MemoryStore()
+    for d in range(1, 8):
+        b.add(f"2026-12-0{d}T10:00:00.000+00:00")
+    st.set_state(STATE_KEY, "2026-11-30T00:00:00+00:00")
+    clock = iter(range(0, 10_000, 100))  # each monotonic() call advances 100s
+    monkeypatch.setattr(whitestar.time, "monotonic", lambda: float(next(clock)))
+    with pytest.raises(whitestar.ListingIncompleteError):
+        poll(st, BUCKET, b, deadline_s=240)
+    assert st.get_state(STATE_KEY) == "2026-11-30T00:00:00+00:00"
+    assert st.matches == {}
+
+
+def test_forbidden_object_skipped_not_blocking() -> None:
+    b, st = FakeBucket(), MemoryStore()
+    b.add("2026-12-01T10:00:00.000+00:00")
+    gone = b.add("2026-12-02T10:00:00.000+00:00")
+    b.add("2026-12-03T10:00:00.000+00:00")
+    original = b.__call__
+
+    def fetch(url: str) -> tuple[int, bytes]:
+        return (403, b"") if url.endswith(gone) else original(url)
+
+    stats = poll(st, BUCKET, fetch, workers=1)
+    assert stats["stored"] == 2 and stats["invalid"] == 1 and stats["failed"] == 0
+    assert st.get_state(STATE_KEY) == "2026-12-03T10:00:00+00:00"
