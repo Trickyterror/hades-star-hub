@@ -159,8 +159,9 @@ def test_api_errors_do_not_move_cursor(
     discord.files.clear()  # attachment download will 404
     with pytest.raises(DiscordApiError):
         ChannelSync(store, api_for(discord)).run(CHANNEL, far())
-    assert store.get_state(f"discord_after#{CHANNEL}") is None  # page {mid} will be read again
-    assert mid in discord.messages[-1]["id"]
+    # The failed message is not marked done: the backfill cursor still points past it.
+    assert store.get_state(f"discord_backfill_before#{CHANNEL}") == str(int(mid) + 1)
+    assert store.get_state(f"discord_backfill_done#{CHANNEL}") is None
 
 
 def test_attachment_host_allowlist(discord: FakeDiscord) -> None:
@@ -198,3 +199,20 @@ def test_deadline_stops_backfill_and_resumes(
     ChannelSync(store, api_for(discord)).run(CHANNEL, far())
     assert store.get_state(f"discord_backfill_done#{CHANNEL}") == "1"
     assert len(store.corp_runs(TITANS, 200)) > 0
+
+
+def test_stops_mid_page_and_resumes_exactly(
+    store: Any, discord: FakeDiscord, redstar_events: list[dict[str, Any]], monkeypatch: Any
+) -> None:
+    for e in redstar_events:
+        discord.post(e)
+    # A clock that advances one second per check: the run gets 10 checks, then stops mid-page.
+    ticks = iter(range(10_000))
+    monkeypatch.setattr("hshub.discord_channel.time.monotonic", lambda: float(next(ticks)))
+    first = ChannelSync(store, api_for(discord)).run(CHANNEL, deadline=10)
+    assert 0 < first["messages"] < len(redstar_events)
+    monkeypatch.setattr("hshub.discord_channel.time.monotonic", lambda: 0.0)
+    second = ChannelSync(store, api_for(discord)).run(CHANNEL, deadline=1)
+    assert first["messages"] + second["messages"] == len(redstar_events)  # nothing re-read, nothing skipped
+    assert second["duplicate"] == 0
+    assert store.get_state(f"discord_backfill_done#{CHANNEL}") == "1"
