@@ -11,6 +11,8 @@
       "whitestarBucket": "hades-star-public-xq8f-d4rg-v0d9",
       "whitestarPollMinutes": 30,
       "whitestarLiveUrl": "",
+      "redStarSource": "discord-channel",
+      "redStarChannelIds": [],
       "whitestarLivePollMinutes": 10,
       "logRetentionDays": 30
     },

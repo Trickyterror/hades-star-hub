@@ -4,9 +4,10 @@ Red Star and White Star stats for Hades' Star corporations: a public website, a
 read-only JSON API and Discord slash commands, running serverless on AWS for a few
 dollars a month or less.
 
-- **Red Stars** come from the in-game corporation webhook. The game posts to our
-  endpoint; we store the event and forward the original message to your Discord
-  channel unchanged, so the channel keeps working as before.
+- **Red Stars** come from the in-game corporation webhook, which keeps posting to
+  your Discord channel as usual. Every minute a job reads new messages in that
+  channel over Discord's API and stores each event's `data.json`. On first run it
+  also backfills the channel's history. No always-on bot is needed.
 - **White Stars** come from the game's public match-report bucket, polled every
   30 minutes and archived permanently (the source only keeps about a month).
 - **Live White Stars** (matches in progress, scheduled end, corp level/XP/badge)
@@ -18,10 +19,11 @@ dollars a month or less.
 
 ```mermaid
 flowchart LR
-  game[Game webhook] -->|POST /hook/secret| ingest[ingest λ]
-  ingest --> raw[(S3 raw archive)]
-  ingest --> ddb[(DynamoDB)]
-  ingest -->|original request| dwh[Discord channel]
+  game[Game webhook] --> chan[Discord channel]
+  cron[EventBridge 1 min] --> reader[channel-poll λ]
+  chan -->|REST API, bot token| reader
+  reader --> raw[(S3 raw archive)]
+  reader --> ddb[(DynamoDB)]
   sched[EventBridge 30 min] --> poll[whitestar λ]
   gcs[Public White Star bucket] --> poll
   poll --> raw
@@ -59,7 +61,8 @@ deploys through GitHub OIDC; there are no AWS keys anywhere.
 |---|---|
 | `src/hshub/models.py` | Strict validation of untrusted game payloads |
 | `src/hshub/store.py`, `dynamo.py` | Storage contract, in-memory and DynamoDB implementations |
-| `src/hshub/handlers/` | Lambda entry points (ingest, api, interactions, whitestar_poll, register_commands) |
+| `src/hshub/discord_channel.py` | Reads Red Star events out of the Discord channel (cursors, backfill, rate limits) |
+| `src/hshub/handlers/` | Lambda entry points (channel_poll, api, interactions, whitestar_poll, register_commands; ingest for the optional relay) |
 | `web/` | Static site (no build step, no third-party code) |
 | `infra/` | AWS CDK app (Python) |
 | `scripts/` | Bootstrap, Lambda build, webhook URL, replay, local dev server |

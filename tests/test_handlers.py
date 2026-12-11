@@ -229,3 +229,31 @@ def test_api_routes(redstar_events: list[dict[str, Any]]) -> None:
 def test_api_rejects_non_get() -> None:
     ev = {"requestContext": {"http": {"method": "POST"}}, "rawPath": "/api/corps"}
     assert api.handler(ev, None)["statusCode"] == 405
+
+
+# ------------------------------------------------------------------- channel poller
+def test_channel_poll_skips_until_token_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hshub.handlers import channel_poll
+
+    monkeypatch.setattr(runtime, "secret", lambda _k: None)
+    assert channel_poll.handler({}, None) == {"skipped": True}
+
+
+def test_channel_poll_runs_each_channel(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hshub.handlers import channel_poll
+
+    seen: list[str] = []
+
+    class FakeSync:
+        def __init__(self, *_a: Any) -> None: ...
+
+        def run(self, cid: str, _deadline: float) -> dict[str, int]:
+            seen.append(cid)
+            return {"new": 0}
+
+    monkeypatch.setattr(runtime, "secret", lambda _k: "tkn")
+    monkeypatch.setattr(runtime, "store", lambda: MemoryStore())
+    monkeypatch.setenv("RED_STAR_CHANNEL_IDS", "111, 222,")
+    monkeypatch.setattr(channel_poll, "ChannelSync", FakeSync)
+    assert channel_poll.handler({}, None) == {"111": {"new": 0}, "222": {"new": 0}}
+    assert seen == ["111", "222"]

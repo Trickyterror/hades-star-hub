@@ -3,7 +3,8 @@
 Request paths:
   browser ──► CloudFront ──► S3 (static site, private via OAC)
                          └─► /api/* ──► HTTP API ──► api Lambda ──► DynamoDB (cached 60s at edge)
-  game webhook ──► HTTP API /hook/{secret} ──► ingest Lambda ──► S3 raw + DynamoDB ──► Discord webhook
+  game webhook ──► Discord channel ◄── channel-poll Lambda (every minute, bot token) ──► S3 raw + DynamoDB
+  (optional, redStarSource=webhook-relay: game ──► /hook/{secret} ──► ingest Lambda ──► Discord webhook)
   Discord ──► HTTP API /discord/interactions ──► interactions Lambda ──► DynamoDB
   EventBridge (every 30 min) ──► whitestar Lambda ──► public GCS bucket ──► S3 raw + DynamoDB
 """
@@ -107,11 +108,16 @@ class Config:
     whitestar_live_url: str
     whitestar_live_poll_minutes: int
     log_retention_days: int
+    red_star_source: str  # "discord-channel" (default) or "webhook-relay"
+    red_star_channel_ids: tuple[str, ...]
+
+
+RED_STAR_SOURCES = ("discord-channel", "webhook-relay")
 
 
 def load_config(scope: Construct) -> Config:
     c = scope.node.try_get_context("hshub") or {}
-    return Config(
+    cfg = Config(
         region=c.get("region", "us-west-2"),
         alarm_email=c.get("alarmEmail", ""),
         monthly_budget_usd=int(c.get("monthlyBudgetUsd", 10)),
@@ -122,7 +128,14 @@ def load_config(scope: Construct) -> Config:
         whitestar_live_url=c.get("whitestarLiveUrl", ""),
         whitestar_live_poll_minutes=int(c.get("whitestarLivePollMinutes", 10)),
         log_retention_days=int(c.get("logRetentionDays", 30)),
+        red_star_source=c.get("redStarSource", "discord-channel"),
+        red_star_channel_ids=tuple(str(x) for x in c.get("redStarChannelIds", [])),
     )
+    if cfg.red_star_source not in RED_STAR_SOURCES:
+        raise ValueError(f"redStarSource must be one of {RED_STAR_SOURCES}")
+    if not all(x.isdigit() for x in cfg.red_star_channel_ids):
+        raise ValueError("redStarChannelIds must be numeric Discord channel IDs")
+    return cfg
 
 
 class HsHubStack(cdk.Stack):
@@ -193,22 +206,11 @@ class HsHubStack(cdk.Stack):
 
         # ------------------------------------------------------------ secrets
         # Values are set by a human in the console; they never pass through CI or git.
-        ingest_secret = sm.Secret(
-            self,
-            "IngestPathSecret",
-            description="Random path segment authenticating the game webhook (auto-generated).",
-            generate_secret_string=sm.SecretStringGenerator(exclude_punctuation=True, password_length=40),
-        )
+        relay = cfg.red_star_source == "webhook-relay"
         bot_token = sm.Secret(
             self,
             "DiscordBotToken",
             description="Discord bot token. Set in the console; see docs/setup.md.",
-            secret_string_value=cdk.SecretValue.unsafe_plain_text(PLACEHOLDER),
-        )
-        forward_url = sm.Secret(
-            self,
-            "DiscordForwardWebhook",
-            description="The corp channel's real Discord webhook URL. Set in the console; see docs/setup.md.",
             secret_string_value=cdk.SecretValue.unsafe_plain_text(PLACEHOLDER),
         )
 
@@ -236,20 +238,58 @@ class HsHubStack(cdk.Stack):
                 log_group=group,
             )
 
-        ingest_fn = fn(
-            "Ingest",
-            "ingest.handler",
-            timeout=15,
+        # Red Stars: read the Discord channel the game's webhook posts to (default),
+        # or optionally relay the webhook through our own endpoint (ADR 0001/0003).
+        channel_fn = fn(
+            "ChannelPoll",
+            "channel_poll.handler",
+            timeout=60,
             env={
                 "RAW_BUCKET": raw_bucket.bucket_name,
-                "INGEST_SECRET_ARN": ingest_secret.secret_arn,
-                "FORWARD_WEBHOOK_SECRET_ARN": forward_url.secret_arn,
+                "BOT_TOKEN_SECRET_ARN": bot_token.secret_arn,
+                "RED_STAR_CHANNEL_IDS": ",".join(cfg.red_star_channel_ids),
             },
         )
-        table.grant_read_write_data(ingest_fn)
-        raw_bucket.grant_put(ingest_fn, "webhook/*")
-        ingest_secret.grant_read(ingest_fn)
-        forward_url.grant_read(ingest_fn)
+        table.grant_read_write_data(channel_fn)
+        raw_bucket.grant_put(channel_fn, "discord/*")
+        bot_token.grant_read(channel_fn)
+        if cfg.red_star_channel_ids:
+            events.Rule(
+                self,
+                "ChannelPollSchedule",
+                schedule=events.Schedule.rate(Duration.minutes(1)),
+                targets=[targets.LambdaFunction(channel_fn, retry_attempts=0)],
+            )
+
+        ingest_fn: lambda_.Function | None = None
+        ingest_secret: sm.Secret | None = None
+        if relay:
+            ingest_secret = sm.Secret(
+                self,
+                "IngestPathSecret",
+                description="Random path segment authenticating the game webhook (auto-generated).",
+                generate_secret_string=sm.SecretStringGenerator(exclude_punctuation=True, password_length=40),
+            )
+            forward_url = sm.Secret(
+                self,
+                "DiscordForwardWebhook",
+                description="Real Discord webhook URL of the corp channel (set in the console).",
+                secret_string_value=cdk.SecretValue.unsafe_plain_text(PLACEHOLDER),
+            )
+            ingest_fn = fn(
+                "Ingest",
+                "ingest.handler",
+                timeout=15,
+                env={
+                    "RAW_BUCKET": raw_bucket.bucket_name,
+                    "INGEST_SECRET_ARN": ingest_secret.secret_arn,
+                    "FORWARD_WEBHOOK_SECRET_ARN": forward_url.secret_arn,
+                },
+            )
+            table.grant_read_write_data(ingest_fn)
+            raw_bucket.grant_put(ingest_fn, "webhook/*")
+            ingest_secret.grant_read(ingest_fn)
+            forward_url.grant_read(ingest_fn)
 
         api_fn = fn("Api", "api.handler", timeout=10)
         table.grant_read_data(api_fn)
@@ -302,11 +342,12 @@ class HsHubStack(cdk.Stack):
             methods=[apigw.HttpMethod.GET],
             integration=integrations.HttpLambdaIntegration("ApiInt", api_fn),
         )
-        http_api.add_routes(
-            path="/hook/{secret}",
-            methods=[apigw.HttpMethod.POST],
-            integration=integrations.HttpLambdaIntegration("IngestInt", ingest_fn),
-        )
+        if ingest_fn is not None:
+            http_api.add_routes(
+                path="/hook/{secret}",
+                methods=[apigw.HttpMethod.POST],
+                integration=integrations.HttpLambdaIntegration("IngestInt", ingest_fn),
+            )
 
         stage = http_api.default_stage.node.default_child  # type: ignore[union-attr]
         if not isinstance(stage, apigw.CfnStage):
@@ -481,8 +522,11 @@ class HsHubStack(cdk.Stack):
             a.add_alarm_action(alarm_action)
 
         five_min = Duration.minutes(5)
-        for name, f in (("Ingest", ingest_fn), ("Api", api_fn), ("Interactions", interactions_fn)):
+        for name, f in (("Api", api_fn), ("Interactions", interactions_fn)):
             alarm(f"{name}Errors", f.metric_errors(period=five_min, statistic="Sum"))
+        # The channel poller runs every minute; a brief Discord hiccup is retried next
+        # minute, so only alarm on a sustained failure (5+ errors in 15 minutes).
+        alarm("ChannelPollErrors", channel_fn.metric_errors(period=Duration.minutes(15), statistic="Sum"), 5)
         alarm(
             "WhiteStarPollErrors",
             poll_fn.metric_errors(period=Duration.hours(1), statistic="Sum"),
@@ -493,18 +537,22 @@ class HsHubStack(cdk.Stack):
             live_fn.metric_errors(period=Duration.hours(1), statistic="Sum"),
             threshold=3,
         )
-        # Handled failures inside ingest (store/archive) are logged, not thrown, so the
-        # game's message still reaches Discord; alarm on them via a metric filter.
-        ingest_failures = logs.MetricFilter(
-            self,
-            "IngestFailures",
-            log_group=ingest_fn.log_group,
-            metric_namespace="HadesStarHub",
-            metric_name="IngestFailures",
-            filter_pattern=logs.FilterPattern.any_term("store failed", "archive failed", "forward failed"),
-            metric_value="1",
-        )
-        alarm("IngestFailuresAlarm", ingest_failures.metric(period=five_min, statistic="Sum"))
+        if ingest_fn is not None:
+            alarm("IngestErrors", ingest_fn.metric_errors(period=five_min, statistic="Sum"))
+            # Handled failures inside ingest (store/archive) are logged, not thrown, so the
+            # game's message still reaches Discord; alarm on them via a metric filter.
+            ingest_failures = logs.MetricFilter(
+                self,
+                "IngestFailures",
+                log_group=ingest_fn.log_group,
+                metric_namespace="HadesStarHub",
+                metric_name="IngestFailures",
+                filter_pattern=logs.FilterPattern.any_term(
+                    "store failed", "archive failed", "forward failed"
+                ),
+                metric_value="1",
+            )
+            alarm("IngestFailuresAlarm", ingest_failures.metric(period=five_min, statistic="Sum"))
         alarm("Api5xx", http_api.metric_server_error(period=five_min), threshold=5)
 
         if cfg.alarm_email:
@@ -537,15 +585,16 @@ class HsHubStack(cdk.Stack):
         # ------------------------------------------------------------ outputs
         cdk.CfnOutput(self, "SiteUrl", value=site_url)
         cdk.CfnOutput(self, "DiscordInteractionsUrl", value=f"{http_api.api_endpoint}/discord/interactions")
-        cdk.CfnOutput(
-            self,
-            "WebhookBaseUrl",
-            value=f"{http_api.api_endpoint}/hook/",
-            description="Append the IngestPathSecret value (scripts/show-webhook-url.sh does this)",
-        )
-        cdk.CfnOutput(self, "IngestSecretArn", value=ingest_secret.secret_arn)
         cdk.CfnOutput(self, "BotTokenSecretArn", value=bot_token.secret_arn)
-        cdk.CfnOutput(self, "ForwardWebhookSecretArn", value=forward_url.secret_arn)
+        cdk.CfnOutput(self, "ChannelPollFunction", value=channel_fn.function_name)
+        if ingest_secret is not None:
+            cdk.CfnOutput(
+                self,
+                "WebhookBaseUrl",
+                value=f"{http_api.api_endpoint}/hook/",
+                description="Append the IngestPathSecret value (scripts/show-webhook-url.sh does this)",
+            )
+            cdk.CfnOutput(self, "IngestSecretArn", value=ingest_secret.secret_arn)
         cdk.CfnOutput(self, "RegisterCommandsFunction", value=register_fn.function_name)
 
         self._suppressions()
@@ -615,7 +664,7 @@ class HsHubStack(cdk.Stack):
                 NagPackSuppression(
                     id="AwsSolutions-APIG4",
                     reason=(
-                        "Public read-only API; /hook is authenticated by an unguessable secret path and "
+                        "Public read-only API; /hook (relay mode only) uses an unguessable secret path and "
                         "/discord/interactions by Ed25519 request signatures checked in the handler."
                     ),
                 ),

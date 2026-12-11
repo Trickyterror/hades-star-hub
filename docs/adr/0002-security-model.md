@@ -6,7 +6,8 @@
 
 | Entry point | Who can call | Control |
 |---|---|---|
-| `POST /hook/{secret}` | Anyone who knows the URL | 40-char random path secret, compared in constant time; 404 otherwise. Never logged: access logs record the route template only. Payload strictly validated (types, lengths, hex IDs). |
+| Discord channel reader | Outbound only | Bot token from Secrets Manager; only webhook messages count; attachments fetched only from Discord CDN hosts, without the token, max 64 KB, strictly validated. Bot permissions are View Channel + Read Message History only. |
+| `POST /hook/{secret}` (relay mode only; not deployed by default) | Anyone who knows the URL | 40-char random path secret, compared in constant time; 404 otherwise. Never logged: access logs record the route template only. Payload strictly validated (types, lengths, hex IDs). |
 | `POST /discord/interactions` | Discord | Ed25519 signature on every request; timestamps more than 5 minutes off are rejected. Replies disable all mentions, so player names can't ping `@everyone`. |
 | `GET /api/*` | Public | Read-only Lambda role; strict path regexes; CloudFront caching (60s); API Gateway throttling (20 rps, burst 50). |
 | Website | Public | Private S3 behind CloudFront OAC; strict CSP (`default-src 'none'`, no inline script); HSTS, DENY framing, nosniff. Data is rendered with `textContent` only. |

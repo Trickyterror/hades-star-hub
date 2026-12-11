@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Relay mode only (redStarSource = "webhook-relay"); not needed by default.
 # Prints the URL to paste into the game's corporation webhook setting.
 # Run in AWS CloudShell. Treat the output like a password: anyone with it can post data.
 set -euo pipefail
