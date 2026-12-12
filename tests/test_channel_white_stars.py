@@ -141,6 +141,10 @@ def test_featured_uses_channel_record_and_in_progress(store: Any, monkeypatch: p
         monkeypatch.setattr(sys.modules["hshub.dynamo"], "datetime", _FrozenDatetime)
     status, body = route("/api/featured", {}, store)
     assert status == 200 and body["featured"][0]["active"][0]["opponent"]["name"] == "Grunthal Gang"
+    # The White Stars page's "In progress" list shows it too, not just the corp card.
+    status, body = route("/api/whitestars/active", {}, store)
+    assert status == 200 and [w["opponent"]["name"] for w in body["whitestars"]] == ["Grunthal Gang"]
+    assert body["whitestars"][0]["corporation"]["corporation_id"] == TITANS
 
 
 class _FrozenDatetime(datetime):
