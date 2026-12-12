@@ -16,6 +16,9 @@ Key design (PK / SK, plus two overloaded GSIs)::
   PLAYER#<playerId>         / STATS#<label|ALL>    running sums for averages
   WS#<objectKey>            / WS                   one White Star match
         GSI1: WSALL / <endedTs>#<objectKey>
+  WSW#<whiteStarId>         / WSW                  a White Star from the corp's own channel
+        GSI1: CORPWSW#<corpId> / <startOrEndTs>#<whiteStarId>
+  CORP#<corpId>             / WSWSTATS             channel White Star win/loss/draw/xp counters
   STATE#<name>              / STATE                poller watermarks
 
 Every multi-item write that must be all-or-nothing uses TransactWriteItems with
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import random
 import time
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -33,8 +37,28 @@ import boto3
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.exceptions import ClientError
 
-from .models import Corporation, LiveWhiteStar, RedStarEvent, WhiteStarMatch, iso, snapshot_as_of, star_label
-from .store import badge_dict, duration_s, live_view, name_key, result_for, run_view, stats_view
+from .models import (
+    Corporation,
+    LiveWhiteStar,
+    RedStarEvent,
+    WebhookWhiteStar,
+    WhiteStarMatch,
+    iso,
+    snapshot_as_of,
+    star_label,
+)
+from .store import (
+    badge_dict,
+    channel_active_view,
+    channel_ws_view,
+    duration_s,
+    is_channel_active,
+    live_view,
+    name_key,
+    result_for,
+    run_view,
+    stats_view,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -469,6 +493,87 @@ class DynamoStore:
                 )
         return changed
 
+    def record_webhook_white_star(self, ev: WebhookWhiteStar) -> bool:
+        ts, wid, cid = iso(ev.timestamp), ev.white_star_id, ev.corporation.corporation_id
+        common = (
+            "corporation_id = if_not_exists(corporation_id, :cid), corporation_name = :cn, "
+            "opponent_id = :oid, opponent_name = :on, white_star_id = :wid, "
+            "GSI1PK = if_not_exists(GSI1PK, :g1pk)"
+        )
+        vals = _vals(
+            cid=cid,
+            cn=ev.corporation.name,
+            oid=ev.opponent.corporation_id,
+            on=ev.opponent.name,
+            wid=wid,
+            g1pk=f"CORPWSW#{cid}",
+            ts=ts,
+            g1sk=f"{ts}#{wid}",
+        )
+        if ev.started:
+            expr = (
+                f"SET {common}, started_at = :ts, our_participants = :op, "
+                "opponent_participants = :opc, GSI1SK = :g1sk"
+            )
+            vals.update(
+                _vals(
+                    op=[{"player_id": p.player_id, "name": p.name} for p in ev.our_participants],
+                    opc=len(ev.opponent_participants),
+                )
+            )
+        else:
+            expr = (
+                f"SET {common}, ended_at = :ts, our_score = :os, opponent_score = :ps, xp_gained = :xp, "
+                "GSI1SK = if_not_exists(GSI1SK, :g1sk)"
+            )
+            vals.update(_vals(os=ev.our_score, ps=ev.opponent_score, xp=ev.xp_gained or 0))
+        new = self._tx(
+            [
+                {
+                    "Put": {
+                        "TableName": self.table,
+                        "Item": {**_key(f"EVT#{ev.dedupe_key}", "EVT"), "received_ts": _av(ts)},
+                        "ConditionExpression": "attribute_not_exists(PK)",
+                    }
+                },
+                {"Update": self._update(_key(f"WSW#{wid}", "WSW"), expr, vals)},
+            ]
+        )
+        self._upsert_corp(ev.corporation, ts, tracked=True)
+        self._upsert_corp(ev.opponent, ts, tracked=False)
+        for p in ev.our_participants:
+            self._upsert_player(p.player_id, p.name, cid, ts)
+        # Always attempt: flag-guarded, so a replay repairs an attempt that died midway.
+        self._count_channel_ws(wid)
+        return new
+
+    def _count_channel_ws(self, wid: str) -> None:
+        res = self.db.get_item(TableName=self.table, Key=_key(f"WSW#{wid}", "WSW"), ConsistentRead=True)
+        m = _plain(res["Item"]) if "Item" in res else {}
+        if not m.get("ended_at") or m.get("counted"):
+            return
+        result = result_for(int(m["our_score"]), int(m["opponent_score"]))
+        self._tx(
+            [
+                {
+                    "Update": self._update(
+                        _key(f"WSW#{wid}", "WSW"),
+                        "SET counted = :t",
+                        _vals(t=True),
+                        cond="attribute_not_exists(counted)",
+                    )
+                },
+                {
+                    "Update": self._update(
+                        _key(f"CORP#{m['corporation_id']}", "WSWSTATS"),
+                        "ADD #r :one, xp :xp",
+                        _vals(one=1, xp=int(m.get("xp_gained") or 0)),
+                        names={"#r": result},
+                    )
+                },
+            ]
+        )
+
     def acquire_lease(self, name: str, owner: str, ttl_s: int, now: float | None = None) -> bool:
         """Take a named lock until now+ttl_s. Succeeds if free, expired, or already ours."""
         t = int(now if now is not None else time.time())
@@ -545,7 +650,13 @@ class DynamoStore:
     def get_corp(self, corp_id: str) -> dict[str, Any] | None:
         res = self.db.batch_get_item(
             RequestItems={
-                self.table: {"Keys": [_key(f"CORP#{corp_id}", "PROFILE"), _key(f"CORP#{corp_id}", "WSSTATS")]}
+                self.table: {
+                    "Keys": [
+                        _key(f"CORP#{corp_id}", "PROFILE"),
+                        _key(f"CORP#{corp_id}", "WSSTATS"),
+                        _key(f"CORP#{corp_id}", "WSWSTATS"),
+                    ]
+                }
             }
         )
         items = {i["SK"]: i for i in (_plain(x) for x in res["Responses"].get(self.table, []))}
@@ -553,11 +664,15 @@ class DynamoStore:
         if prof is None:
             return None
         ws = items.get("WSSTATS", {})
+        ch = items.get("WSWSTATS")
         return {
             **_strip(prof),
             **{k: prof.get(k) for k in ("level", "xp", "badge", "level_as_of")},
             "tracked": prof.get("GSI1PK") == "CORPS",
-            "white_star_record": {r: int(ws.get(r, 0)) for r in ("win", "loss", "draw")},
+            # The corp's own channel is complete and exact; the public feed keeps ~a month.
+            "white_star_record": {r: int((ch or ws).get(r, 0)) for r in ("win", "loss", "draw")},
+            "white_star_xp": int(ch.get("xp", 0)) if ch else None,
+            "white_star_source": "channel" if ch else "public",
         }
 
     def corp_runs(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
@@ -596,7 +711,20 @@ class DynamoStore:
                 req = res.get("UnprocessedKeys") or {}
         return out
 
+    def _channel_ws(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
+        return self._gsi("GSI1", f"CORPWSW#{corp_id}", limit=limit, newest_first=True)
+
+    def corp_channel_active_white_stars(
+        self, corp_id: str, now: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        t = now or datetime.now(UTC)
+        return [channel_active_view(m) for m in self._channel_ws(corp_id, 5) if is_channel_active(m, t)]
+
     def corp_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
+        ended = [m for m in self._channel_ws(corp_id, limit + 5) if m.get("ended_at")]
+        if ended:
+            ended.sort(key=lambda m: (m["ended_at"], m["white_star_id"]), reverse=True)
+            return [channel_ws_view(m) for m in ended[:limit]]
         rows = self._query(
             limit=limit,
             KeyConditionExpression="PK = :pk AND begins_with(SK, :pre)",

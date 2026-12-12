@@ -7,6 +7,7 @@ import os
 from typing import Any
 
 from .. import discord, runtime
+from .api import active_white_stars_for
 
 MAX_BODY = 64 * 1024
 
@@ -68,6 +69,6 @@ def dispatch(name: str | None, opts: dict[str, Any], store: Any, site_url: str) 
             return discord.message(f"No corporation named **{discord.esc(query)}** found.", ephemeral=True)
         cid = corps[0]["corporation_id"]
         corp = store.get_corp(cid) or corps[0]
-        live = store.corp_live_white_stars(cid, 5)
+        live = active_white_stars_for(store, cid)
         return discord.message(discord.render_corp(corp, store.corp_white_stars(cid, 5), site_url, live))
     return discord.message("Unknown command.", ephemeral=True)

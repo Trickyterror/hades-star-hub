@@ -22,7 +22,8 @@ import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
-from .models import PayloadError, event_type_of, parse_red_star_event
+from .channel_events import process
+from .models import event_type_of
 
 API = "https://discord.com/api/v10"
 PAGE = 100
@@ -121,7 +122,14 @@ def _sid(m: dict[str, Any]) -> int:
 class ChannelSync:
     def __init__(self, store: Any, api: ChannelApi, archive: Archive | None = None) -> None:
         self.store, self.api, self.archive = store, api, archive
-        self.stats = {"pages": 0, "messages": 0, "new": 0, "duplicate": 0, "unsupported": 0}
+        self.stats = {
+            "pages": 0,
+            "messages": 0,
+            "new": 0,
+            "duplicate": 0,
+            "unsupported": 0,
+            "unattributed": 0,
+        }
 
     def _process_message(self, channel_id: str, msg: dict[str, Any]) -> None:
         self.stats["messages"] += 1
@@ -129,12 +137,9 @@ class ChannelSync:
             etype = event_type_of(raw) or "Unknown"
             if self.archive:
                 self.archive(raw, etype, f"discord/{channel_id}/{msg['id']}-{etype}.json")
-            try:
-                ev = parse_red_star_event(raw)
-            except PayloadError:
-                self.stats["unsupported"] += 1  # archived; replayable once supported
-                continue
-            self.stats["new" if self.store.record_red_star_event(ev) else "duplicate"] += 1
+            # unsupported / unattributed events stay in the archive, replayable later.
+            outcome = process(self.store, raw)
+            self.stats[outcome] = self.stats.get(outcome, 0) + 1
 
     def run(self, channel_id: str, deadline: float, backfill: bool = True) -> dict[str, int]:
         """Process new messages, then backfill history, until done or out of time.

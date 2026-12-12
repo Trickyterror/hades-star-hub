@@ -1,0 +1,172 @@
+{
+ "ws_started": {
+  "Opponent": {
+   "CorporationID": "0ab98cd1f1b195397b27360ea0dee2527f1504c9f5d4867e719d6f1f73efb01d",
+   "CorporationName": "Grunthal Gang",
+   "SymbolIdx": 46,
+   "BorderIdx": 50,
+   "Color1Idx": 4,
+   "Color2Idx": 8
+  },
+  "WhiteStarID": "eb188f034bde37e01c605279983f0f8d44630edbe5bebd788da0b326b918c0a7",
+  "IsUnderdog": false,
+  "OurParticipants": [
+   {
+    "PlayerID": "fd08af09aae69876525b9f231ada17b54796bb3258e4f0765f69e99f8d29e5f6",
+    "PlayerName": "Gunkeltron"
+   },
+   {
+    "PlayerID": "4276604f874e7529f21b4ed3df5b72f113163abbc84bfa941d01b9905d124651",
+    "PlayerName": "sfxpireaus"
+   },
+   {
+    "PlayerID": "7b31a0265b0aa791e885d19a0832d401c437fa40f55e7163f5d0733cc59c3e11",
+    "PlayerName": "assassin319x"
+   },
+   {
+    "PlayerID": "646134e7591b5e55907f5b7503d397bb7c8c099cb86acd5512a65ed5617bb644",
+    "PlayerName": "Pixelschatten"
+   },
+   {
+    "PlayerID": "d5694b3c31b8cb01d38be88cdce447db80a37927b1f9aaf1cb6f75668091107e",
+    "PlayerName": "ΦurΦmiσ"
+   },
+   {
+    "PlayerID": "049447e6fe4714567ef4b75bf781264c82b80c441cabc914debb882dfa02b172",
+    "PlayerName": "StarChaser"
+   },
+   {
+    "PlayerID": "9bae9b62a98836005b5837b3357af00e0fe1e9e495c42d7f47741ba03aeaf5f8",
+    "PlayerName": "¥CreepGaming¥"
+   },
+   {
+    "PlayerID": "c6068398dba4215beca7f092a7ee92fd3783ed2f669aa2a34f2b5eb671f34e03",
+    "PlayerName": "Vampiriss"
+   },
+   {
+    "PlayerID": "e62a7a65983d12ecb8cd96cca5072a3805860ffa95d4cd78a2740443ffb1329e",
+    "PlayerName": "StarForger3002"
+   },
+   {
+    "PlayerID": "9e919b3b428378f86dcd49121b020c3de6b60b6865c5eade22c668a14ec15974",
+    "PlayerName": "BladeBreaker"
+   }
+  ],
+  "OpponentParticipants": [
+   {
+    "PlayerID": "3255b5b52761184d1e20da9deac5a1a9f092252d84c0e3ef6895cbca3aa5aa80",
+    "PlayerName": "ILikeChessMemes"
+   },
+   {
+    "PlayerID": "b6557753352b327f805e16eea34e712b14e6ebf84cc7fdd9167ad4bea44cd442",
+    "PlayerName": "Mars"
+   },
+   {
+    "PlayerID": "f668d5882dcf7b30538a23b5f6b004e951a9ddfad42dd768ac2e4352f2f6ea97",
+    "PlayerName": "DareDevil"
+   },
+   {
+    "PlayerID": "5dca33341c0548325ce2fbf83f44e5e5b1a0331dc2ec5e6b97f8a0b73e618c6a",
+    "PlayerName": "Redemption"
+   },
+   {
+    "PlayerID": "c9eaaffd9ee2111dbc0df6dc4ef1cc0c56e6f70201d3ef4d6f9b989f7d4c35c0",
+    "PlayerName": "Morig"
+   },
+   {
+    "PlayerID": "72dacdd5488eac5d06a20785c95d0344394bcb8d2d116d67b4d090c5ab093eac",
+    "PlayerName": "Helix"
+   },
+   {
+    "PlayerID": "eb9986507af25306ff3d2b62919980191b0a5ecb25097bc4dd22935665afc20f",
+    "PlayerName": "casualgamer11111"
+   },
+   {
+    "PlayerID": "312cd211d3a84f8bc907d9e3c47d94ba6e8f0c38df61bc7ad7459d2eee4c5c27",
+    "PlayerName": "Tymondelo"
+   },
+   {
+    "PlayerID": "bce5e25a3e614c21c219916953732b2ae83bd0da6ff5453fdfcf874f434bf180",
+    "PlayerName": "Flagellum Dei"
+   },
+   {
+    "PlayerID": "c1707c5e5833f95554bf6763f5257b46bda9a719aac39a5c2220185c22b7562b",
+    "PlayerName": "GalaBallet7"
+   }
+  ],
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "Slot": 1,
+  "EventType": "WhiteStarStarted",
+  "Timestamp": "2026-12-01T16:52:48.4307284Z"
+ },
+ "ws_ended": {
+  "WhiteStarID": "eb188f034bde37e01c605279983f0f8d44630edbe5bebd788da0b326b918c0a7",
+  "Opponent": {
+   "CorporationID": "0ab98cd1f1b195397b27360ea0dee2527f1504c9f5d4867e719d6f1f73efb01d",
+   "CorporationName": "Grunthal Gang",
+   "SymbolIdx": 46,
+   "BorderIdx": 50,
+   "Color1Idx": 4,
+   "Color2Idx": 8
+  },
+  "OurScore": 3,
+  "OpponentScore": 27,
+  "XPGained": 40,
+  "Corporation": {
+   "CorporationID": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+   "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ",
+   "SymbolIdx": 9,
+   "BorderIdx": 5,
+   "Color1Idx": 2,
+   "Color2Idx": 11
+  },
+  "EventType": "WhiteStarEnded",
+  "Timestamp": "2026-12-06T16:52:48.039806Z"
+ },
+ "early_ws_ended": {
+  "WhiteStarID": "d99377cad530c662907c88718307fa190bef8abfc235d86454c293de40e1d0f4",
+  "Opponent": {
+   "CorporationID": "74b60d3e331a6a56ea4d17f4444f02a50808c013285ee0e0ccd54e4594e5e11b",
+   "CorporationName": "русь "
+  },
+  "OurScore": 9,
+  "OpponentScore": 29,
+  "XPGained": 40,
+  "EventType": "WhiteStarEnded",
+  "Timestamp": "2025-04-12T03:09:40.4526462Z"
+ },
+ "early_rs_started": {
+  "StarSystemID": "00f19111b7f1a2cde3a2a74e2f761d52025960636f7e47954976b0756ed04157",
+  "StarLevel": 8,
+  "DarkRedStar": true,
+  "Players": [
+   {
+    "PlayerID": "48e1055d465f98877354fc523d43219110b60b0e0f3d4608dc7de4e8fdef584f",
+    "PlayerName": "VΞΠΦΜ"
+   }
+  ],
+  "EventType": "RedStarStarted",
+  "Timestamp": "2025-04-29T15:32:54.9880437Z"
+ },
+ "early_rs_ended": {
+  "StarSystemID": "00f19111b7f1a2cde3a2a74e2f761d52025960636f7e47954976b0756ed04157",
+  "StarLevel": 8,
+  "DarkRedStar": true,
+  "PlayersWhoContributed": [
+   {
+    "PlayerID": "48e1055d465f98877354fc523d43219110b60b0e0f3d4608dc7de4e8fdef584f",
+    "PlayerName": "VΞΠΦΜ"
+   }
+  ],
+  "RSEventPoints": 0,
+  "EventType": "RedStarEnded",
+  "Timestamp": "2025-04-29T15:49:30.1789776Z"
+ }
+}

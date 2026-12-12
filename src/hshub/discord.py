@@ -138,7 +138,7 @@ def render_corp(
     for w in whitestars:
         lines.append(
             f"{w['ended_at'][:10]}  {w['result'].upper():<4}  {w['score']}–{w['opponent_score']}"
-            f"  vs {esc(w['opponent_name'])}"
+            f"  vs {esc(w['opponent_name'])}" + (f"  (+{w['xp_gained']} XP)" if w.get("xp_gained") else "")
         )
     if c.get("tracked") and site_url:
         lines.append(f"{site_url}/#/corp/{c['corporation_id']}")

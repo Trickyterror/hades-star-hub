@@ -129,9 +129,10 @@ def test_only_webhook_json_attachments_count(
     discord.post(redstar_events[1], filename="data.txt")
     discord.post(None, body=b"not json")
     discord.post(None, body=json.dumps({"hello": 1}).encode())
-    discord.post(None, body=json.dumps({"EventType": "WhiteStarStarted"}).encode())  # future type
+    discord.post(None, body=json.dumps({"EventType": "FleetBattleEnded"}).encode())  # a future type
+    discord.post(None, body=json.dumps({"EventType": "WhiteStarStarted"}).encode())  # no corp, no players
     stats = ChannelSync(store, api_for(discord)).run(CHANNEL, far())
-    assert stats["new"] == 0 and stats["unsupported"] == 1
+    assert stats["new"] == 0 and stats["unsupported"] == 1 and stats["unattributed"] == 1
     assert store.list_corps() == []
 
 

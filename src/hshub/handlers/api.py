@@ -33,6 +33,13 @@ def featured_ids() -> list[str]:
     return [x for x in (p.strip() for p in raw.split(",")) if HEX64.match(x)]
 
 
+def active_white_stars_for(store: Any, corp_id: str) -> list[dict[str, Any]]:
+    """In-progress White Stars: the live feed when it has any (it has levels), else the
+    corp's own channel (start messages without an end)."""
+    live = [w for w in store.corp_live_white_stars(corp_id, 5) if not w.get("ended")]
+    return live or store.corp_channel_active_white_stars(corp_id)
+
+
 def featured(store: Any, ids: list[str]) -> list[dict[str, Any]]:
     """Summary cards for the corps shown first on the White Stars page, in config order."""
     out = []
@@ -40,8 +47,13 @@ def featured(store: Any, ids: list[str]) -> list[dict[str, Any]]:
         corp = store.get_corp(cid)
         if corp is None:
             continue
-        live = [w for w in store.corp_live_white_stars(cid, 5) if not w.get("ended")]
-        out.append({"corporation": corp, "active": live, "recent": store.corp_white_stars(cid, 5)})
+        out.append(
+            {
+                "corporation": corp,
+                "active": active_white_stars_for(store, cid),
+                "recent": store.corp_white_stars(cid, 5),
+            }
+        )
     return out
 
 
@@ -62,7 +74,7 @@ def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
                 "members": store.corp_members(cid) if corp.get("tracked") else [],
                 "runs": store.corp_runs(cid, _limit(qs, 50, 200)),
                 "whitestars": store.corp_white_stars(cid, 25),
-                "live_whitestars": store.corp_live_white_stars(cid, 10),
+                "live_whitestars": active_white_stars_for(store, cid),
                 "progression": store.corp_progression(cid, 30),
             }
         if name == "player":

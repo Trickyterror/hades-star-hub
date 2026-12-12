@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from .models import (
@@ -23,6 +24,7 @@ from .models import (
     LiveSide,
     LiveWhiteStar,
     RedStarEvent,
+    WebhookWhiteStar,
     WhiteStarMatch,
     iso,
     snapshot_as_of,
@@ -54,6 +56,10 @@ class Store(Protocol):
         """Upsert a live match. Older feed snapshots never overwrite newer ones.
         Returns False if a same-or-newer snapshot was already stored."""
 
+    def record_webhook_white_star(self, ev: WebhookWhiteStar) -> bool:
+        """Store a White Star event from the corp channel. Returns False on a replay.
+        A match is counted in its corp's record exactly once, when its end is known."""
+
     def acquire_lease(self, name: str, owner: str, ttl_s: int, now: float | None = None) -> bool:
         """Take a named lock until now+ttl_s. Succeeds if free, expired, or already ours."""
 
@@ -77,6 +83,11 @@ class Store(Protocol):
     def recent_white_stars(self, limit: int) -> list[dict[str, Any]]: ...
 
     def corp_live_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]: ...
+
+    def corp_channel_active_white_stars(
+        self, corp_id: str, now: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        """White Stars the corp's channel says started and haven't ended (live-view shape)."""
 
     def active_white_stars(self, limit: int) -> list[dict[str, Any]]: ...
 
@@ -142,6 +153,53 @@ def live_view(m: LiveWhiteStar, perspective: str | None, feed_updated: str) -> d
         "opponent": side(them),
         "feed_updated": feed_updated,
     }
+
+
+WS_DAYS = 5  # a White Star runs five days
+
+
+def channel_ws_view(m: dict[str, Any]) -> dict[str, Any]:
+    """A finished channel White Star in the same shape as a public match view, plus the
+    extras only the channel has (XP, start time, our participants)."""
+    return {
+        "match_id": m["white_star_id"],
+        "ended_at": m["ended_at"],
+        "started_at": m.get("started_at"),
+        "corporation_id": m["corporation_id"],
+        "corporation_name": m["corporation_name"],
+        "score": m["our_score"],
+        "opponent_id": m["opponent_id"],
+        "opponent_name": m["opponent_name"],
+        "opponent_score": m["opponent_score"],
+        "result": result_for(int(m["our_score"]), int(m["opponent_score"])),
+        "xp_gained": m.get("xp_gained"),
+        "participants": [p["name"] for p in m.get("our_participants") or []],
+        "source": "channel",
+    }
+
+
+def channel_active_view(m: dict[str, Any]) -> dict[str, Any]:
+    """An unfinished channel White Star in the live-feed view's shape."""
+    start = datetime.strptime(m["started_at"], "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+    side = {"level": None, "xp": None, "badge": None}
+    return {
+        "white_star_id": m["white_star_id"],
+        "start_time": m["started_at"],
+        "scheduled_end": iso(start + timedelta(days=WS_DAYS)),
+        "ended": False,
+        "corporation": {"corporation_id": m["corporation_id"], "name": m["corporation_name"], **side},
+        "opponent": {"corporation_id": m["opponent_id"], "name": m["opponent_name"], **side},
+        "participants": [p["name"] for p in m.get("our_participants") or []],
+        "source": "channel",
+    }
+
+
+def is_channel_active(m: dict[str, Any], now: datetime) -> bool:
+    """Started, not ended, and still inside its five days (plus a day's grace for a lost end)."""
+    if m.get("ended_at") or not m.get("started_at"):
+        return False
+    start = datetime.strptime(m["started_at"], "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+    return start <= now <= start + timedelta(days=WS_DAYS + 1)
 
 
 @dataclass
@@ -226,6 +284,8 @@ class MemoryStore:
         self.state: dict[str, str] = {}
         self.live: dict[str, tuple[str, LiveWhiteStar]] = {}
         self.leases: dict[str, tuple[str, int]] = {}
+        self.channel_ws: dict[str, dict[str, Any]] = {}
+        self.channel_ws_stats: dict[str, dict[str, int]] = {}
         self.snapshots: dict[str, dict[str, Any]] = {}
         self.progression: dict[str, dict[str, dict[str, Any]]] = {}
 
@@ -326,6 +386,53 @@ class MemoryStore:
                 self.progression.setdefault(cid, {})[as_of] = {"as_of": as_of, "level": s.level, "xp": s.xp}
         return changed
 
+    def record_webhook_white_star(self, ev: WebhookWhiteStar) -> bool:
+        ts = iso(ev.timestamp)
+        new = ev.dedupe_key not in self.events
+        self.events.add(ev.dedupe_key)
+        cid = ev.corporation.corporation_id
+        self._upsert_corp(ev.corporation, ts, tracked=True)
+        self._upsert_corp(ev.opponent, ts, tracked=False)
+        for p in ev.our_participants:
+            cur = self.players.get(p.player_id)
+            if cur is None or cur["_ts"] <= ts:
+                self.players[p.player_id] = {
+                    "player_id": p.player_id,
+                    "name": p.name,
+                    "corporation_id": cid,
+                    "_ts": ts,
+                }
+        m = self.channel_ws.setdefault(
+            ev.white_star_id,
+            {
+                "white_star_id": ev.white_star_id,
+                "corporation_id": cid,
+                "corporation_name": ev.corporation.name,
+                "opponent_id": ev.opponent.corporation_id,
+                "opponent_name": ev.opponent.name,
+            },
+        )
+        if new:
+            if ev.started:
+                m["started_at"] = ts
+                m["our_participants"] = [
+                    {"player_id": p.player_id, "name": p.name} for p in ev.our_participants
+                ]
+                m["opponent_participants"] = len(ev.opponent_participants)
+            else:
+                m.update(
+                    ended_at=ts,
+                    our_score=ev.our_score,
+                    opponent_score=ev.opponent_score,
+                    xp_gained=ev.xp_gained,
+                )
+        if m.get("ended_at") and not m.get("counted"):
+            m["counted"] = True
+            s = self.channel_ws_stats.setdefault(cid, {"win": 0, "loss": 0, "draw": 0, "xp": 0})
+            s[result_for(int(m["our_score"]), int(m["opponent_score"]))] += 1
+            s["xp"] += int(m.get("xp_gained") or 0)
+        return new
+
     def acquire_lease(self, name: str, owner: str, ttl_s: int, now: float | None = None) -> bool:
         import time
 
@@ -358,12 +465,16 @@ class MemoryStore:
         c = self.corps.get(corp_id)
         if c is None:
             return None
+        ch = self.channel_ws_stats.get(corp_id)
         ws = self.ws_stats.get(corp_id, {"win": 0, "loss": 0, "draw": 0})
         snap = self.snapshots.get(corp_id, {})
         return {
             **self._clean(c),
             "tracked": corp_id in self.tracked,
-            "white_star_record": dict(ws),
+            # The corp's own channel is complete and exact; the public feed keeps ~a month.
+            "white_star_record": {k: ch[k] for k in ("win", "loss", "draw")} if ch else dict(ws),
+            "white_star_xp": ch["xp"] if ch else None,
+            "white_star_source": "channel" if ch else "public",
             "level": snap.get("level"),
             "xp": snap.get("xp"),
             "badge": snap.get("badge"),
@@ -400,6 +511,13 @@ class MemoryStore:
         }
 
     def corp_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
+        ch = sorted(
+            (m for m in self.channel_ws.values() if m["corporation_id"] == corp_id and m.get("ended_at")),
+            key=lambda m: (m["ended_at"], m["white_star_id"]),
+            reverse=True,
+        )
+        if ch:
+            return [channel_ws_view(m) for m in ch[:limit]]
         ms = [m for m in self.matches.values() if corp_id in (m.corp1.corporation_id, m.corp2.corporation_id)]
         ms.sort(key=lambda m: (m.ended_at, m.object_key), reverse=True)
         return [self._ws_view(m, corp_id) for m in ms[:limit]]
@@ -410,6 +528,15 @@ class MemoryStore:
 
     def _live_sorted(self) -> list[tuple[str, LiveWhiteStar]]:
         return sorted(self.live.values(), key=lambda t: (t[1].start_time, t[1].solar_system_id), reverse=True)
+
+    def corp_channel_active_white_stars(
+        self, corp_id: str, now: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        t = now or datetime.now(UTC)
+        rows = [
+            m for m in self.channel_ws.values() if m["corporation_id"] == corp_id and is_channel_active(m, t)
+        ]
+        return [channel_active_view(m) for m in sorted(rows, key=lambda m: m["started_at"], reverse=True)]
 
     def corp_live_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
         rows = [

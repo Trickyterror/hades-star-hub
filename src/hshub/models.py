@@ -302,3 +302,76 @@ def parse_live_feed(raw: Any) -> tuple[LiveFeed, int]:
         except PayloadError:
             rejected += 1
     return LiveFeed(parse_ts(raw.get("Updated")), tuple(matches)), rejected
+
+
+# --------------------------------------------------------------- channel White Star events
+WHITE_STAR_EVENTS = frozenset({"WhiteStarStarted", "WhiteStarEnded"})
+MAX_WS_PARTICIPANTS = 40  # White Stars are 5v5 to 15v15; generous headroom
+
+
+@dataclass(frozen=True)
+class WebhookWhiteStar:
+    """A White Star event the game posted to the corp's own channel.
+
+    Unlike the public match reports, these carry the corp's real final score, the XP
+    it gained and (on start) both sides' participants.
+    """
+
+    event_type: str  # WhiteStarStarted | WhiteStarEnded
+    white_star_id: str
+    corporation: Corporation
+    opponent: Corporation
+    timestamp: datetime
+    our_score: int | None = None  # ended only
+    opponent_score: int | None = None
+    xp_gained: int | None = None
+    our_participants: tuple[Player, ...] = ()  # started only
+    opponent_participants: tuple[Player, ...] = ()
+
+    @property
+    def started(self) -> bool:
+        return self.event_type == "WhiteStarStarted"
+
+    @property
+    def dedupe_key(self) -> str:
+        return f"{self.event_type}#{self.white_star_id}"
+
+
+def _players(raw: Any, field: str, limit: int) -> tuple[Player, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or len(raw) > limit:
+        raise PayloadError(f"bad {field}")
+    out: dict[str, Player] = {}
+    for p in raw:
+        if not isinstance(p, dict):
+            raise PayloadError(f"bad {field}")
+        pid = _hex64(p.get("PlayerID"), "PlayerID")
+        out.setdefault(pid, Player(pid, _name(p.get("PlayerName"), "PlayerName")))
+    return tuple(out.values())
+
+
+def parse_webhook_white_star(raw: Any) -> WebhookWhiteStar:
+    if not isinstance(raw, dict):
+        raise PayloadError("payload must be an object")
+    etype = raw.get("EventType")
+    if etype not in WHITE_STAR_EVENTS:
+        raise PayloadError("not a white star event")
+    started = etype == "WhiteStarStarted"
+    score = 10**6
+    return WebhookWhiteStar(
+        event_type=etype,
+        white_star_id=_hex64(raw.get("WhiteStarID"), "WhiteStarID"),
+        corporation=_corp(raw.get("Corporation")),
+        opponent=_corp(raw.get("Opponent")),
+        timestamp=parse_ts(raw.get("Timestamp")),
+        our_score=None if started else _int(raw.get("OurScore"), "OurScore", 0, score),
+        opponent_score=None if started else _int(raw.get("OpponentScore"), "OpponentScore", 0, score),
+        xp_gained=None
+        if started or raw.get("XPGained") is None
+        else _int(raw.get("XPGained"), "XPGained", 0, 10**7),
+        our_participants=_players(raw.get("OurParticipants"), "OurParticipants", MAX_WS_PARTICIPANTS),
+        opponent_participants=_players(
+            raw.get("OpponentParticipants"), "OpponentParticipants", MAX_WS_PARTICIPANTS
+        ),
+    )

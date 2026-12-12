@@ -63,6 +63,15 @@ class Handler(SimpleHTTPRequestHandler):
 
 import os  # noqa: E402
 
+from hshub.models import parse_webhook_white_star  # noqa: E402
+
+for _k in ("ws_started", "ws_ended"):
+    STORE.record_webhook_white_star(
+        parse_webhook_white_star(
+            json.loads((ROOT / "tests/fixtures/channel_events.json").read_text("utf-8"))[_k]
+        )
+    )
+
 os.environ.setdefault(
     "FEATURED_CORP_IDS",
     ",".join(
