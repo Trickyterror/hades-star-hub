@@ -7,7 +7,9 @@ The rows file has one match per line, as listed on https://ws.tsl.rocks/corp/<co
 For the corp's imported White Stars (those from a tracking sheet), this:
   * dates the undated ones (Year 1), matched by score and opponent;
   * corrects the end date, and the score if the site's differs, of dated ones;
-  * removes an imported match that duplicates one the channel has.
+  * removes an imported match that duplicates one the channel has;
+  * with --add-missing, adds the site's matches the hub has nowhere, as results without
+    players (the site doesn't list them), so the corp's record matches the site's.
 Channel matches are never changed. Each change is one transaction that also keeps the corp's
 and its players' White Star records right.
 
@@ -17,6 +19,7 @@ and its players' White Star records right.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -186,6 +189,7 @@ def main() -> None:
     ap.add_argument("corp_id")
     ap.add_argument("table")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--add-missing", action="store_true")
     args = ap.parse_args()
     rows = load_rows(args.rows)
     t = boto3.resource("dynamodb").Table(args.table)
@@ -245,6 +249,17 @@ def main() -> None:
             f"  imported, not on the site (kept): {it.get('period') or it.get('ended_at')}"
             f" vs {it['opponent_name']}"
         )
+    on_site = {id(b) for _, b in by_channel}
+    for c in channel:
+        if id(c) not in on_site and c.get("ended_at"):
+            print(
+                f"  channel match not on the site: {c['ended_at'][:10]} vs {c.get('opponent_name')}"
+                f" {c['our_score']}-{c['opponent_score']}"
+            )
+    print(
+        f"{len(missing)} site matches the hub has nowhere"
+        + ("" if args.add_missing else " (use --add-missing)")
+    )
     if args.dry_run:
         return
     client = boto3.client("dynamodb")
@@ -252,6 +267,34 @@ def main() -> None:
         apply_change(client, args.table, *retime(it, r))
     for it in dupes:
         apply_change(client, args.table, it, None)
+    if args.add_missing:
+        from hshub.dynamo import DynamoStore
+
+        store = DynamoStore(args.table)
+        cname = channel[0]["corporation_name"] if channel else imported[0]["corporation_name"]
+        added = 0
+        for r in missing:
+            tag = hashlib.sha256(f"{r['ended']}|{r['opp']}|{r['ours']}-{r['theirs']}".encode()).hexdigest()[
+                :10
+            ]
+            added += store.record_imported_white_star(
+                {
+                    "white_star_id": f"site-{r['ended'].isoformat()}-{tag}",
+                    "corporation_id": args.corp_id,
+                    "corporation_name": cname,
+                    "opponent_id": None,
+                    "opponent_name": r["opp"],
+                    "our_score": r["ours"],
+                    "opponent_score": r["theirs"],
+                    "started_at": f"{(r['ended'] - timedelta(days=5)).isoformat()}T00:00:00.000000Z",
+                    "ended_at": f"{r['ended'].isoformat()}T00:00:00.000000Z",
+                    "period": None,
+                    "order": "",
+                    "origin": "ws.tsl.rocks",
+                    "players": [],
+                }
+            )
+        print(f"added {added} matches from the site")
     print("done")
 
 
