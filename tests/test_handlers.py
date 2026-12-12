@@ -276,3 +276,31 @@ def test_channel_poll_skips_channel_while_another_run_holds_it(monkeypatch: pyte
     monkeypatch.setenv("RED_STAR_CHANNEL_IDS", "111")
     monkeypatch.setattr(channel_poll, "ChannelSync", NeverRun)
     assert channel_poll.handler({}, None) == {"111": {"skipped_busy": 1}}
+
+
+def test_discord_diagnose_returns_no_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hshub.handlers import register_commands
+
+    replies = {
+        "/applications/@me": {
+            "id": "1",
+            "name": "ToTxBoT",
+            "flags": 1 << 19,
+            "interactions_endpoint_url": "u",
+        },
+        "/applications/1/commands": [{"name": "player", "integration_types": [0], "contexts": [0]}],
+        "/users/@me/guilds": [{"id": "9", "name": "Corp"}],
+    }
+    seen_auth: list[str] = []
+
+    def fake_http(url: str, **kw: Any) -> tuple[int, dict[str, str], bytes]:
+        seen_auth.append(kw["hdrs"]["authorization"])
+        return 200, {}, json.dumps(replies[url.removeprefix(register_commands.API)]).encode()
+
+    monkeypatch.setattr(runtime, "secret", lambda _k: "tkn-secret")
+    monkeypatch.setattr(runtime, "http_request", fake_http)
+    monkeypatch.setenv("DISCORD_APP_ID", "1")
+    out = register_commands.handler({"diagnose": True}, None)
+    assert out["message_content_intent"] is True
+    assert out["commands"][0]["name"] == "player" and out["guilds"] == [{"id": "9", "name": "Corp"}]
+    assert "tkn-secret" not in json.dumps(out) and seen_auth == ["Bot tkn-secret"] * 3
