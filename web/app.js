@@ -154,8 +154,14 @@ async function viewPlayer(id) {
     table(["Star", "Runs", "Avg time", "Avg points", "Best"],
       levels.map(([label, s]) => [label, fmtNum(s.runs), fmtDur(s.avg_duration_s), fmtNum(s.avg_points), fmtNum(s.best_points)]),
       "No completed Red Stars yet."),
+    h("h2", {}, "Red Star Event points"),
+    table(["Season", "Event", "Corporation", "Points", "Runs"],
+      (data.red_star_events || []).map((e) => [seasonText(e), eventLink({ event: e.event, ends: addDay(e.event) }), e.corporation_name || "–", h("b", {}, fmtNum(e.points)), fmtNum(e.runs)]),
+      "No Red Star Event points recorded."),
   ];
 }
+
+const addDay = (d) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
 
 function featuredCard(f) {
   const c = f.corporation;
@@ -208,6 +214,13 @@ function eventName(ev) {  // "Dec 5–6, 2026", or "Jan 31 – Feb 1, 2026" acro
     : `${start} – ${utcDay(ev.ends, { month: "short", day: "numeric" })}, ${end.getUTCFullYear()}`;
 }
 const eventLink = (ev) => h("a", { href: `#/redstars/${ev.event}` }, eventName(ev));
+const seasonText = (ev) => (ev.season ? `Season ${ev.season}` : "–");
+const placeBadge = (place) => (place ? h("span", { class: "badge place", title: "Place on the game's Red Star Event leaderboard" }, `#${place}`) : null);
+function corpEventCell(ev, cid) {
+  const row = ev.corps.find((r) => r.corporation_id === cid);
+  if (!row) return "–";
+  return h("span", { class: "score" }, fmtNum(row.points), placeBadge(row.place));
+}
 const pct = (n, d) => (d ? `${Math.round((100 * n) / d)}%` : "–");
 
 function redStarCard(c) {
@@ -229,16 +242,13 @@ async function viewRedStars() {
   const events = data ? data.events : [];
   const levels = [...new Set(corps.flatMap((c) => Object.keys(c.levels)))]
     .sort((a, b) => (a.startsWith("RS") - b.startsWith("RS")) || (Number(b.replace(/\D/g, "")) - Number(a.replace(/\D/g, ""))));
-  const pointsFor = (ev, cid) => {
-    const row = ev.corps.find((r) => r.corporation_id === cid);
-    return row ? fmtNum(row.points) : "–";
-  };
   return [
     h("h1", {}, "Red Stars"),
     h("p", { class: "muted" },
       "Every Red Star our corps finish is counted here. Red Star Events run over a weekend (Saturday and Sunday, UTC) every four weeks; runs finished during one earn event points.",
       data && data.next_event_expected
-        ? [" Next event expected ", h("b", {}, utcDay(data.next_event_expected, { weekday: "short", month: "short", day: "numeric", year: "numeric" })), "."]
+        ? [" Next event expected ", h("b", {}, utcDay(data.next_event_expected, { weekday: "short", month: "short", day: "numeric", year: "numeric" })),
+           data.next_season_expected ? ` (season ${data.next_season_expected})` : "", "."]
         : null),
     h("h2", {}, "Our corporations"),
     corps.length
@@ -253,8 +263,9 @@ async function viewRedStars() {
            ]), "")]
       : null,
     h("h2", {}, "Red Star Events"),
-    table(["Event", ...corps.map((c) => c.name), "Total points", "Runs"],
-      events.map((ev) => [eventLink(ev), ...corps.map((c) => pointsFor(ev, c.corporation_id)), h("b", {}, fmtNum(ev.points)), fmtNum(ev.runs)]),
+    h("p", { class: "muted" }, "Points and place on the game's leaderboard for each corp. Seasons before April 2025 come from the corp's tracking sheet."),
+    table(["Season", "Event", ...corps.map((c) => c.name), "Total points"],
+      events.map((ev) => [seasonText(ev), eventLink(ev), ...corps.map((c) => corpEventCell(ev, c.corporation_id)), h("b", {}, fmtNum(ev.points))]),
       "No Red Star Events recorded yet."),
   ];
 }
@@ -263,21 +274,88 @@ async function viewRedStarEvent(id) {
   const ev = await api(`/api/redstars/events/${id}`);
   if (!ev) return [h("h1", {}, "Red Star Event not found"), h("p", {}, h("a", { href: "#/redstars" }, "← All Red Star Events"))];
   return [
-    h("h1", {}, `Red Star Event · ${eventName(ev)}`),
+    h("h1", {}, `${ev.season ? `Season ${ev.season} · ` : ""}Red Star Event · ${eventName(ev)}`),
     h("p", {}, h("a", { href: "#/redstars" }, "← All Red Star Events")),
     h("div", { class: "stats" },
       h("div", {}, h("span", { class: "big" }, fmtNum(ev.points)), h("span", {}, "Event points")),
-      h("div", {}, h("span", { class: "big" }, fmtNum(ev.runs)), h("span", {}, "Runs")),
+      ev.runs !== null ? h("div", {}, h("span", { class: "big" }, fmtNum(ev.runs)), h("span", {}, "Runs")) : null,
       h("div", {}, h("span", { class: "big" }, fmtNum(ev.players.length)), h("span", {}, "Players scoring"))),
     h("h2", {}, "Corporation scores"),
-    table(["#", "Corporation", "Points", "Runs", "Best run"],
-      ev.corps.map((c, i) => [i + 1, corpLink(c.corporation_id, c.name), h("b", {}, fmtNum(c.points)), fmtNum(c.runs), fmtNum(c.best_points)]),
+    table(["Place", "Corporation", "Points", "Runs", "Best run"],
+      ev.corps.map((c) => [c.place ? `#${c.place}` : "–",
+        c.corporation_id ? corpLink(c.corporation_id, c.name) : c.name,
+        h("b", {}, fmtNum(c.points)), fmtNum(c.runs), fmtNum(c.best_points)]),
       "No scores."),
     h("h2", {}, "Player scores"),
-    h("p", { class: "muted" }, "A run's event points count in full for every player who contributed to it."),
+    h("p", { class: "muted" }, "A run's event points are shared equally by the players who contributed to it."),
     table(["#", "Player", "Corporation", "Points", "Runs"],
-      ev.players.map((p, i) => [i + 1, playerLink(p.player_id, p.name), p.corporation_name || "–", h("b", {}, fmtNum(p.points)), fmtNum(p.runs)]),
-      "No player scores."),
+      ev.players.map((p, i) => [i + 1, p.player_id ? playerLink(p.player_id, p.name) : p.name, p.corporation_name || "–", h("b", {}, fmtNum(p.points)), fmtNum(p.runs)]),
+      "No player scores for this event."),
+  ];
+}
+
+// #/members/<season event date | all>/<corp id | all>
+async function viewMembers(seasonSel, corpSel) {
+  const data = await api("/api/members");
+  if (!data) return [h("h1", {}, "Members")];
+  const season = data.seasons.find((x) => x.event === seasonSel) || null;
+  const corp = data.corporations.find((c) => c.corporation_id === corpSel) || null;
+  const go = (sv, cv) => { location.hash = `#/members/${sv || "all"}/${cv || "all"}`; };
+  const seasonPick = h("select", { id: "season-pick", "aria-label": "Season" },
+    h("option", { value: "all" }, "All seasons"),
+    data.seasons.map((x) => h("option", { value: x.event, selected: season && x.event === season.event },
+      `${seasonText(x)} · ${eventName(x)}`)));
+  const corpPick = h("select", { id: "corp-pick", "aria-label": "Corporation" },
+    h("option", { value: "all" }, "All our corps"),
+    data.corporations.map((c) => h("option", { value: c.corporation_id, selected: corp && c.corporation_id === corp.corporation_id }, c.name)));
+  seasonPick.addEventListener("change", () => go(seasonPick.value === "all" ? null : seasonPick.value, corp && corp.corporation_id));
+  corpPick.addEventListener("change", () => go(season && season.event, corpPick.value === "all" ? null : corpPick.value));
+  const nameCell = (p) => (p.player_id ? playerLink(p.player_id, p.name) : h("span", { title: "Seen only in the tracking sheet" }, p.name));
+  let body;
+  if (season) {
+    // Everyone who scored that season, with the corp they scored for then.
+    const rows = data.players
+      .filter((p) => p.rse[season.event])
+      .map((p) => ({ p, s: p.rse[season.event] }))
+      .filter(({ s }) => !corp || s.corporation_name === corp.name)
+      .sort((a, b) => b.s.points - a.s.points);
+    const total = rows.reduce((t, r) => t + r.s.points, 0);
+    body = [
+      h("p", { class: "muted" }, `${rows.length} players scored ${fmtNum(total)} points in ${seasonText(season)} (${eventName(season)}).`),
+      table(["#", "Player", "Corporation", "Points", "Share", "Runs"],
+        rows.map(({ p, s }, i) => [i + 1, nameCell(p), s.corporation_name || "–", h("b", {}, fmtNum(s.points)), total ? `${(100 * s.points / total).toFixed(1)}%` : "–", fmtNum(s.runs)]),
+        "Nobody scored for this selection."),
+    ];
+  } else {
+    // Current members, with their totals across every season.
+    const recent = data.seasons.slice(0, 3);
+    const rows = data.players
+      .filter((p) => p.member && (!corp || p.corporation_id === corp.corporation_id))
+      .map((p) => {
+        const vals = Object.values(p.rse);
+        const best = Object.entries(p.rse).sort((a, b) => b[1].points - a[1].points)[0];
+        return { p, total: vals.reduce((t, v) => t + v.points, 0), seasons: vals.length, best };
+      })
+      .sort((a, b) => b.total - a.total || (b.p.red_stars || 0) - (a.p.red_stars || 0));
+    const bestCell = (best) => {
+      if (!best) return "–";
+      const x = data.seasons.find((z) => z.event === best[0]);
+      return [fmtNum(best[1].points), h("span", { class: "muted" }, ` (${x ? `S${x.season}` : best[0]})`)];
+    };
+    body = [
+      h("p", { class: "muted" }, `${rows.length} current members. Pick a season to see everyone who scored in it, including players who have since left.`),
+      table(["Player", "Corporation", "Red Stars", "RSE points (all seasons)", "Seasons", "Best season",
+        ...recent.map((x) => `S${x.season || "?"}`)],
+        rows.map(({ p, total, seasons, best }) => [nameCell(p), p.corporation_name || "–", fmtNum(p.red_stars),
+          h("b", {}, fmtNum(total)), fmtNum(seasons), bestCell(best),
+          ...recent.map((x) => (p.rse[x.event] ? fmtNum(p.rse[x.event].points) : "–"))]),
+        "No members found."),
+    ];
+  }
+  return [
+    h("h1", {}, "Members"),
+    h("div", { class: "filters" }, seasonPick, corpPick),
+    body,
   ];
 }
 
@@ -302,6 +380,11 @@ async function render() {
     else if (parts[0] === "whitestars") nodes = await viewWhiteStars();
     else if (parts[0] === "redstars" && /^\d{4}-\d{2}-\d{2}$/.test(parts[1] || "")) nodes = await viewRedStarEvent(parts[1]);
     else if (parts[0] === "redstars") nodes = await viewRedStars();
+    else if (parts[0] === "members") {
+      const sv = /^\d{4}-\d{2}-\d{2}$/.test(parts[1] || "") ? parts[1] : null;
+      const cv = HEX64.test(parts[2] || "") ? parts[2] : null;
+      nodes = await viewMembers(sv, cv);
+    }
     else if (parts[0] === "search" && parts[1]) nodes = await viewSearch(decodeURIComponent(parts[1]).slice(0, 64));
     else nodes = await viewHome();
     app.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));

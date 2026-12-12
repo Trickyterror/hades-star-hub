@@ -8,7 +8,7 @@ import pytest
 
 from hshub.handlers.api import route
 from hshub.models import parse_red_star_event
-from hshub.store import red_star_event_id
+from hshub.store import red_star_event_id, rse_event_for_season, rse_season
 from test_store_contract import AFBOMBERS, KITTIES, MENEMYR, TITANS, ingest
 
 EVENT = "2026-12-05"  # every run in the fixture ended on Sunday 6 December 2026
@@ -85,7 +85,8 @@ def test_api_red_stars_page(
     assert (ev["event"], ev["ends"], ev["runs"]) == (EVENT, "2026-12-06", 11)
     assert [c["corporation_id"] for c in ev["corps"]][:2] == [TITANS, KITTIES]  # highest score first
     assert ev["points"] == sum(c["points"] for c in ev["corps"])
-    assert body["next_event_expected"] == "2027-01-02"
+    assert (body["next_event_expected"], body["next_season_expected"]) == ("2027-01-02", 59)
+    assert ev["season"] == 58
 
     status, body = route(f"/api/redstars/events/{EVENT}", {}, store)
     assert status == 200 and body["players"][0]["corporation_name"] == "three kitties"
@@ -97,5 +98,104 @@ def test_api_red_stars_page_empty(store: Any, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.delenv("FEATURED_CORP_IDS", raising=False)
     assert route("/api/redstars", {}, store) == (
         200,
-        {"corps": [], "events": [], "next_event_expected": None},
+        {"corps": [], "events": [], "next_event_expected": None, "next_season_expected": None},
     )
+
+
+DARK_MONARCHS = "Dark Monarchs"
+
+
+def test_seasons_follow_the_four_week_cycle() -> None:
+    assert rse_season("2024-08-17") == 28
+    assert rse_season(EVENT) == 58
+    assert rse_season("2025-03-29") == 36
+    assert rse_season("2026-12-06") is None  # not an event Saturday
+    assert rse_event_for_season(51) == "2026-05-23"
+
+
+def test_players_share_a_runs_points(store: Any, redstar_events: list[dict[str, Any]]) -> None:
+    ingest(store, redstar_events)
+    two = [p for p in store.red_star_event_players(EVENT, 100) if p["points"] == 33336 // 2]
+    assert len(two) == 2 and {p["runs"] for p in two} == {1}  # the DRS10 run two players did together
+    corp_total = next(r for r in store.red_star_events(10) if r["corporation_id"] == TITANS)["points"]
+    titans_players = [p for p in store.red_star_event_players(EVENT, 100) if p["corporation_id"] == TITANS]
+    assert sum(p["points"] for p in titans_players) == corp_total  # shares add up to the corp's score
+    [hist] = store.player_red_star_events(MENEMYR)
+    assert (hist["event"], hist["season"], hist["points"], hist["runs"]) == (EVENT, 58, 24456 + 32706, 2)
+
+
+def _import_sample(store: Any) -> None:
+    store.record_red_star_rank(
+        {"event": EVENT, "corporation_id": TITANS, "name": "Titans", "place": 18, "score": 281694}
+    )
+    store.record_red_star_rank(
+        {"event": "2025-03-29", "corporation_id": TITANS, "name": "Titans", "place": 27, "score": 4716376}
+    )
+    store.record_red_star_rank(
+        {"event": "2025-03-29", "corporation_id": None, "name": DARK_MONARCHS, "place": 81, "score": 1605938}
+    )
+    store.record_imported_player_event(
+        {
+            "event": "2025-03-29",
+            "player_id": MENEMYR,
+            "name": "Menemyr",
+            "corporation_id": TITANS,
+            "points": 1234.5,
+            "runs": 3,
+        }
+    )
+    store.record_imported_player_event(
+        {
+            "event": "2025-03-29",
+            "player_id": None,
+            "name": "Old Timer",
+            "corporation_id": TITANS,
+            "points": 99,
+            "runs": 1,
+        }
+    )
+
+
+def test_imported_places_scores_and_players(
+    store: Any, redstar_events: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ingest(store, redstar_events)
+    _import_sample(store)
+    _import_sample(store)  # re-importing replaces, never adds
+    monkeypatch.setenv("FEATURED_CORP_IDS", f"{TITANS},{KITTIES}")
+    _, body = route("/api/redstars", {}, store)
+    assert [e["season"] for e in body["events"]] == [58, 36]
+    latest, early = body["events"]
+    assert [(c["corporation_id"], c["place"]) for c in latest["corps"]][:2] == [(TITANS, 18), (KITTIES, None)]
+    assert early["runs"] is None  # before the channel: official scores only
+    assert [(c["name"], c["place"], c["points"]) for c in early["corps"]] == [
+        ("Ƭιтαηѕ Ф тєʀʀσƦ", 27, 4716376),
+        (DARK_MONARCHS, 81, 1605938),
+    ]
+    status, ev = route("/api/redstars/events/2025-03-29", {}, store)
+    assert status == 200 and [(p["name"], p["points"], p["player_id"]) for p in ev["players"]] == [
+        ("Menemyr", 1234, MENEMYR),  # rounded for display
+        ("Old Timer", 99, None),
+    ]
+    assert [e["season"] for e in store.player_red_star_events(MENEMYR)] == [58, 36]
+
+
+def test_members_tab(
+    store: Any, redstar_events: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ingest(store, redstar_events)
+    _import_sample(store)
+    monkeypatch.setenv("FEATURED_CORP_IDS", f"{TITANS},{KITTIES}")
+    status, body = route("/api/members", {}, store)
+    assert status == 200
+    assert [s["season"] for s in body["seasons"]] == [58, 36]
+    by_name = {p["name"]: p for p in body["players"]}
+    m = by_name["Menemyr"]
+    assert m["member"] and m["red_stars"] == 2 and m["corporation_id"] == TITANS
+    assert {ev: v["points"] for ev, v in m["rse"].items()} == {EVENT: 57162, "2025-03-29": 1234}
+    old = by_name["Old Timer"]
+    assert not old["member"] and old["player_id"] is None and old["rse"]["2025-03-29"]["points"] == 99
+    assert by_name["Afbombers"]["corporation_id"] == KITTIES
+
+    status, body = route(f"/api/players/{MENEMYR}", {}, store)
+    assert [e["season"] for e in body["red_star_events"]] == [58, 36]

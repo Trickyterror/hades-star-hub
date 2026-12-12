@@ -24,7 +24,10 @@ Key design (PK / SK, plus two overloaded GSIs)::
                                                    event points, best run
   CORP#<corpId>             / RSEVENT#<saturday>   one corp's score in one Red Star Event
         GSI1: RSEVENTS / <saturday>#<corpId>
-  RSEVENT#<saturday>        / PLAYER#<playerId>    one player's score in one Red Star Event
+  RSEVENT#<saturday>        / PLAYER#<playerId>    one player's share of points in one Red Star Event
+        GSI2: RSEP#<playerId> / <saturday>       (PLAYER#name:<nameKey> for name-only imports)
+  RSERANK#<saturday>        / CORP#<corpId|name:…> imported leaderboard place + official score
+        GSI1: RSERANKS / <saturday>#<corpKey>
   STATE#<name>              / STATE                poller watermarks
 
 Every multi-item write that must be all-or-nothing uses TransactWriteItems with
@@ -61,6 +64,10 @@ from .store import (
     is_channel_active,
     live_view,
     name_key,
+    player_event_view,
+    player_share,
+    rank_key,
+    rank_view,
     red_star_event_id,
     result_for,
     rs_event_view,
@@ -388,14 +395,24 @@ class DynamoStore:
                     )
                 }
             )
+            share = player_share(pts, len(contributors))
             for p in contributors:
                 items.append(
                     {
                         "Update": self._update(
                             _key(f"RSEVENT#{ev}", f"PLAYER#{p['player_id']}"),
-                            "SET #n = :n, player_id = :pid, corporation_id = :cid ADD #r :one, #p :pts",
-                            _vals(n=p["name"], pid=p["player_id"], cid=cid, one=1, pts=pts),
-                            names={"#n": "name", "#r": "runs", "#p": "points"},
+                            "SET #n = :n, player_id = :pid, corporation_id = :cid, #ev = :ev, "
+                            "GSI2PK = :g2pk, GSI2SK = :ev ADD #r :one, #p :pts",
+                            _vals(
+                                n=p["name"],
+                                pid=p["player_id"],
+                                cid=cid,
+                                ev=ev,
+                                g2pk=f"RSEP#{p['player_id']}",
+                                one=1,
+                                pts=share,
+                            ),
+                            names={"#n": "name", "#r": "runs", "#p": "points", "#ev": "event"},
                         )
                     }
                 )
@@ -873,17 +890,41 @@ class DynamoStore:
             KeyConditionExpression="PK = :pk AND begins_with(SK, :pre)",
             ExpressionAttributeValues=_vals(pk=f"RSEVENT#{event}", pre="PLAYER#"),
         )
-        out: list[dict[str, Any]] = [
-            {
-                "player_id": r.get("player_id"),
-                "name": r.get("name"),
-                "corporation_id": r.get("corporation_id"),
-                "runs": int(r.get("runs", 0)),
-                "points": int(r.get("points", 0)),
-            }
-            for r in rows
-        ]
-        return sorted(out, key=lambda r: (-r["points"], r["player_id"]))[:limit]
+        out = [player_event_view({"event": event, **r}) for r in rows]
+        return sorted(out, key=lambda r: (-r["points"], r["name"] or ""))[:limit]
+
+    def player_red_star_events(self, player_id: str) -> list[dict[str, Any]]:
+        return [player_event_view(r) for r in self._gsi("GSI2", f"RSEP#{player_id}", newest_first=True)]
+
+    def red_star_ranks(self, limit: int) -> list[dict[str, Any]]:
+        return [rank_view(r) for r in self._gsi("GSI1", "RSERANKS", limit=limit, newest_first=True)]
+
+    def record_red_star_rank(self, rank: dict[str, Any]) -> None:
+        key = rank_key(rank)
+        item = {
+            **_key(f"RSERANK#{rank['event']}", f"CORP#{key}"),
+            "GSI1PK": _av("RSERANKS"),
+            "GSI1SK": _av(f"{rank['event']}#{key}"),
+            **{
+                k: _av(rank[k])
+                for k in ("event", "name", "corporation_id", "place", "score")
+                if rank.get(k) is not None
+            },
+        }
+        self.db.put_item(TableName=self.table, Item=item)
+
+    def record_imported_player_event(self, row: dict[str, Any]) -> None:
+        pid = row.get("player_id")
+        who = pid or f"name:{name_key(row['name'])}"
+        item = {
+            **_key(f"RSEVENT#{row['event']}", f"PLAYER#{who}"),
+            "source": _av("import"),
+            "points": _av(Decimal(str(row["points"]))),
+            **{k: _av(row[k]) for k in ("event", "name", "corporation_id", "runs") if row.get(k) is not None},
+        }
+        if pid:
+            item |= {"player_id": _av(pid), "GSI2PK": _av(f"RSEP#{pid}"), "GSI2SK": _av(row["event"])}
+        self.db.put_item(TableName=self.table, Item=item)
 
     def corp_progression(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
         rows = self._query(
