@@ -197,6 +197,90 @@ async function viewWhiteStars() {
   ];
 }
 
+// Red Star Events are identified by their Saturday (a UTC date): format them in UTC, or
+// readers west of Greenwich would see the Friday.
+const utcDay = (d, opts) => new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: "UTC", ...opts });
+function eventName(ev) {  // "Dec 5–6, 2026", or "Jan 31 – Feb 1, 2026" across a month end
+  const start = utcDay(ev.event, { month: "short", day: "numeric" });
+  const end = new Date(`${ev.ends}T00:00:00Z`);
+  return ev.event.slice(0, 7) === ev.ends.slice(0, 7)
+    ? `${start}–${end.getUTCDate()}, ${end.getUTCFullYear()}`
+    : `${start} – ${utcDay(ev.ends, { month: "short", day: "numeric" })}, ${end.getUTCFullYear()}`;
+}
+const eventLink = (ev) => h("a", { href: `#/redstars/${ev.event}` }, eventName(ev));
+const pct = (n, d) => (d ? `${Math.round((100 * n) / d)}%` : "–");
+
+function redStarCard(c) {
+  return h("li", { class: "corp-card" },
+    h("div", { class: "corp-card-head" }, corpLink(c.corporation_id, c.name)),
+    h("div", { class: "corp-card-record" }, `${fmtNum(c.runs)} Red Stars`),
+    h("div", { class: "muted" }, `${fmtNum(c.dark)} Dark Red Stars (${pct(c.dark, c.runs)})`),
+    h("div", {}, `${fmtNum(c.event_points)} event points`,
+      h("span", { class: "muted" }, ` from ${fmtNum(c.event_runs)} runs`)),
+    c.best
+      ? h("div", { title: `Ended ${fmtDate(c.best.ended_at)}` }, "Best event run: ", h("b", {}, fmtNum(c.best.points)), " ",
+          h("span", { class: c.best.label.startsWith("DRS") ? "badge dark" : "badge" }, c.best.label))
+      : null);
+}
+
+async function viewRedStars() {
+  const data = await api("/api/redstars");
+  const corps = data ? data.corps : [];
+  const events = data ? data.events : [];
+  const levels = [...new Set(corps.flatMap((c) => Object.keys(c.levels)))]
+    .sort((a, b) => (a.startsWith("RS") - b.startsWith("RS")) || (Number(b.replace(/\D/g, "")) - Number(a.replace(/\D/g, ""))));
+  const pointsFor = (ev, cid) => {
+    const row = ev.corps.find((r) => r.corporation_id === cid);
+    return row ? fmtNum(row.points) : "–";
+  };
+  return [
+    h("h1", {}, "Red Stars"),
+    h("p", { class: "muted" },
+      "Every Red Star our corps finish is counted here. Red Star Events run over a weekend (Saturday and Sunday, UTC) every four weeks; runs finished during one earn event points.",
+      data && data.next_event_expected
+        ? [" Next event expected ", h("b", {}, utcDay(data.next_event_expected, { weekday: "short", month: "short", day: "numeric", year: "numeric" })), "."]
+        : null),
+    h("h2", {}, "Our corporations"),
+    corps.length
+      ? h("ul", { class: "cards corp-cards" }, corps.map(redStarCard))
+      : h("p", { class: "muted" }, "No Red Stars counted yet."),
+    corps.length
+      ? [h("h2", {}, "Runs by star level"),
+         table(["Star", ...corps.map((c) => c.name)],
+           levels.map((lb) => [
+             h("span", { class: lb.startsWith("DRS") ? "badge dark" : "badge" }, lb),
+             ...corps.map((c) => fmtNum(c.levels[lb] || 0)),
+           ]), "")]
+      : null,
+    h("h2", {}, "Red Star Events"),
+    table(["Event", ...corps.map((c) => c.name), "Total points", "Runs"],
+      events.map((ev) => [eventLink(ev), ...corps.map((c) => pointsFor(ev, c.corporation_id)), h("b", {}, fmtNum(ev.points)), fmtNum(ev.runs)]),
+      "No Red Star Events recorded yet."),
+  ];
+}
+
+async function viewRedStarEvent(id) {
+  const ev = await api(`/api/redstars/events/${id}`);
+  if (!ev) return [h("h1", {}, "Red Star Event not found"), h("p", {}, h("a", { href: "#/redstars" }, "← All Red Star Events"))];
+  return [
+    h("h1", {}, `Red Star Event · ${eventName(ev)}`),
+    h("p", {}, h("a", { href: "#/redstars" }, "← All Red Star Events")),
+    h("div", { class: "stats" },
+      h("div", {}, h("span", { class: "big" }, fmtNum(ev.points)), h("span", {}, "Event points")),
+      h("div", {}, h("span", { class: "big" }, fmtNum(ev.runs)), h("span", {}, "Runs")),
+      h("div", {}, h("span", { class: "big" }, fmtNum(ev.players.length)), h("span", {}, "Players scoring"))),
+    h("h2", {}, "Corporation scores"),
+    table(["#", "Corporation", "Points", "Runs", "Best run"],
+      ev.corps.map((c, i) => [i + 1, corpLink(c.corporation_id, c.name), h("b", {}, fmtNum(c.points)), fmtNum(c.runs), fmtNum(c.best_points)]),
+      "No scores."),
+    h("h2", {}, "Player scores"),
+    h("p", { class: "muted" }, "A run's event points count in full for every player who contributed to it."),
+    table(["#", "Player", "Corporation", "Points", "Runs"],
+      ev.players.map((p, i) => [i + 1, playerLink(p.player_id, p.name), p.corporation_name || "–", h("b", {}, fmtNum(p.points)), fmtNum(p.runs)]),
+      "No player scores."),
+  ];
+}
+
 async function viewSearch(q) {
   const data = await api(`/api/players?name=${encodeURIComponent(q)}`);
   const players = data ? data.players : [];
@@ -216,6 +300,8 @@ async function render() {
     if (parts[0] === "corp" && HEX64.test(parts[1] || "")) nodes = await viewCorp(parts[1]);
     else if (parts[0] === "player" && HEX64.test(parts[1] || "")) nodes = await viewPlayer(parts[1]);
     else if (parts[0] === "whitestars") nodes = await viewWhiteStars();
+    else if (parts[0] === "redstars" && /^\d{4}-\d{2}-\d{2}$/.test(parts[1] || "")) nodes = await viewRedStarEvent(parts[1]);
+    else if (parts[0] === "redstars") nodes = await viewRedStars();
     else if (parts[0] === "search" && parts[1]) nodes = await viewSearch(decodeURIComponent(parts[1]).slice(0, 64));
     else nodes = await viewHome();
     app.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));

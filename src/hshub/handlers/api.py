@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import date, timedelta
 from typing import Any
 
 from .. import runtime
@@ -18,7 +19,10 @@ _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/whitestars$"), "whitestars"),
     (re.compile(r"^/api/whitestars/active$"), "whitestars_active"),
     (re.compile(r"^/api/featured$"), "featured"),
+    (re.compile(r"^/api/redstars$"), "redstars"),
+    (re.compile(r"^/api/redstars/events/(\d{4}-\d{2}-\d{2})$"), "redstar_event"),
 ]
+RS_EVENT_EVERY = timedelta(days=28)  # every Red Star Event in the channel so far was 4 weeks apart
 
 
 def _limit(qs: dict[str, str], default: int, cap: int) -> int:
@@ -68,6 +72,51 @@ def featured(store: Any, ids: list[str]) -> list[dict[str, Any]]:
     return out
 
 
+def _event_view(event: str, rows: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any]:
+    corps = sorted(
+        ({**r, "name": names.get(r["corporation_id"], "Unknown corporation")} for r in rows),
+        key=lambda r: (-r["points"], r["corporation_id"]),
+    )
+    return {
+        "event": event,
+        "ends": (date.fromisoformat(event) + timedelta(days=1)).isoformat(),
+        "runs": sum(r["runs"] for r in corps),
+        "points": sum(r["points"] for r in corps),
+        "corps": corps,
+    }
+
+
+def red_stars(store: Any) -> dict[str, Any]:
+    """The Red Stars page: our corps' all-time stats and every Red Star Event's scores."""
+    names = {c["corporation_id"]: c["name"] for c in store.list_corps()}
+    ids = featured_ids() or sorted(names, key=lambda c: names[c].casefold())
+    corps = []
+    for cid in ids:
+        stats = store.corp_red_star_stats(cid)
+        if stats:
+            corps.append({"corporation_id": cid, "name": names.get(cid, "Unknown corporation"), **stats})
+    by_event: dict[str, list[dict[str, Any]]] = {}
+    for r in store.red_star_events(1000):
+        by_event.setdefault(r["event"], []).append(r)
+    events = [_event_view(ev, rows, names) for ev, rows in sorted(by_event.items(), reverse=True)]
+    expected = None
+    if events:
+        expected = (date.fromisoformat(events[0]["event"]) + RS_EVENT_EVERY).isoformat()
+    return {"corps": corps, "events": events, "next_event_expected": expected}
+
+
+def red_star_event(store: Any, event: str) -> tuple[int, Any]:
+    rows = [r for r in store.red_star_events(1000) if r["event"] == event]
+    if not rows:
+        return 404, {"message": "no Red Star Event on that date"}
+    names = {c["corporation_id"]: c["name"] for c in store.list_corps()}
+    players = [
+        {**p, "corporation_name": names.get(p["corporation_id"])}
+        for p in store.red_star_event_players(event, 100)
+    ]
+    return 200, {**_event_view(event, rows, names), "players": players}
+
+
 def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
     for pattern, name in _ROUTES:
         m = pattern.match(path)
@@ -103,6 +152,10 @@ def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return 200, {"featured": featured(store, featured_ids())}
         if name == "whitestars_active":
             return 200, {"whitestars": all_active_white_stars(store, _limit(qs, 100, 500))}
+        if name == "redstars":
+            return 200, red_stars(store)
+        if name == "redstar_event":
+            return red_star_event(store, m.group(1))
     return 404, {"message": "not found"}
 
 
