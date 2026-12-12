@@ -110,6 +110,7 @@ class Config:
     log_retention_days: int
     red_star_source: str  # "discord-channel" (default) or "webhook-relay"
     red_star_channel_ids: tuple[str, ...]
+    featured_corp_ids: tuple[str, ...]  # shown first on the White Stars page, in this order
 
 
 RED_STAR_SOURCES = ("discord-channel", "webhook-relay")
@@ -130,7 +131,10 @@ def load_config(scope: Construct) -> Config:
         log_retention_days=int(c.get("logRetentionDays", 30)),
         red_star_source=c.get("redStarSource", "discord-channel"),
         red_star_channel_ids=tuple(str(x) for x in c.get("redStarChannelIds", [])),
+        featured_corp_ids=tuple(str(x) for x in c.get("featuredCorpIds", [])),
     )
+    if not all(len(x) == 64 and all(ch in "0123456789abcdef" for ch in x) for x in cfg.featured_corp_ids):
+        raise ValueError("featuredCorpIds must be 64-character lowercase hex corporation IDs")
     if cfg.red_star_source not in RED_STAR_SOURCES:
         raise ValueError(f"redStarSource must be one of {RED_STAR_SOURCES}")
     if not all(x.isdigit() for x in cfg.red_star_channel_ids):
@@ -292,7 +296,9 @@ class HsHubStack(cdk.Stack):
             ingest_secret.grant_read(ingest_fn)
             forward_url.grant_read(ingest_fn)
 
-        api_fn = fn("Api", "api.handler", timeout=10)
+        api_fn = fn(
+            "Api", "api.handler", timeout=10, env={"FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids)}
+        )
         table.grant_read_data(api_fn)
 
         poll_fn = fn(

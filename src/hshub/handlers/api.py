@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Any
 
@@ -16,6 +17,7 @@ _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/players$"), "player_search"),
     (re.compile(r"^/api/whitestars$"), "whitestars"),
     (re.compile(r"^/api/whitestars/active$"), "whitestars_active"),
+    (re.compile(r"^/api/featured$"), "featured"),
 ]
 
 
@@ -24,6 +26,23 @@ def _limit(qs: dict[str, str], default: int, cap: int) -> int:
         return max(1, min(cap, int(qs.get("limit", default))))
     except ValueError:
         return default
+
+
+def featured_ids() -> list[str]:
+    raw = os.environ.get("FEATURED_CORP_IDS", "")
+    return [x for x in (p.strip() for p in raw.split(",")) if HEX64.match(x)]
+
+
+def featured(store: Any, ids: list[str]) -> list[dict[str, Any]]:
+    """Summary cards for the corps shown first on the White Stars page, in config order."""
+    out = []
+    for cid in ids:
+        corp = store.get_corp(cid)
+        if corp is None:
+            continue
+        live = [w for w in store.corp_live_white_stars(cid, 5) if not w.get("ended")]
+        out.append({"corporation": corp, "active": live, "recent": store.corp_white_stars(cid, 5)})
+    return out
 
 
 def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
@@ -57,6 +76,8 @@ def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return (200, {"players": store.find_player(q)}) if q else (400, {"message": "name required"})
         if name == "whitestars":
             return 200, {"whitestars": store.recent_white_stars(_limit(qs, 50, 200))}
+        if name == "featured":
+            return 200, {"featured": featured(store, featured_ids())}
         if name == "whitestars_active":
             return 200, {"whitestars": store.active_white_stars(_limit(qs, 100, 500))}
     return 404, {"message": "not found"}
