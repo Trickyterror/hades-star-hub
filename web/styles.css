@@ -60,3 +60,10 @@ td:nth-child(3) { white-space: normal; }
 .corp-card-record { font-size: 1.1rem; font-weight: 700; }
 .corp-card-live { font-size: .9rem; }
 .corp-card-recent { display: flex; gap: .25rem; }
+.badge.place { background: #1f3a5c; color: var(--accent); margin-left: .4rem; }
+.score { white-space: nowrap; }
+.filters { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1rem; }
+.filters select {
+  background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: .4rem .6rem; max-width: 100%;
+}

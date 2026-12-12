@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Protocol
 
 from .models import (
@@ -100,7 +101,20 @@ class Store(Protocol):
         """One row per (Red Star Event, corp) with event points, newest event first."""
 
     def red_star_event_players(self, event: str, limit: int) -> list[dict[str, Any]]:
-        """Players' event points in one Red Star Event, highest first."""
+        """Players' event points in one Red Star Event, highest first. A run's points are shared
+        equally by the players who contributed. player_id is None for a name-only import."""
+
+    def player_red_star_events(self, player_id: str) -> list[dict[str, Any]]:
+        """One player's points in each Red Star Event, newest first."""
+
+    def red_star_ranks(self, limit: int) -> list[dict[str, Any]]:
+        """Imported leaderboard places and official scores, newest event first."""
+
+    def record_red_star_rank(self, rank: dict[str, Any]) -> None:
+        """Upsert one corp's place and official score in one event (from an import)."""
+
+    def record_imported_player_event(self, row: dict[str, Any]) -> None:
+        """Upsert one player's points in an event from before the channel (from an import)."""
 
     def get_player(self, player_id: str) -> dict[str, Any] | None: ...
 
@@ -253,6 +267,52 @@ def duration_s(started_at: str | None, ended_at: str | None) -> float | None:
     return round(d, 1) if d >= 0 else None
 
 
+RSE_SEASON_28 = date(2024, 8, 17)  # Saturday of Red Star Event season 28; one season every 4 weeks
+
+
+def rse_season(event: str) -> int | None:
+    """The game's season number for a Red Star Event (identified by its Saturday)."""
+    days = (date.fromisoformat(event) - RSE_SEASON_28).days
+    return 28 + days // 28 if days % 28 == 0 else None
+
+
+def rse_event_for_season(season: int) -> str:
+    return (RSE_SEASON_28 + timedelta(days=28 * (season - 28))).isoformat()
+
+
+def player_share(points: int, players: int) -> Decimal:
+    """Each contributor's share of a run's event points (the corp's own tracking splits evenly)."""
+    return (Decimal(points) / max(players, 1)).quantize(Decimal("0.0001"), ROUND_HALF_EVEN)
+
+
+def rank_key(rank: dict[str, Any]) -> str:
+    return rank.get("corporation_id") or f"name:{name_key(rank['name'])}"
+
+
+def rank_view(raw: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "event": raw["event"],
+        "season": rse_season(raw["event"]),
+        "corporation_id": raw.get("corporation_id"),
+        "name": raw["name"],
+        "place": int(raw["place"]) if raw.get("place") is not None else None,
+        "score": int(raw["score"]) if raw.get("score") is not None else None,
+    }
+
+
+def player_event_view(raw: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "event": raw["event"],
+        "season": rse_season(raw["event"]),
+        "player_id": raw.get("player_id"),
+        "name": raw.get("name"),
+        "corporation_id": raw.get("corporation_id"),
+        "runs": int(raw.get("runs", 0)),
+        "points": round(float(raw.get("points", 0))),
+        "source": raw.get("source", "channel"),
+    }
+
+
 def red_star_event_id(ended_at: str) -> str:
     """Red Star Events run over a weekend (Saturday and Sunday, UTC). A run that earned event
     points belongs to the event whose Saturday is on or before the day it ended."""
@@ -335,6 +395,7 @@ class MemoryStore:
         self.rs_stats: dict[str, dict[str, Any]] = {}
         self.rs_events: dict[tuple[str, str], dict[str, Any]] = {}
         self.rs_event_players: dict[tuple[str, str], dict[str, Any]] = {}
+        self.rs_ranks: dict[tuple[str, str], dict[str, Any]] = {}
 
     # -- writes ---------------------------------------------------------------
     def _upsert_corp(self, c: Corporation, ts: str, tracked: bool) -> None:
@@ -416,10 +477,17 @@ class MemoryStore:
         e["runs"] += 1
         e["points"] += pts
         e["best_points"] = max(e.get("best_points") or 0, pts)
+        share = player_share(pts, len(run.contributors))
         for p in run.contributors:
-            blank = {"player_id": p["player_id"], "corporation_id": cid, "runs": 0, "points": 0}
+            blank = {
+                "event": ev,
+                "player_id": p["player_id"],
+                "corporation_id": cid,
+                "runs": 0,
+                "points": Decimal(0),
+            }
             ep = self.rs_event_players.setdefault((ev, p["player_id"]), blank)
-            ep.update(name=p["name"], runs=ep["runs"] + 1, points=ep["points"] + pts)
+            ep.update(name=p["name"], runs=ep["runs"] + 1, points=ep["points"] + share)
 
     def record_white_star_match(self, m: WhiteStarMatch) -> bool:
         if m.object_key in self.matches:
@@ -629,8 +697,29 @@ class MemoryStore:
         return [rs_event_view(e) for e in rows[:limit]]
 
     def red_star_event_players(self, event: str, limit: int) -> list[dict[str, Any]]:
-        rows = [dict(v) for (ev, _), v in self.rs_event_players.items() if ev == event]
-        return sorted(rows, key=lambda r: (-r["points"], r["player_id"]))[:limit]
+        rows = [player_event_view(v) for (ev, _), v in self.rs_event_players.items() if ev == event]
+        return sorted(rows, key=lambda r: (-r["points"], r["name"] or ""))[:limit]
+
+    def player_red_star_events(self, player_id: str) -> list[dict[str, Any]]:
+        rows = [
+            player_event_view(v) for v in self.rs_event_players.values() if v.get("player_id") == player_id
+        ]
+        return sorted(rows, key=lambda r: r["event"], reverse=True)
+
+    def red_star_ranks(self, limit: int) -> list[dict[str, Any]]:
+        rows = sorted(self.rs_ranks.values(), key=lambda r: (r["event"], rank_key(r)), reverse=True)
+        return [rank_view(r) for r in rows[:limit]]
+
+    def record_red_star_rank(self, rank: dict[str, Any]) -> None:
+        self.rs_ranks[(rank["event"], rank_key(rank))] = dict(rank)
+
+    def record_imported_player_event(self, row: dict[str, Any]) -> None:
+        who = row.get("player_id") or f"name:{name_key(row['name'])}"
+        self.rs_event_players[(row["event"], who)] = {
+            **row,
+            "points": Decimal(str(row["points"])),
+            "source": "import",
+        }
 
     def corp_progression(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
         rows = sorted(self.progression.get(corp_id, {}).values(), key=lambda r: r["as_of"], reverse=True)

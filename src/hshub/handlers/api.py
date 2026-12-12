@@ -9,6 +9,7 @@ from typing import Any
 
 from .. import runtime
 from ..models import HEX64
+from ..store import rse_season
 
 CACHE_S = 60
 _ROUTES: list[tuple[re.Pattern[str], str]] = [
@@ -20,6 +21,7 @@ _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/whitestars/active$"), "whitestars_active"),
     (re.compile(r"^/api/featured$"), "featured"),
     (re.compile(r"^/api/redstars$"), "redstars"),
+    (re.compile(r"^/api/members$"), "members"),
     (re.compile(r"^/api/redstars/events/(\d{4}-\d{2}-\d{2})$"), "redstar_event"),
 ]
 RS_EVENT_EVERY = timedelta(days=28)  # every Red Star Event in the channel so far was 4 weeks apart
@@ -72,49 +74,140 @@ def featured(store: Any, ids: list[str]) -> list[dict[str, Any]]:
     return out
 
 
-def _event_view(event: str, rows: list[dict[str, Any]], names: dict[str, str]) -> dict[str, Any]:
-    corps = sorted(
-        ({**r, "name": names.get(r["corporation_id"], "Unknown corporation")} for r in rows),
-        key=lambda r: (-r["points"], r["corporation_id"]),
-    )
+def _event_view(event: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """One Red Star Event: each corp's place and points. Points are the game's official score
+    where imported, else the sum of the corp's runs from its channel (they agree when both exist)."""
+    ranked = sorted(rows, key=lambda r: (r["place"] is None, r["place"] or 0, -r["points"], r["name"]))
+    runs = [r["runs"] for r in ranked if r["runs"] is not None]
     return {
         "event": event,
+        "season": rse_season(event),
         "ends": (date.fromisoformat(event) + timedelta(days=1)).isoformat(),
-        "runs": sum(r["runs"] for r in corps),
-        "points": sum(r["points"] for r in corps),
-        "corps": corps,
+        "runs": sum(runs) if runs else None,
+        "points": sum(r["points"] for r in ranked),
+        "corps": ranked,
     }
 
 
+def _merged_events(store: Any, names: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
+    """Every event's corp rows: the channel's run totals merged with imported places/scores."""
+    by_event: dict[str, dict[str, dict[str, Any]]] = {}
+    for r in store.red_star_events(2000):
+        by_event.setdefault(r["event"], {})[r["corporation_id"]] = {
+            "corporation_id": r["corporation_id"],
+            "name": names.get(r["corporation_id"], "Unknown corporation"),
+            "runs": r["runs"],
+            "channel_points": r["points"],
+            "best_points": r["best_points"],
+            "place": None,
+            "points": r["points"],
+        }
+    for rk in store.red_star_ranks(5000):
+        key = rk["corporation_id"] or f"name:{rk['name']}"
+        row = by_event.setdefault(rk["event"], {}).setdefault(
+            key,
+            {
+                "corporation_id": rk["corporation_id"],
+                "name": names.get(rk["corporation_id"] or "", rk["name"]),
+                "runs": None,
+                "channel_points": None,
+                "best_points": None,
+            },
+        )
+        row["place"] = rk["place"]
+        row["points"] = rk["score"] if rk["score"] is not None else row.get("channel_points") or 0
+    return {ev: list(rows.values()) for ev, rows in by_event.items()}
+
+
+def _corp_names(store: Any) -> dict[str, str]:
+    return {c["corporation_id"]: c["name"] for c in store.list_corps()}
+
+
 def red_stars(store: Any) -> dict[str, Any]:
-    """The Red Stars page: our corps' all-time stats and every Red Star Event's scores."""
-    names = {c["corporation_id"]: c["name"] for c in store.list_corps()}
+    """The Red Stars page: our corps' all-time stats and every Red Star Event's places and scores."""
+    names = _corp_names(store)
     ids = featured_ids() or sorted(names, key=lambda c: names[c].casefold())
     corps = []
     for cid in ids:
         stats = store.corp_red_star_stats(cid)
         if stats:
             corps.append({"corporation_id": cid, "name": names.get(cid, "Unknown corporation"), **stats})
-    by_event: dict[str, list[dict[str, Any]]] = {}
-    for r in store.red_star_events(1000):
-        by_event.setdefault(r["event"], []).append(r)
-    events = [_event_view(ev, rows, names) for ev, rows in sorted(by_event.items(), reverse=True)]
+    merged = _merged_events(store, names)
+    events = [_event_view(ev, rows) for ev, rows in sorted(merged.items(), reverse=True)]
     expected = None
     if events:
         expected = (date.fromisoformat(events[0]["event"]) + RS_EVENT_EVERY).isoformat()
-    return {"corps": corps, "events": events, "next_event_expected": expected}
+    return {
+        "corps": corps,
+        "events": events,
+        "next_event_expected": expected,
+        "next_season_expected": rse_season(expected) if expected else None,
+    }
 
 
 def red_star_event(store: Any, event: str) -> tuple[int, Any]:
-    rows = [r for r in store.red_star_events(1000) if r["event"] == event]
+    names = _corp_names(store)
+    rows = _merged_events(store, names).get(event)
     if not rows:
         return 404, {"message": "no Red Star Event on that date"}
-    names = {c["corporation_id"]: c["name"] for c in store.list_corps()}
     players = [
-        {**p, "corporation_name": names.get(p["corporation_id"])}
-        for p in store.red_star_event_players(event, 100)
+        {**p, "corporation_name": names.get(p["corporation_id"] or "")}
+        for p in store.red_star_event_players(event, 200)
     ]
-    return 200, {**_event_view(event, rows, names), "players": players}
+    return 200, {**_event_view(event, rows), "players": players}
+
+
+def members(store: Any) -> dict[str, Any]:
+    """The Members tab: our corps' current members, plus everyone who scored for one of our
+    corps in a Red Star Event, with their points in each event (season)."""
+    names = _corp_names(store)
+    ids = featured_ids() or sorted(names, key=lambda c: names[c].casefold())
+    players: dict[str, dict[str, Any]] = {}
+    for cid in ids:
+        for m in store.corp_members(cid):
+            players[m["player_id"]] = {
+                "player_id": m["player_id"],
+                "name": m["name"],
+                "corporation_id": cid,
+                "corporation_name": names.get(cid),
+                "red_stars": m.get("total_runs", 0),
+                "member": True,
+                "rse": {},
+            }
+    events = sorted(_merged_events(store, names), reverse=True)
+    for ev in events:
+        for p in store.red_star_event_players(ev, 1000):
+            key = p["player_id"] or f"name:{p['name']}"
+            entry = players.setdefault(
+                key,
+                {
+                    "player_id": p["player_id"],
+                    "name": p["name"],
+                    "corporation_id": p["corporation_id"],
+                    "corporation_name": names.get(p["corporation_id"] or ""),
+                    "red_stars": None,
+                    "member": False,
+                    "rse": {},
+                },
+            )
+            entry["rse"][ev] = {
+                "points": p["points"],
+                "runs": p["runs"],
+                "corporation_name": names.get(p["corporation_id"] or ""),
+            }
+    seasons = [
+        {
+            "event": ev,
+            "season": rse_season(ev),
+            "ends": (date.fromisoformat(ev) + timedelta(days=1)).isoformat(),
+        }
+        for ev in events
+    ]
+    return {
+        "corporations": [{"corporation_id": c, "name": names.get(c)} for c in ids if c in names],
+        "seasons": seasons,
+        "players": sorted(players.values(), key=lambda p: (p["name"] or "").casefold()),
+    }
 
 
 def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
@@ -141,8 +234,15 @@ def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             p = store.get_player(m.group(1))
             if not p:
                 return 404, {"message": "player not found"}
-            corp = store.get_corp(p["corporation_id"])
-            return 200, {"player": {**p, "corporation_name": corp["name"] if corp else None}}
+            names = _corp_names(store)
+            rse = [
+                {**e, "corporation_name": names.get(e["corporation_id"] or "")}
+                for e in store.player_red_star_events(m.group(1))
+            ]
+            return 200, {
+                "player": {**p, "corporation_name": names.get(p["corporation_id"])},
+                "red_star_events": rse,
+            }
         if name == "player_search":
             q = qs.get("name", "")[:64]
             return (200, {"players": store.find_player(q)}) if q else (400, {"message": "name required"})
@@ -156,6 +256,8 @@ def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return 200, red_stars(store)
         if name == "redstar_event":
             return red_star_event(store, m.group(1))
+        if name == "members":
+            return 200, members(store)
     return 404, {"message": "not found"}
 
 
