@@ -158,9 +158,33 @@ async function viewPlayer(id) {
     table(["Season", "Event", "Corporation", "Points", "Runs"],
       (data.red_star_events || []).map((e) => [playerSeasonText(e), eventLink({ event: e.event, ends: addDay(e.event) }), e.corporation_name || "–", h("b", {}, fmtNum(e.points)), fmtNum(e.runs)]),
       "No Red Star Event points recorded."),
+    playerWhiteStars(data.white_stars),
   ];
 }
 
+function playerWhiteStars(ws) {
+  if (!ws) return null;
+  const r = ws.record;
+  return [
+    h("h2", {}, "White Stars"),
+    ws.matches.length
+      ? h("div", { class: "stats" },
+          h("div", {}, h("span", { class: "big" }, wldText(r)), h("span", {}, "Won–lost–drawn")),
+          h("div", {}, h("span", { class: "big" }, winPct(r)), h("span", {}, "Won")))
+      : null,
+    table(["Ended", "Corporation", "Opponent", "Score", "Result"],
+      ws.matches.map((m) => [
+        m.ended_at ? fmtDay(m.ended_at) : h("span", { class: "muted", title: "From the tracking sheet; no date was recorded" }, m.period || "–"),
+        m.corporation_name || "–", m.opponent_name, `${m.score}–${m.opponent_score}`, resultBadge(m.result)]),
+      "No White Stars recorded for this player."),
+  ];
+}
+
+const wldText = (r) => (r && (r.win || r.loss || r.draw) ? `${r.win}–${r.loss}–${r.draw}` : "–");
+const winPct = (r) => {
+  const n = r ? r.win + r.loss + r.draw : 0;
+  return n ? `${Math.round((100 * r.win) / n)}%` : "–";
+};
 const addDay = (d) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
 
 function featuredCard(f) {
@@ -355,9 +379,10 @@ async function viewMembers(seasonSel, corpSel) {
     };
     body = [
       h("p", { class: "muted" }, `${rows.length} current members. Pick a season to see everyone who scored in it, including players who have since left.`),
-      table(["Player", "Corporation", "Red Stars", "RSE points (all seasons)", "Seasons", "Best season",
+      table(["Player", "Corporation", "Red Stars", "White Stars W–L–D", "RSE points (all seasons)", "Seasons", "Best season",
         ...recent.map((x) => `S${x.season || "?"}`)],
         rows.map(({ p, total, seasons, best }) => [nameCell(p), p.corporation_name || "–", fmtNum(p.red_stars),
+          h("span", { title: p.white_stars ? `${winPct(p.white_stars)} won` : "" }, wldText(p.white_stars)),
           h("b", {}, fmtNum(total)), fmtNum(seasons), bestCell(best),
           ...recent.map((x) => (p.rse[x.event] ? fmtNum(p.rse[x.event].points) : "–"))]),
         "No members found."),

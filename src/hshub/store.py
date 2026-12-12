@@ -116,6 +116,16 @@ class Store(Protocol):
     def record_imported_player_event(self, row: dict[str, Any]) -> None:
         """Upsert one player's points in an event from before the channel (from an import)."""
 
+    def record_imported_white_star(self, m: dict[str, Any]) -> bool:
+        """Store a White Star the channel never saw (from an import), counting it in its corp's
+        record and its known players' records exactly once. Returns False if already stored."""
+
+    def player_white_stars(self, player_id: str) -> dict[str, Any]:
+        """A player's White Star record (win/loss/draw) and their matches, newest first."""
+
+    def players_white_star_records(self, player_ids: list[str]) -> dict[str, dict[str, int]]:
+        """White Star win/loss/draw records for many players (missing ids have none)."""
+
     def get_player(self, player_id: str) -> dict[str, Any] | None: ...
 
     def find_player(self, name: str) -> list[dict[str, Any]]: ...
@@ -191,14 +201,46 @@ def channel_ws_view(m: dict[str, Any]) -> dict[str, Any]:
         "corporation_id": m["corporation_id"],
         "corporation_name": m["corporation_name"],
         "score": m["our_score"],
-        "opponent_id": m["opponent_id"],
+        "opponent_id": m.get("opponent_id"),  # imported matches have none
         "opponent_name": m["opponent_name"],
         "opponent_score": m["opponent_score"],
         "result": result_for(int(m["our_score"]), int(m["opponent_score"])),
         "xp_gained": m.get("xp_gained"),
         "participants": [p["name"] for p in m.get("our_participants") or []],
-        "source": "channel",
+        "source": m.get("source", "channel"),
     }
+
+
+def player_ws_item(m: dict[str, Any]) -> dict[str, Any]:
+    """What a player's history keeps about one of their White Stars."""
+    return {
+        "white_star_id": m["white_star_id"],
+        "corporation_id": m["corporation_id"],
+        "corporation_name": m["corporation_name"],
+        "opponent_name": m["opponent_name"],
+        "our_score": int(m["our_score"]),
+        "opponent_score": int(m["opponent_score"]),
+        "ended_at": m.get("ended_at"),
+        "period": m.get("period"),
+        "source": m.get("source", "channel"),
+    }
+
+
+def player_ws_view(raw: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **{k: raw.get(k) for k in ("white_star_id", "corporation_id", "corporation_name", "opponent_name")},
+        "score": int(raw["our_score"]),
+        "opponent_score": int(raw["opponent_score"]),
+        "result": result_for(int(raw["our_score"]), int(raw["opponent_score"])),
+        "ended_at": raw.get("ended_at"),
+        "period": raw.get("period"),  # e.g. "Year 1" for imported matches without a date
+        "source": raw.get("source", "channel"),
+    }
+
+
+def ws_sort_key(m: dict[str, Any]) -> str:
+    """Newest last when sorted ascending; undated (imported) matches sort before all dated ones."""
+    return f"{m.get('ended_at') or '0000'}#{m.get('order', '')}#{m['white_star_id']}"
 
 
 def channel_active_view(m: dict[str, Any]) -> dict[str, Any]:
@@ -398,6 +440,8 @@ class MemoryStore:
         self.rs_events: dict[tuple[str, str], dict[str, Any]] = {}
         self.rs_event_players: dict[tuple[str, str], dict[str, Any]] = {}
         self.rs_ranks: dict[tuple[str, str], dict[str, Any]] = {}
+        self.ws_records: dict[str, dict[str, int]] = {}
+        self.ws_history: dict[tuple[str, str], dict[str, Any]] = {}
 
     # -- writes ---------------------------------------------------------------
     def _upsert_corp(self, c: Corporation, ts: str, tracked: bool) -> None:
@@ -572,7 +616,38 @@ class MemoryStore:
             s = self.channel_ws_stats.setdefault(cid, {"win": 0, "loss": 0, "draw": 0, "xp": 0})
             s[result_for(int(m["our_score"]), int(m["opponent_score"]))] += 1
             s["xp"] += int(m.get("xp_gained") or 0)
+        if m.get("ended_at") and m.get("our_participants") and not m.get("players_counted"):
+            m["players_counted"] = True
+            self._count_ws_players(m, [p["player_id"] for p in m["our_participants"]])
         return new
+
+    def _count_ws_players(self, m: dict[str, Any], player_ids: list[str]) -> None:
+        result = result_for(int(m["our_score"]), int(m["opponent_score"]))
+        for pid in player_ids:
+            r = self.ws_records.setdefault(pid, {"win": 0, "loss": 0, "draw": 0})
+            r[result] += 1
+            self.ws_history[(pid, ws_sort_key(m))] = player_ws_item(m)
+
+    def record_imported_white_star(self, m: dict[str, Any]) -> bool:
+        key = f"{m['white_star_id']}#{m['corporation_id']}"
+        if key in self.channel_ws:
+            return False
+        self.channel_ws[key] = {**m, "counted": True, "players_counted": True, "source": "import"}
+        s = self.channel_ws_stats.setdefault(m["corporation_id"], {"win": 0, "loss": 0, "draw": 0, "xp": 0})
+        s[result_for(int(m["our_score"]), int(m["opponent_score"]))] += 1
+        known = [p["player_id"] for p in m.get("players", []) if p.get("player_id")]
+        self._count_ws_players({**m, "source": "import"}, known)
+        return True
+
+    def player_white_stars(self, player_id: str) -> dict[str, Any]:
+        rows = sorted(((k, v) for (pid, k), v in self.ws_history.items() if pid == player_id), reverse=True)
+        return {
+            "record": dict(self.ws_records.get(player_id, {"win": 0, "loss": 0, "draw": 0})),
+            "matches": [player_ws_view(v) for _, v in rows],
+        }
+
+    def players_white_star_records(self, player_ids: list[str]) -> dict[str, dict[str, int]]:
+        return {pid: dict(self.ws_records[pid]) for pid in player_ids if pid in self.ws_records}
 
     def acquire_lease(self, name: str, owner: str, ttl_s: int, now: float | None = None) -> bool:
         import time

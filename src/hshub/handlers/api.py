@@ -210,6 +210,9 @@ def members(store: Any) -> dict[str, Any]:
         }
         for ev in events
     ]
+    records = store.players_white_star_records([p["player_id"] for p in players.values() if p["player_id"]])
+    for p in players.values():
+        p["white_stars"] = records.get(p["player_id"] or "")
     return {
         "corporations": [{"corporation_id": c, "name": names.get(c)} for c in ids if c in names],
         "seasons": seasons,
@@ -249,6 +252,7 @@ def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return 200, {
                 "player": {**p, "corporation_name": names.get(p["corporation_id"])},
                 "red_star_events": rse,
+                "white_stars": store.player_white_stars(m.group(1)),
             }
         if name == "player_search":
             q = qs.get("name", "")[:64]

@@ -59,6 +59,17 @@ def _name(value: Any, field: str) -> str:
     return cleaned
 
 
+UNNAMED = "(no name)"
+
+
+def _player_name(value: Any) -> str:
+    """A player's name. Some are made only of invisible characters: those show as UNNAMED
+    rather than making the whole message unreadable (a non-string is still rejected)."""
+    if isinstance(value, str) and not "".join(ch for ch in value if ch.isprintable()).strip():
+        return UNNAMED
+    return _name(value, "PlayerName")
+
+
 def _int(value: Any, field: str, lo: int, hi: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
         raise PayloadError(f"bad {field}")
@@ -155,7 +166,7 @@ def parse_red_star_event(raw: Any) -> RedStarEvent:
         pid = _hex64(p.get("PlayerID"), "PlayerID")
         if pid not in seen:
             seen.add(pid)
-            players.append(Player(pid, _name(p.get("PlayerName"), "PlayerName")))
+            players.append(Player(pid, _player_name(p.get("PlayerName"))))
     dark = raw.get("DarkRedStar")
     if not isinstance(dark, bool):
         raise PayloadError("bad DarkRedStar")
@@ -353,7 +364,7 @@ def _players(raw: Any, field: str, limit: int) -> tuple[Player, ...]:
         if not isinstance(p, dict):
             raise PayloadError(f"bad {field}")
         pid = _hex64(p.get("PlayerID"), "PlayerID")
-        out.setdefault(pid, Player(pid, _name(p.get("PlayerName"), "PlayerName")))
+        out.setdefault(pid, Player(pid, _player_name(p.get("PlayerName"))))
     return tuple(out.values())
 
 
