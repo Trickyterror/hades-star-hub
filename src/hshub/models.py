@@ -333,8 +333,14 @@ class WebhookWhiteStar:
         return self.event_type == "WhiteStarStarted"
 
     @property
+    def match_key(self) -> str:
+        """One match per corp: two corps that both post to channels can fight each other,
+        and each side's messages share the same WhiteStarID."""
+        return f"{self.white_star_id}#{self.corporation.corporation_id}"
+
+    @property
     def dedupe_key(self) -> str:
-        return f"{self.event_type}#{self.white_star_id}"
+        return f"{self.event_type}#{self.match_key}"
 
 
 def _players(raw: Any, field: str, limit: int) -> tuple[Player, ...]:

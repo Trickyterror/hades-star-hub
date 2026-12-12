@@ -16,7 +16,8 @@ Key design (PK / SK, plus two overloaded GSIs)::
   PLAYER#<playerId>         / STATS#<label|ALL>    running sums for averages
   WS#<objectKey>            / WS                   one White Star match
         GSI1: WSALL / <endedTs>#<objectKey>
-  WSW#<whiteStarId>         / WSW                  a White Star from the corp's own channel
+  WSW#<whiteStarId>#<corpId> / WSW                 one corp's side of a channel White Star
+                                                   (two tracked corps can fight each other)
         GSI1: CORPWSW#<corpId> / <startOrEndTs>#<whiteStarId>
   CORP#<corpId>             / WSWSTATS             channel White Star win/loss/draw/xp counters
   STATE#<name>              / STATE                poller watermarks
@@ -494,7 +495,7 @@ class DynamoStore:
         return changed
 
     def record_webhook_white_star(self, ev: WebhookWhiteStar) -> bool:
-        ts, wid, cid = iso(ev.timestamp), ev.white_star_id, ev.corporation.corporation_id
+        ts, wid, cid, mk = iso(ev.timestamp), ev.white_star_id, ev.corporation.corporation_id, ev.match_key
         common = (
             "corporation_id = if_not_exists(corporation_id, :cid), corporation_name = :cn, "
             "opponent_id = :oid, opponent_name = :on, white_star_id = :wid, "
@@ -536,7 +537,7 @@ class DynamoStore:
                         "ConditionExpression": "attribute_not_exists(PK)",
                     }
                 },
-                {"Update": self._update(_key(f"WSW#{wid}", "WSW"), expr, vals)},
+                {"Update": self._update(_key(f"WSW#{mk}", "WSW"), expr, vals)},
             ]
         )
         self._upsert_corp(ev.corporation, ts, tracked=True)
@@ -544,11 +545,11 @@ class DynamoStore:
         for p in ev.our_participants:
             self._upsert_player(p.player_id, p.name, cid, ts)
         # Always attempt: flag-guarded, so a replay repairs an attempt that died midway.
-        self._count_channel_ws(wid)
+        self._count_channel_ws(mk)
         return new
 
-    def _count_channel_ws(self, wid: str) -> None:
-        res = self.db.get_item(TableName=self.table, Key=_key(f"WSW#{wid}", "WSW"), ConsistentRead=True)
+    def _count_channel_ws(self, mk: str) -> None:
+        res = self.db.get_item(TableName=self.table, Key=_key(f"WSW#{mk}", "WSW"), ConsistentRead=True)
         m = _plain(res["Item"]) if "Item" in res else {}
         if not m.get("ended_at") or m.get("counted"):
             return
@@ -557,7 +558,7 @@ class DynamoStore:
             [
                 {
                     "Update": self._update(
-                        _key(f"WSW#{wid}", "WSW"),
+                        _key(f"WSW#{mk}", "WSW"),
                         "SET counted = :t",
                         _vals(t=True),
                         cond="attribute_not_exists(counted)",

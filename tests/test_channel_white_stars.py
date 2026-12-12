@@ -147,3 +147,24 @@ class _FrozenDatetime(datetime):
     @classmethod
     def now(cls, tz: Any = None) -> _FrozenDatetime:
         return cls(2026, 12, 3, tzinfo=UTC)
+
+
+def test_two_tracked_corps_fighting_each_other(store: Any) -> None:
+    """Both corps' channels post the same White Star (same WhiteStarID), each from its own
+    side. Each corp must get its own result; neither side may overwrite the other."""
+    kitties = {
+        "CorporationID": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+        "CorporationName": "three kitties",
+    }
+    titans = EV["ws_ended"]["Corporation"]
+    ours = dict(EV["ws_ended"], Opponent=kitties, OurScore=21, OpponentScore=3, XPGained=500)
+    theirs = dict(
+        EV["ws_ended"], Corporation=kitties, Opponent=titans, OurScore=3, OpponentScore=21, XPGained=40
+    )
+    assert process(store, ours) == "new"
+    assert process(store, theirs) == "new"  # not a duplicate of Titans' message
+    assert store.get_corp(TITANS)["white_star_record"] == {"win": 1, "loss": 0, "draw": 0}
+    k = store.get_corp(kitties["CorporationID"])
+    assert k["white_star_record"] == {"win": 0, "loss": 1, "draw": 0} and k["white_star_xp"] == 40
+    [w] = store.corp_white_stars(kitties["CorporationID"], 5)
+    assert (w["score"], w["opponent_score"], w["opponent_name"]) == (3, 21, titans["CorporationName"])

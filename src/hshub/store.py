@@ -403,7 +403,7 @@ class MemoryStore:
                     "_ts": ts,
                 }
         m = self.channel_ws.setdefault(
-            ev.white_star_id,
+            ev.match_key,
             {
                 "white_star_id": ev.white_star_id,
                 "corporation_id": cid,
