@@ -61,6 +61,20 @@ class Handler(SimpleHTTPRequestHandler):
         return None
 
 
+import os  # noqa: E402
+
+os.environ.setdefault(
+    "FEATURED_CORP_IDS",
+    ",".join(
+        [
+            "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+            "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+            "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f",
+            "aaacc8b26e6209bf7a83cf7f4c3e88b0b942eb94b54ed741a0a52820e01ff121",
+        ]
+    ),
+)
+
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
     print(f"http://localhost:{port}")

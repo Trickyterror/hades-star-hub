@@ -55,3 +55,8 @@ td:nth-child(3) { white-space: normal; }
 .badge.loss { background: #3d1614; color: var(--loss); }
 .badge.draw { background: #3a2c0d; color: var(--draw); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.corp-cards li { display: flex; flex-direction: column; gap: .35rem; }
+.corp-card-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; font-weight: 600; }
+.corp-card-record { font-size: 1.1rem; font-weight: 700; }
+.corp-card-live { font-size: .9rem; }
+.corp-card-recent { display: flex; gap: .25rem; }

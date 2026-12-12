@@ -304,3 +304,20 @@ def test_discord_diagnose_returns_no_secrets(monkeypatch: pytest.MonkeyPatch) ->
     assert out["message_content_intent"] is True
     assert out["commands"][0]["name"] == "player" and out["guilds"] == [{"id": "9", "name": "Corp"}]
     assert "tkn-secret" not in json.dumps(out) and seen_auth == ["Bot tkn-secret"] * 3
+
+
+def test_featured_corps_in_config_order(
+    monkeypatch: pytest.MonkeyPatch, redstar_events: list[dict[str, Any]]
+) -> None:
+    st = MemoryStore()
+    for e in redstar_events:
+        st.record_red_star_event(parse_red_star_event(e))
+    kitties = "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292"
+    monkeypatch.setenv("FEATURED_CORP_IDS", f"{kitties},{'0' * 64},not-hex,{TITANS}")
+    status, body = api.route("/api/featured", {}, st)
+    assert status == 200
+    assert [f["corporation"]["corporation_id"] for f in body["featured"]] == [
+        kitties,
+        TITANS,
+    ]  # unknown skipped
+    assert body["featured"][0]["active"] == [] and body["featured"][0]["recent"] == []

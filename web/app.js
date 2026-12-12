@@ -143,10 +143,38 @@ async function viewPlayer(id) {
   ];
 }
 
+function featuredCard(f) {
+  const c = f.corporation;
+  const rec = c.white_star_record || {};
+  const live = f.active[0];
+  return h("li", { class: "corp-card" },
+    h("div", { class: "corp-card-head" },
+      corpLink(c.corporation_id, c.name),
+      c.level !== null && c.level !== undefined ? h("span", { class: "badge" }, `L${c.level}`) : null),
+    h("div", { class: "corp-card-record" }, `${rec.win || 0}W · ${rec.loss || 0}L · ${rec.draw || 0}D`),
+    live
+      ? h("div", { class: "corp-card-live" },
+          h("span", { class: "badge running" }, "In White Star"), ` vs ${live.opponent.name} `,
+          live.opponent.level !== null && live.opponent.level !== undefined ? `(L${live.opponent.level}) ` : "",
+          h("span", { class: "muted", title: fmtDate(live.scheduled_end) }, `ends ${fmtRelative(live.scheduled_end)}`))
+      : h("div", { class: "corp-card-live muted" }, "Not in a White Star"),
+    f.recent.length
+      ? h("div", { class: "corp-card-recent", title: "Last White Stars, newest first" },
+          f.recent.map((w) => h("span", {
+            class: `badge ${w.result}`,
+            title: `${fmtDay(w.ended_at)}: ${w.score}–${w.opponent_score} vs ${w.opponent_name}`,
+          }, w.result[0].toUpperCase())))
+      : null);
+}
+
 async function viewWhiteStars() {
-  const [active, done] = await Promise.all([api("/api/whitestars/active?limit=100"), api("/api/whitestars?limit=100")]);
+  const [featured, active, done] = await Promise.all([
+    api("/api/featured"), api("/api/whitestars/active?limit=100"), api("/api/whitestars?limit=100"),
+  ]);
+  const cards = featured ? featured.featured : [];
   return [
     h("h1", {}, "White Stars"),
+    cards.length ? [h("h2", {}, "Our corporations"), h("ul", { class: "cards corp-cards" }, cards.map(featuredCard))] : null,
     h("h2", {}, "In progress"),
     liveTable(active ? active.whitestars : [], false),
     h("h2", {}, "Recent results"),
