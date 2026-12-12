@@ -920,7 +920,11 @@ class DynamoStore:
             **_key(f"RSEVENT#{row['event']}", f"PLAYER#{who}"),
             "source": _av("import"),
             "points": _av(Decimal(str(row["points"]))),
-            **{k: _av(row[k]) for k in ("event", "name", "corporation_id", "runs") if row.get(k) is not None},
+            **{
+                k: _av(row[k])
+                for k in ("event", "name", "corporation_id", "runs", "covers_from")
+                if row.get(k) is not None
+            },
         }
         if pid:
             item |= {"player_id": _av(pid), "GSI2PK": _av(f"RSEP#{pid}"), "GSI2SK": _av(row["event"])}

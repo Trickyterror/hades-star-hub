@@ -38,7 +38,9 @@ TEAM_CORPS = {
     "Raptor Armada": ("Raptor Armada", "5964326e22b48ad60773cb2b0c3bc3650edca9d8e23962ec4ac9981c052d2b7b"),
 }
 FIRST_CHANNEL_SEASON = 37  # the Discord channel starts in April 2025: player data from then on is exact
-PLAYER_SEASON_FIXES = {35.5: 36}  # the sheet labels season 36 (29-30 March 2025) "35.5"
+# The sheet's "35.5" rows are seasons 35 and 36 together (they add up exactly to Titans' two
+# scores). They are stored once, on season 36's event, marked as covering from season 35.
+COMBINED_SEASONS = {35.5: (35, 36)}
 TITANS = TEAM_CORPS["Titans"][1]
 
 
@@ -130,7 +132,9 @@ def player_seasons(wb: Any) -> list[dict[str, Any]]:
         name, pts, _lvl, runs, season = (list(r[:5]) + [None] * 5)[:5]
         if not name or pts is None or season is None:
             continue
-        season = PLAYER_SEASON_FIXES.get(season, season)
+        covers_from = None
+        if season in COMBINED_SEASONS:
+            covers_from, season = COMBINED_SEASONS[season]
         if _season(season) is None or season >= FIRST_CHANNEL_SEASON:
             continue
         out.append(
@@ -139,8 +143,8 @@ def player_seasons(wb: Any) -> list[dict[str, Any]]:
                 "name": str(name).strip(),
                 "points": round(float(pts), 4),
                 "runs": _int(runs) or 0,
-                # Seasons 29-35 add up exactly to Titans' scores; season 36's don't (see notes).
-                "corporation_id": TITANS if season < 36 else None,
+                "corporation_id": TITANS,  # every pre-channel season adds up exactly to Titans' score
+                "covers_from": covers_from,
             }
         )
     return out
