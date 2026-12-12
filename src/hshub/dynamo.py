@@ -20,6 +20,9 @@ Key design (PK / SK, plus two overloaded GSIs)::
                                                    (two tracked corps can fight each other)
         GSI1: CORPWSW#<corpId> / <startOrEndTs>#<whiteStarId>
   CORP#<corpId>             / WSWSTATS             channel White Star win/loss/draw/xp counters
+  WSW#sheet-…#<corpId>      / WSW                  a White Star imported from a tracking sheet
+  PLAYER#<playerId>         / WSREC                the player's White Star win/loss/draw counters
+  PLAYER#<playerId>         / WSP#<sortKey>        one White Star the player played in
   CORP#<corpId>             / RSSTATS              Red Star counters: runs, dark, n_<label>,
                                                    event points, best run
   CORP#<corpId>             / RSEVENT#<saturday>   one corp's score in one Red Star Event
@@ -66,6 +69,8 @@ from .store import (
     name_key,
     player_event_view,
     player_share,
+    player_ws_item,
+    player_ws_view,
     rank_key,
     rank_view,
     red_star_event_id,
@@ -74,6 +79,7 @@ from .store import (
     rs_stats_view,
     run_view,
     stats_view,
+    ws_sort_key,
 )
 
 if TYPE_CHECKING:
@@ -648,6 +654,7 @@ class DynamoStore:
             self._upsert_player(p.player_id, p.name, cid, ts)
         # Always attempt: flag-guarded, so a replay repairs an attempt that died midway.
         self._count_channel_ws(mk)
+        self._count_ws_players(mk)
         return new
 
     def _count_channel_ws(self, mk: str) -> None:
@@ -676,6 +683,104 @@ class DynamoStore:
                 },
             ]
         )
+
+    def _ws_player_ops(self, m: dict[str, Any], player_ids: list[str]) -> list[dict[str, Any]]:
+        result = result_for(int(m["our_score"]), int(m["opponent_score"]))
+        hist = {k: v for k, v in player_ws_item(m).items() if v is not None}
+        ops: list[dict[str, Any]] = []
+        for pid in player_ids:
+            ops.append(
+                {
+                    "Update": self._update(
+                        _key(f"PLAYER#{pid}", "WSREC"), "ADD #r :one", _vals(one=1), names={"#r": result}
+                    )
+                }
+            )
+            ops.append(
+                {
+                    "Put": {
+                        "TableName": self.table,
+                        "Item": {
+                            **_key(f"PLAYER#{pid}", f"WSP#{ws_sort_key(m)}"),
+                            **{k: _av(v) for k, v in hist.items()},
+                        },
+                    }
+                }
+            )
+        return ops
+
+    def _count_ws_players(self, mk: str) -> None:
+        """Add a finished channel White Star to each participant's record, exactly once."""
+        res = self.db.get_item(TableName=self.table, Key=_key(f"WSW#{mk}", "WSW"), ConsistentRead=True)
+        m = _plain(res["Item"]) if "Item" in res else {}
+        players = m.get("our_participants") or []
+        if not m.get("ended_at") or not players or m.get("players_counted"):
+            return
+        self._tx(
+            [
+                {
+                    "Update": self._update(
+                        _key(f"WSW#{mk}", "WSW"),
+                        "SET players_counted = :t",
+                        _vals(t=True),
+                        cond="attribute_not_exists(players_counted)",
+                    )
+                },
+                *self._ws_player_ops(m, [p["player_id"] for p in players]),
+            ]
+        )
+
+    def record_imported_white_star(self, m: dict[str, Any]) -> bool:
+        cid, wid = m["corporation_id"], m["white_star_id"]
+        fields = {k: v for k, v in m.items() if k != "players" and v is not None}
+        item = {
+            **_key(f"WSW#{wid}#{cid}", "WSW"),
+            **{k: _av(v) for k, v in fields.items()},
+            "our_participants": _av(
+                [{"player_id": p["player_id"], "name": p["name"]} for p in m["players"] if p.get("player_id")]
+            ),
+            "imported_players": _av([p["name"] for p in m["players"]]),
+            "source": _av("import"),
+            "counted": _av(True),
+            "players_counted": _av(True),
+            "GSI1PK": _av(f"CORPWSW#{cid}"),
+            "GSI1SK": _av(f"{ws_sort_key(m)}"),
+        }
+        result = result_for(int(m["our_score"]), int(m["opponent_score"]))
+        known = [p["player_id"] for p in m["players"] if p.get("player_id")]
+        return self._tx(
+            [
+                {
+                    "Put": {
+                        "TableName": self.table,
+                        "Item": item,
+                        "ConditionExpression": "attribute_not_exists(PK)",
+                    }
+                },
+                {
+                    "Update": self._update(
+                        _key(f"CORP#{cid}", "WSWSTATS"), "ADD #r :one", _vals(one=1), names={"#r": result}
+                    )
+                },
+                *self._ws_player_ops({**m, "source": "import"}, known),
+            ]
+        )
+
+    def player_white_stars(self, player_id: str) -> dict[str, Any]:
+        rows = self._query(
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :pre)",
+            ExpressionAttributeValues=_vals(pk=f"PLAYER#{player_id}", pre="WS"),
+            ScanIndexForward=False,
+        )
+        rec = next((r for r in rows if r["SK"] == "WSREC"), {})
+        return {
+            "record": {k: int(rec.get(k, 0)) for k in ("win", "loss", "draw")},
+            "matches": [player_ws_view(r) for r in rows if r["SK"].startswith("WSP#")],
+        }
+
+    def players_white_star_records(self, player_ids: list[str]) -> dict[str, dict[str, int]]:
+        rows = self._batch_get([_key(f"PLAYER#{pid}", "WSREC") for pid in player_ids])
+        return {r["PK"][7:]: {k: int(r.get(k, 0)) for k in ("win", "loss", "draw")} for r in rows}
 
     def acquire_lease(self, name: str, owner: str, ttl_s: int, now: float | None = None) -> bool:
         """Take a named lock until now+ttl_s. Succeeds if free, expired, or already ours."""
