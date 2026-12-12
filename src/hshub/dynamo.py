@@ -20,6 +20,11 @@ Key design (PK / SK, plus two overloaded GSIs)::
                                                    (two tracked corps can fight each other)
         GSI1: CORPWSW#<corpId> / <startOrEndTs>#<whiteStarId>
   CORP#<corpId>             / WSWSTATS             channel White Star win/loss/draw/xp counters
+  CORP#<corpId>             / RSSTATS              Red Star counters: runs, dark, n_<label>,
+                                                   event points, best run
+  CORP#<corpId>             / RSEVENT#<saturday>   one corp's score in one Red Star Event
+        GSI1: RSEVENTS / <saturday>#<corpId>
+  RSEVENT#<saturday>        / PLAYER#<playerId>    one player's score in one Red Star Event
   STATE#<name>              / STATE                poller watermarks
 
 Every multi-item write that must be all-or-nothing uses TransactWriteItems with
@@ -56,7 +61,10 @@ from .store import (
     is_channel_active,
     live_view,
     name_key,
+    red_star_event_id,
     result_for,
+    rs_event_view,
+    rs_stats_view,
     run_view,
     stats_view,
 )
@@ -341,6 +349,83 @@ class DynamoStore:
             for p in contributors:
                 items.append(self._stats_op(p["player_id"], label, dur_sum=d, dur_n=1))
             self._tx(items)
+        if run.get("ended_at") and not run.get("corp_counted"):
+            self._count_corp_run(sid, run, label)
+
+    def _count_corp_run(self, sid: str, run: dict[str, Any], label: str) -> None:
+        """Add a finished run to its corp's Red Star totals and, if it earned event points, to
+        that Red Star Event's corp and player scores. Exactly once (guarded by corp_counted),
+        separately from player stats so runs counted before this existed can be backfilled."""
+        cid, ended, pts = run["corporation_id"], run["ended_at"], run.get("points")
+        contributors: list[dict[str, str]] = run.get("contributors") or []
+        stats_key = _key(f"CORP#{cid}", "RSSTATS")
+        adds = {"runs": 1, f"n_{label}": 1, "dark": 1 if run["dark"] else 0}
+        items: list[dict[str, Any]] = [
+            {
+                "Update": self._update(
+                    _key(f"RUN#{sid}", "RUN"),
+                    "SET corp_counted = :t",
+                    _vals(t=True),
+                    cond="attribute_not_exists(corp_counted)",
+                )
+            }
+        ]
+        if pts:
+            ev = red_star_event_id(ended)
+            adds.update(event_points=pts, event_runs=1)
+            # Maxima are idempotent, so they go first and may repeat on a retry.
+            self._raise_best(stats_key, pts, {"best_label": label, "best_at": ended})
+            ev_key = _key(f"CORP#{cid}", f"RSEVENT#{ev}")
+            self._raise_best(ev_key, pts, {})
+            items.append(
+                {
+                    "Update": self._update(
+                        ev_key,
+                        "SET #ev = :ev, corporation_id = :cid, GSI1PK = :g1pk, GSI1SK = :g1sk "
+                        "ADD #r :one, #p :pts",
+                        _vals(ev=ev, cid=cid, g1pk="RSEVENTS", g1sk=f"{ev}#{cid}", one=1, pts=pts),
+                        names={"#ev": "event", "#r": "runs", "#p": "points"},
+                    )
+                }
+            )
+            for p in contributors:
+                items.append(
+                    {
+                        "Update": self._update(
+                            _key(f"RSEVENT#{ev}", f"PLAYER#{p['player_id']}"),
+                            "SET #n = :n, player_id = :pid, corporation_id = :cid ADD #r :one, #p :pts",
+                            _vals(n=p["name"], pid=p["player_id"], cid=cid, one=1, pts=pts),
+                            names={"#n": "name", "#r": "runs", "#p": "points"},
+                        )
+                    }
+                )
+        names = {f"#a{i}": k for i, k in enumerate(adds)}
+        items.append(
+            {
+                "Update": self._update(
+                    stats_key,
+                    "ADD " + ", ".join(f"#a{i} :a{i}" for i in range(len(adds))),
+                    _vals(**{f"a{i}": v for i, v in enumerate(adds.values())}),
+                    names=names,
+                )
+            }
+        )
+        self._tx(items)
+
+    def _raise_best(self, key: dict[str, Any], value: int, extra: dict[str, Any]) -> None:
+        sets = ", ".join(["best_points = :v", *(f"{k} = :{k}" for k in extra)])
+        try:
+            self.db.update_item(
+                **self._update(
+                    key,
+                    f"SET {sets}",
+                    _vals(v=value, **extra),
+                    cond="attribute_not_exists(best_points) OR best_points < :v",
+                )
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
 
     def _stats_op(self, pid: str, sk: str, **adds: float) -> dict[str, Any]:
         expr = "ADD " + ", ".join(f"{k} :{k}" for k in adds)
@@ -775,6 +860,30 @@ class DynamoStore:
         # read of recent matches is enough to find them all.
         rows = self._gsi("GSI1", "WSLIVEALL", limit=min(1000, limit * 5), newest_first=True)
         return [{k: r.get(k) for k in self._LIVE_FIELDS} for r in rows if not r.get("ended")][:limit]
+
+    def corp_red_star_stats(self, corp_id: str) -> dict[str, Any] | None:
+        res = self.db.get_item(TableName=self.table, Key=_key(f"CORP#{corp_id}", "RSSTATS"))
+        return rs_stats_view(_plain(res["Item"])) if "Item" in res else None
+
+    def red_star_events(self, limit: int) -> list[dict[str, Any]]:
+        return [rs_event_view(r) for r in self._gsi("GSI1", "RSEVENTS", limit=limit, newest_first=True)]
+
+    def red_star_event_players(self, event: str, limit: int) -> list[dict[str, Any]]:
+        rows = self._query(
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :pre)",
+            ExpressionAttributeValues=_vals(pk=f"RSEVENT#{event}", pre="PLAYER#"),
+        )
+        out: list[dict[str, Any]] = [
+            {
+                "player_id": r.get("player_id"),
+                "name": r.get("name"),
+                "corporation_id": r.get("corporation_id"),
+                "runs": int(r.get("runs", 0)),
+                "points": int(r.get("points", 0)),
+            }
+            for r in rows
+        ]
+        return sorted(out, key=lambda r: (-r["points"], r["player_id"]))[:limit]
 
     def corp_progression(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
         rows = self._query(

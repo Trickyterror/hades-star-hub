@@ -93,6 +93,15 @@ class Store(Protocol):
 
     def corp_progression(self, corp_id: str, limit: int) -> list[dict[str, Any]]: ...
 
+    def corp_red_star_stats(self, corp_id: str) -> dict[str, Any] | None:
+        """All-time Red Star totals for a corp (rs_stats_view shape), or None if it has none."""
+
+    def red_star_events(self, limit: int) -> list[dict[str, Any]]:
+        """One row per (Red Star Event, corp) with event points, newest event first."""
+
+    def red_star_event_players(self, event: str, limit: int) -> list[dict[str, Any]]:
+        """Players' event points in one Red Star Event, highest first."""
+
     def get_player(self, player_id: str) -> dict[str, Any] | None: ...
 
     def find_player(self, name: str) -> list[dict[str, Any]]: ...
@@ -215,6 +224,7 @@ class _Run:
     contributors: list[dict[str, str]] = field(default_factory=list)
     counted: bool = False
     timed: bool = False
+    corp_counted: bool = False
 
     def sort_ts(self) -> str:
         return self.started_at or self.ended_at or ""
@@ -241,6 +251,40 @@ def duration_s(started_at: str | None, ended_at: str | None) -> float | None:
     fmt = "%Y-%m-%dT%H:%M:%S.%fZ"
     d = (datetime.strptime(ended_at, fmt) - datetime.strptime(started_at, fmt)).total_seconds()
     return round(d, 1) if d >= 0 else None
+
+
+def red_star_event_id(ended_at: str) -> str:
+    """Red Star Events run over a weekend (Saturday and Sunday, UTC). A run that earned event
+    points belongs to the event whose Saturday is on or before the day it ended."""
+    d = datetime.strptime(ended_at[:10], "%Y-%m-%d").date()
+    return (d - timedelta(days=(d.weekday() - 5) % 7)).isoformat()
+
+
+def rs_stats_view(raw: dict[str, Any]) -> dict[str, Any]:
+    """Shape a corp's Red Star counters (levels are stored as flat n_<label> counters)."""
+    levels = {k[2:]: int(v) for k, v in raw.items() if k.startswith("n_") and int(v)}
+    order = sorted(levels, key=lambda lb: (lb.startswith("RS"), -int(lb.lstrip("DRS"))))  # DRS12 … RS1
+    best = raw.get("best_points")
+    return {
+        "runs": int(raw.get("runs", 0)),
+        "dark": int(raw.get("dark", 0)),
+        "levels": {lb: levels[lb] for lb in order},
+        "event_points": int(raw.get("event_points", 0)),
+        "event_runs": int(raw.get("event_runs", 0)),
+        "best": None
+        if best is None
+        else {"points": int(best), "label": raw.get("best_label"), "ended_at": raw.get("best_at")},
+    }
+
+
+def rs_event_view(raw: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "event": raw["event"],
+        "corporation_id": raw["corporation_id"],
+        "runs": int(raw.get("runs", 0)),
+        "points": int(raw.get("points", 0)),
+        "best_points": int(raw["best_points"]) if raw.get("best_points") is not None else None,
+    }
 
 
 def run_view(
@@ -288,6 +332,9 @@ class MemoryStore:
         self.channel_ws_stats: dict[str, dict[str, int]] = {}
         self.snapshots: dict[str, dict[str, Any]] = {}
         self.progression: dict[str, dict[str, dict[str, Any]]] = {}
+        self.rs_stats: dict[str, dict[str, Any]] = {}
+        self.rs_events: dict[tuple[str, str], dict[str, Any]] = {}
+        self.rs_event_players: dict[tuple[str, str], dict[str, Any]] = {}
 
     # -- writes ---------------------------------------------------------------
     def _upsert_corp(self, c: Corporation, ts: str, tracked: bool) -> None:
@@ -349,6 +396,30 @@ class MemoryStore:
             run.timed = True
             for p in run.contributors:
                 self._bump(p["player_id"], label, dur_sum=d, dur_n=1)
+        if run.ended_at and not run.corp_counted:
+            run.corp_counted = True
+            self._count_corp_run(run, label)
+
+    def _count_corp_run(self, run: _Run, label: str) -> None:
+        cid, pts, ended = run.corporation_id, run.points, run.ended_at or ""
+        s = self.rs_stats.setdefault(cid, {})
+        for k, v in {"runs": 1, f"n_{label}": 1, "dark": int(run.dark)}.items():
+            s[k] = s.get(k, 0) + v
+        if not pts:
+            return
+        s["event_points"] = s.get("event_points", 0) + pts
+        s["event_runs"] = s.get("event_runs", 0) + 1
+        if s.get("best_points") is None or s["best_points"] < pts:
+            s.update(best_points=pts, best_label=label, best_at=ended)
+        ev = red_star_event_id(ended)
+        e = self.rs_events.setdefault((ev, cid), {"event": ev, "corporation_id": cid, "runs": 0, "points": 0})
+        e["runs"] += 1
+        e["points"] += pts
+        e["best_points"] = max(e.get("best_points") or 0, pts)
+        for p in run.contributors:
+            blank = {"player_id": p["player_id"], "corporation_id": cid, "runs": 0, "points": 0}
+            ep = self.rs_event_players.setdefault((ev, p["player_id"]), blank)
+            ep.update(name=p["name"], runs=ep["runs"] + 1, points=ep["points"] + pts)
 
     def record_white_star_match(self, m: WhiteStarMatch) -> bool:
         if m.object_key in self.matches:
@@ -548,6 +619,18 @@ class MemoryStore:
 
     def active_white_stars(self, limit: int) -> list[dict[str, Any]]:
         return [live_view(m, None, u) for u, m in self._live_sorted() if not m.ended][:limit]
+
+    def corp_red_star_stats(self, corp_id: str) -> dict[str, Any] | None:
+        raw = self.rs_stats.get(corp_id)
+        return rs_stats_view(raw) if raw else None
+
+    def red_star_events(self, limit: int) -> list[dict[str, Any]]:
+        rows = sorted(self.rs_events.values(), key=lambda e: (e["event"], e["corporation_id"]), reverse=True)
+        return [rs_event_view(e) for e in rows[:limit]]
+
+    def red_star_event_players(self, event: str, limit: int) -> list[dict[str, Any]]:
+        rows = [dict(v) for (ev, _), v in self.rs_event_players.items() if ev == event]
+        return sorted(rows, key=lambda r: (-r["points"], r["player_id"]))[:limit]
 
     def corp_progression(self, corp_id: str, limit: int) -> list[dict[str, Any]]:
         rows = sorted(self.progression.get(corp_id, {}).values(), key=lambda r: r["as_of"], reverse=True)
