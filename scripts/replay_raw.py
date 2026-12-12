@@ -1,46 +1,64 @@
-"""Re-ingest archived raw events from S3 into DynamoDB (safe to repeat: storage is idempotent).
+"""Re-import archived raw events from S3 into DynamoDB (safe to repeat: storage is idempotent).
 
-Use after a storage outage or a parsing fix. Run in AWS CloudShell from the repo root:
-    python3 scripts/replay_raw.py <raw-bucket> <table-name> [prefix]
-prefix defaults to "webhook/"; use e.g. "webhook/2026/12/" to limit, or "whitestar/".
+Use after a storage outage or a parsing fix. Run from the repo root with AWS credentials:
+    python3 scripts/replay_raw.py <raw-bucket> <table-name> [prefix] [--only-new-kinds]
+prefix defaults to "webhook/"; use "discord/<channelId>/" for the channel reader's archive,
+"whitestar/" for public White Star reports. --only-new-kinds replays just White Star events
+and events without a Corporation (the ones older hub versions couldn't store), which is
+much faster than replaying everything.
 """
 
 from __future__ import annotations
 
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 import boto3
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from hshub.channel_events import process
 from hshub.dynamo import DynamoStore
-from hshub.models import PayloadError, parse_red_star_event, parse_white_star_match
+from hshub.models import PayloadError, parse_white_star_match
 
 
-def main(bucket: str, table: str, prefix: str = "webhook/") -> None:
+def main(bucket: str, table: str, prefix: str = "webhook/", only_new_kinds: bool = False) -> None:
     s3 = boto3.client("s3")
     store = DynamoStore(table)
-    counts = {"new": 0, "duplicate": 0, "skipped": 0}
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
-        for obj in page.get("Contents", []):
-            key = obj["Key"]
-            raw = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+    counts: Counter[str] = Counter()
+    keys = [
+        o["Key"]
+        for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
+        for o in page.get("Contents", [])
+    ]
+    if only_new_kinds and not prefix.startswith("whitestar/"):
+        keys = [k for k in keys if "-WhiteStar" in k or "-RedStar" in k]
+    # Early events are credited by their players' known corps, which later-format events
+    # (already stored) provide, so order doesn't matter.
+    for i, key in enumerate(sorted(keys)):
+        raw = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+        if only_new_kinds and "-RedStar" in key and raw.get("Corporation"):
+            counts["skipped_already_supported"] += 1
+            continue
+        if key.startswith("whitestar/"):
             try:
-                if key.startswith("whitestar/"):
-                    name = key.removeprefix("whitestar/").removesuffix(".json")
-                    new = store.record_white_star_match(parse_white_star_match(name, raw))
-                else:
-                    new = store.record_red_star_event(parse_red_star_event(raw))
+                name = key.removeprefix("whitestar/").removesuffix(".json")
+                counts[
+                    "new" if store.record_white_star_match(parse_white_star_match(name, raw)) else "duplicate"
+                ] += 1
             except PayloadError:
-                counts["skipped"] += 1
-                continue
-            counts["new" if new else "duplicate"] += 1
-    print(counts)
+                counts["unsupported"] += 1
+        else:
+            counts[process(store, raw)] += 1
+        if i and i % 200 == 0:
+            print(i, dict(counts), flush=True)
+    print(dict(counts))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if len(args) < 2:
         sys.exit(__doc__)
-    main(*sys.argv[1:4])
+    main(*args[:3], only_new_kinds="--only-new-kinds" in sys.argv)

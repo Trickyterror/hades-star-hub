@@ -1,0 +1,67 @@
+"""Store one game event read from the Discord channel (or replayed from the archive).
+
+Used by the channel reader and by scripts/replay_raw.py, so both treat events the same.
+
+The channel's earliest messages (April 2025) came from an older webhook format with no
+``Corporation``. Those are credited to the corp their players most often belong to, as
+the hub already knows them from later messages. Events with no known player can't be
+credited and are skipped (they stay in the raw archive).
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import Any
+
+from .models import (
+    RED_STAR_EVENTS,
+    WHITE_STAR_EVENTS,
+    PayloadError,
+    event_type_of,
+    parse_red_star_event,
+    parse_webhook_white_star,
+)
+
+PLAYER_FIELDS = ("Players", "PlayersWhoContributed", "OurParticipants")
+
+
+def attribute(raw: dict[str, Any], store: Any) -> dict[str, Any] | None:
+    """Return the event with a Corporation, inferring it if missing; None if unknowable."""
+    if raw.get("Corporation"):
+        return raw
+    pids: set[str] = set()
+    for field in PLAYER_FIELDS:
+        for p in raw.get(field) or []:
+            if isinstance(p, dict) and isinstance(p.get("PlayerID"), str):
+                pids.add(p["PlayerID"])
+    votes: Counter[str] = Counter()
+    for pid in sorted(pids):
+        prof = store.get_player(pid)
+        if prof and prof.get("corporation_id"):
+            votes[prof["corporation_id"]] += 1
+    if not votes:
+        return None
+    # Most votes wins; ties go to the lowest id so the result is deterministic.
+    cid = sorted(votes.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+    corp = store.get_corp(cid)
+    if not corp:
+        return None
+    return {**raw, "Corporation": {"CorporationID": cid, "CorporationName": corp["name"]}}
+
+
+def process(store: Any, raw: dict[str, Any]) -> str:
+    """Store one event. Returns new, duplicate, unattributed or unsupported."""
+    etype = event_type_of(raw)
+    if etype not in RED_STAR_EVENTS and etype not in WHITE_STAR_EVENTS:
+        return "unsupported"
+    full = attribute(raw, store)
+    if full is None:
+        return "unattributed"
+    try:
+        if etype in RED_STAR_EVENTS:
+            new = store.record_red_star_event(parse_red_star_event(full))
+        else:
+            new = store.record_webhook_white_star(parse_webhook_white_star(full))
+    except PayloadError:
+        return "unsupported"
+    return "new" if new else "duplicate"

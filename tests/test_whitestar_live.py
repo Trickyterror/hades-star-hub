@@ -152,6 +152,6 @@ def test_api_and_discord_show_live(store: Any) -> None:
     status, body = route("/api/whitestars/active", {"limit": "1"}, store)
     assert status == 200 and len(body["whitestars"]) == 1
     status, body = route(f"/api/corps/{WARRIORS}", {}, store)
-    assert status == 200 and len(body["live_whitestars"]) == 3 and body["progression"]
+    assert status == 200 and len(body["live_whitestars"]) == 1 and body["progression"]  # in progress only
     text = render_corp(store.get_corp(WARRIORS), [], "", store.corp_live_white_stars(WARRIORS, 5))
     assert "level 8" in text and "In progress vs acorp (L16), ends <t:1797362073:R>" in text

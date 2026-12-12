@@ -67,14 +67,25 @@ const playerLink = (id, name) => h("a", { href: `#/player/${id}` }, name);
 const resultBadge = (r) => h("span", { class: `badge ${r}` }, r.toUpperCase());
 
 function wsTable(rows, perspective) {
+  // Results from the corp's own channel also carry XP gained and who played.
+  const withXp = rows.some((w) => w.xp_gained !== null && w.xp_gained !== undefined);
+  const head = perspective ? ["Ended", "Result", "Score", "Opponent"] : ["Ended", "Corporation", "Score", "Opponent"];
   return table(
-    perspective ? ["Ended", "Result", "Score", "Opponent"] : ["Ended", "Corporation", "Score", "Opponent"],
-    rows.map((w) => [
-      fmtDay(w.ended_at),
-      perspective ? resultBadge(w.result) : w.corporation_name,
-      `${w.score} – ${w.opponent_score}`,
-      w.opponent_name,
-    ]),
+    withXp ? [...head, "XP", "Players"] : head,
+    rows.map((w) => {
+      const cells = [
+        fmtDay(w.ended_at),
+        perspective ? resultBadge(w.result) : w.corporation_name,
+        `${w.score} – ${w.opponent_score}`,
+        w.opponent_name,
+      ];
+      if (withXp) {
+        const names = w.participants || [];
+        cells.push(w.xp_gained ? `+${fmtNum(w.xp_gained)}` : "–",
+          names.length ? h("span", { title: names.join(", ") }, String(names.length)) : "–");
+      }
+      return cells;
+    }),
     "No White Stars recorded yet.");
 }
 
@@ -103,7 +114,10 @@ async function viewCorp(id) {
         ? h("div", { title: `as of ${fmtDay(c.level_as_of)}` },
             h("span", { class: "big" }, `L${c.level}`), h("span", {}, `${fmtNum(c.xp)} XP`))
         : null,
-      h("div", {}, h("span", { class: "big" }, `${rec.win || 0}–${rec.loss || 0}–${rec.draw || 0}`), h("span", {}, "White Star W–L–D")),
+      h("div", { title: c.white_star_source === "channel" ? "From the corp's own Discord channel: every White Star" : "From the public match feed: about the last month" },
+        h("span", { class: "big" }, `${rec.win || 0}–${rec.loss || 0}–${rec.draw || 0}`),
+        h("span", {}, c.white_star_source === "channel" ? "White Star W–L–D (all time)" : "White Star W–L–D (last ~30 days)")),
+      c.white_star_xp ? h("div", {}, h("span", { class: "big" }, fmtNum(c.white_star_xp)), h("span", {}, "White Star XP gained")) : null,
       h("div", {}, h("span", { class: "big" }, data.members.length), h("span", {}, "Members tracked"))),
     h("h2", {}, "Recent Red Stars"),
     table(["Started", "Star", "Players", "Duration", "Points"],
@@ -151,7 +165,8 @@ function featuredCard(f) {
     h("div", { class: "corp-card-head" },
       corpLink(c.corporation_id, c.name),
       c.level !== null && c.level !== undefined ? h("span", { class: "badge" }, `L${c.level}`) : null),
-    h("div", { class: "corp-card-record" }, `${rec.win || 0}W · ${rec.loss || 0}L · ${rec.draw || 0}D`),
+    h("div", { class: "corp-card-record", title: c.white_star_source === "channel" ? "All time, from the corp's channel" : "Last ~30 days, from the public feed" },
+      `${rec.win || 0}W · ${rec.loss || 0}L · ${rec.draw || 0}D`),
     live
       ? h("div", { class: "corp-card-live" },
           h("span", { class: "badge running" }, "In White Star"), ` vs ${live.opponent.name} `,
