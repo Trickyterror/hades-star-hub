@@ -120,6 +120,9 @@ class Store(Protocol):
         """Store a White Star the channel never saw (from an import), counting it in its corp's
         record and its known players' records exactly once. Returns False if already stored."""
 
+    def white_star_sides(self, white_star_id: str) -> list[str]:
+        """The tracked corps that have a channel record of this White Star."""
+
     def player_white_stars(self, player_id: str) -> dict[str, Any]:
         """A player's White Star record (win/loss/draw) and their matches, newest first."""
 
@@ -638,6 +641,11 @@ class MemoryStore:
         known = [p["player_id"] for p in m.get("players", []) if p.get("player_id")]
         self._count_ws_players({**m, "source": "import"}, known)
         return True
+
+    def white_star_sides(self, white_star_id: str) -> list[str]:
+        return sorted(
+            m["corporation_id"] for m in self.channel_ws.values() if m["white_star_id"] == white_star_id
+        )
 
     def player_white_stars(self, player_id: str) -> dict[str, Any]:
         rows = sorted(((k, v) for (pid, k), v in self.ws_history.items() if pid == player_id), reverse=True)

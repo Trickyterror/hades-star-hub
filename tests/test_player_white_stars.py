@@ -109,3 +109,15 @@ def test_a_name_of_invisible_characters_does_not_drop_the_message() -> None:
     ev["OurParticipants"][1]["PlayerName"] = "\u200b"
     s = parse_webhook_white_star(ev)
     assert s.our_participants[1].name == UNNAMED and len(s.opponent_participants) == 10
+
+
+def test_a_corp_less_end_goes_to_the_corp_of_its_start(store: Any) -> None:
+    from hshub.channel_events import process
+
+    start, end = copy.deepcopy(EV["ws_started"]), copy.deepcopy(EV["ws_ended"])
+    end.pop("Corporation")  # the oldest webhook format: no corp, and an end names no players
+    assert process(store, end) == "unattributed"  # nothing known about this White Star yet
+    assert process(store, start) == "new"
+    assert process(store, end) == "new"
+    assert store.get_corp(TITANS)["white_star_record"] == {"win": 0, "loss": 1, "draw": 0}
+    assert store.player_white_stars(PLAYERS[0])["record"] == {"win": 0, "loss": 1, "draw": 0}
