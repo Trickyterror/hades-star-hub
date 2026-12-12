@@ -201,7 +201,7 @@ def channel_ws_view(m: dict[str, Any]) -> dict[str, Any]:
         "corporation_id": m["corporation_id"],
         "corporation_name": m["corporation_name"],
         "score": m["our_score"],
-        "opponent_id": m["opponent_id"],
+        "opponent_id": m.get("opponent_id"),  # imported matches have none
         "opponent_name": m["opponent_name"],
         "opponent_score": m["opponent_score"],
         "result": result_for(int(m["our_score"]), int(m["opponent_score"])),
