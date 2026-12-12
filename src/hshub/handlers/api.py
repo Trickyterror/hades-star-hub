@@ -40,6 +40,17 @@ def active_white_stars_for(store: Any, corp_id: str) -> list[dict[str, Any]]:
     return live or store.corp_channel_active_white_stars(corp_id)
 
 
+def all_active_white_stars(store: Any, limit: int) -> list[dict[str, Any]]:
+    """Every in-progress White Star: the live feed's, plus those our corps' channel reports for
+    any featured corp the feed doesn't cover (the White Stars page and the corp cards agree)."""
+    rows = store.active_white_stars(limit)
+    covered = {side["corporation_id"] for w in rows for side in (w["corporation"], w["opponent"])}
+    for cid in featured_ids():
+        if cid not in covered:
+            rows += store.corp_channel_active_white_stars(cid)
+    return sorted(rows, key=lambda w: w["start_time"], reverse=True)[:limit]
+
+
 def featured(store: Any, ids: list[str]) -> list[dict[str, Any]]:
     """Summary cards for the corps shown first on the White Stars page, in config order."""
     out = []
@@ -91,7 +102,7 @@ def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
         if name == "featured":
             return 200, {"featured": featured(store, featured_ids())}
         if name == "whitestars_active":
-            return 200, {"whitestars": store.active_white_stars(_limit(qs, 100, 500))}
+            return 200, {"whitestars": all_active_white_stars(store, _limit(qs, 100, 500))}
     return 404, {"message": "not found"}
 
 
