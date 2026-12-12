@@ -4,8 +4,9 @@ Used by the channel reader and by scripts/replay_raw.py, so both treat events th
 
 The channel's earliest messages (April 2025) came from an older webhook format with no
 ``Corporation``. Those are credited to the corp their players most often belong to, as
-the hub already knows them from later messages. Events with no known player can't be
-credited and are skipped (they stay in the raw archive).
+the hub already knows them from later messages; a White Star end message (which names no
+players) goes to the corp its start message was credited to. Events that still can't be
+credited are skipped (they stay in the raw archive).
 """
 
 from __future__ import annotations
@@ -39,6 +40,13 @@ def attribute(raw: dict[str, Any], store: Any) -> dict[str, Any] | None:
         prof = store.get_player(pid)
         if prof and prof.get("corporation_id"):
             votes[prof["corporation_id"]] += 1
+    wid = raw.get("WhiteStarID")
+    if not votes and isinstance(wid, str):
+        # A White Star end message names no players: credit it to the corp whose start
+        # message for the same White Star is stored, if exactly one is.
+        sides = store.white_star_sides(wid)
+        if len(sides) == 1:
+            votes[sides[0]] += 1
     if not votes:
         return None
     # Most votes wins; ties go to the lowest id so the result is deterministic.

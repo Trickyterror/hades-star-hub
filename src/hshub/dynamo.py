@@ -766,6 +766,11 @@ class DynamoStore:
             ]
         )
 
+    def white_star_sides(self, white_star_id: str) -> list[str]:
+        cids = [c["corporation_id"] for c in self.list_corps()]  # tracked corps only: a handful
+        rows = self._batch_get([_key(f"WSW#{white_star_id}#{cid}", "WSW") for cid in cids])
+        return sorted(r["corporation_id"] for r in rows)
+
     def player_white_stars(self, player_id: str) -> dict[str, Any]:
         rows = self._query(
             KeyConditionExpression="PK = :pk AND begins_with(SK, :pre)",
