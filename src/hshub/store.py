@@ -310,6 +310,8 @@ def player_event_view(raw: dict[str, Any]) -> dict[str, Any]:
         "runs": int(raw.get("runs", 0)),
         "points": round(float(raw.get("points", 0))),
         "source": raw.get("source", "channel"),
+        # Set when an imported row covers several seasons at once (it ends at this event's).
+        "covers_from": int(raw["covers_from"]) if raw.get("covers_from") is not None else None,
     }
 
 

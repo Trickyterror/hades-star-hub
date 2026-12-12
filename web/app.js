@@ -156,7 +156,7 @@ async function viewPlayer(id) {
       "No completed Red Stars yet."),
     h("h2", {}, "Red Star Event points"),
     table(["Season", "Event", "Corporation", "Points", "Runs"],
-      (data.red_star_events || []).map((e) => [seasonText(e), eventLink({ event: e.event, ends: addDay(e.event) }), e.corporation_name || "–", h("b", {}, fmtNum(e.points)), fmtNum(e.runs)]),
+      (data.red_star_events || []).map((e) => [playerSeasonText(e), eventLink({ event: e.event, ends: addDay(e.event) }), e.corporation_name || "–", h("b", {}, fmtNum(e.points)), fmtNum(e.runs)]),
       "No Red Star Event points recorded."),
   ];
 }
@@ -215,6 +215,8 @@ function eventName(ev) {  // "Dec 5–6, 2026", or "Jan 31 – Feb 1, 2026" acro
 }
 const eventLink = (ev) => h("a", { href: `#/redstars/${ev.event}` }, eventName(ev));
 const seasonText = (ev) => (ev.season ? `Season ${ev.season}` : "–");
+// An imported player row can cover several seasons at once (the tracking sheet combined 35 and 36).
+const playerSeasonText = (e) => (e.covers_from ? `Seasons ${e.covers_from}–${e.season}` : seasonText(e));
 const placeBadge = (place) => (place ? h("span", { class: "badge place", title: "Place on the game's Red Star Event leaderboard" }, `#${place}`) : null);
 function corpEventCell(ev, cid) {
   const row = ev.corps.find((r) => r.corporation_id === cid);
@@ -288,6 +290,9 @@ async function viewRedStarEvent(id) {
       "No scores."),
     h("h2", {}, "Player scores"),
     h("p", { class: "muted" }, "A run's event points are shared equally by the players who contributed to it."),
+    ev.players.some((p) => p.covers_from)
+      ? h("p", { class: "muted" }, `Player points here are for seasons ${ev.players.find((p) => p.covers_from).covers_from}–${ev.season} combined: the tracking sheet recorded them together.`)
+      : null,
     table(["#", "Player", "Corporation", "Points", "Runs"],
       ev.players.map((p, i) => [i + 1, p.player_id ? playerLink(p.player_id, p.name) : p.name, p.corporation_name || "–", h("b", {}, fmtNum(p.points)), fmtNum(p.runs)]),
       "No player scores for this event."),
@@ -304,7 +309,7 @@ async function viewMembers(seasonSel, corpSel) {
   const seasonPick = h("select", { id: "season-pick", "aria-label": "Season" },
     h("option", { value: "all" }, "All seasons"),
     data.seasons.map((x) => h("option", { value: x.event, selected: season && x.event === season.event },
-      `${seasonText(x)} · ${eventName(x)}`)));
+      `${seasonText(x)} · ${eventName(x)}${x.players_from_season ? ` (players: seasons ${x.players_from_season}–${x.season})` : ""}`)));
   const corpPick = h("select", { id: "corp-pick", "aria-label": "Corporation" },
     h("option", { value: "all" }, "All our corps"),
     data.corporations.map((c) => h("option", { value: c.corporation_id, selected: corp && c.corporation_id === corp.corporation_id }, c.name)));
@@ -320,8 +325,13 @@ async function viewMembers(seasonSel, corpSel) {
       .filter(({ s }) => !corp || s.corporation_name === corp.name)
       .sort((a, b) => b.s.points - a.s.points);
     const total = rows.reduce((t, r) => t + r.s.points, 0);
+    const label = season.players_from_season ? `seasons ${season.players_from_season}–${season.season} combined` : seasonText(season);
+    const later = season.players_in && data.seasons.find((x) => x.event === season.players_in);
     body = [
-      h("p", { class: "muted" }, `${rows.length} players scored ${fmtNum(total)} points in ${seasonText(season)} (${eventName(season)}).`),
+      later
+        ? h("p", {}, `Player points for ${seasonText(season)} were recorded together with ${seasonText(later)}: `,
+            h("a", { href: `#/members/${later.event}/${corp ? corp.corporation_id : "all"}` }, `see seasons ${later.players_from_season}–${later.season}`), ".")
+        : h("p", { class: "muted" }, `${rows.length} players scored ${fmtNum(total)} points in ${label} (${season.players_from_season ? "through " : ""}${eventName(season)}).`),
       table(["#", "Player", "Corporation", "Points", "Share", "Runs"],
         rows.map(({ p, s }, i) => [i + 1, nameCell(p), s.corporation_name || "–", h("b", {}, fmtNum(s.points)), total ? `${(100 * s.points / total).toFixed(1)}%` : "–", fmtNum(s.runs)]),
         "Nobody scored for this selection."),
@@ -340,7 +350,8 @@ async function viewMembers(seasonSel, corpSel) {
     const bestCell = (best) => {
       if (!best) return "–";
       const x = data.seasons.find((z) => z.event === best[0]);
-      return [fmtNum(best[1].points), h("span", { class: "muted" }, ` (${x ? `S${x.season}` : best[0]})`)];
+      const tag = x ? (x.players_from_season ? `S${x.players_from_season}–${x.season}` : `S${x.season}`) : best[0];
+      return [fmtNum(best[1].points), h("span", { class: "muted" }, ` (${tag})`)];
     };
     body = [
       h("p", { class: "muted" }, `${rows.length} current members. Pick a season to see everyone who scored in it, including players who have since left.`),

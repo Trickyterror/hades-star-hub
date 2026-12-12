@@ -199,3 +199,27 @@ def test_members_tab(
 
     status, body = route(f"/api/players/{MENEMYR}", {}, store)
     assert [e["season"] for e in body["red_star_events"]] == [58, 36]
+
+
+def test_combined_seasons_are_labelled(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FEATURED_CORP_IDS", TITANS)
+    for season, ev, score in ((35, "2025-03-01", 1491206), (36, "2025-03-29", 4716376)):
+        store.record_red_star_rank(
+            {"event": ev, "corporation_id": None, "name": "Titans", "place": season, "score": score}
+        )
+    store.record_imported_player_event(
+        {
+            "event": "2025-03-29",
+            "player_id": MENEMYR,
+            "name": "Menemyr",
+            "points": 10,
+            "runs": 1,
+            "covers_from": 35,
+        }
+    )
+    [row] = store.red_star_event_players("2025-03-29", 10)
+    assert (row["season"], row["covers_from"]) == (36, 35)
+    _, body = route("/api/members", {}, store)
+    s36, s35 = body["seasons"]
+    assert (s36["season"], s36["players_from_season"], s36["players_in"]) == (36, 35, None)
+    assert (s35["season"], s35["players_from_season"], s35["players_in"]) == (35, None, "2025-03-29")

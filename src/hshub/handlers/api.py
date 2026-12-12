@@ -175,6 +175,7 @@ def members(store: Any) -> dict[str, Any]:
                 "rse": {},
             }
     events = sorted(_merged_events(store, names), reverse=True)
+    covers: dict[str, int] = {}  # event -> first season its imported player rows cover
     for ev in events:
         for p in store.red_star_event_players(ev, 1000):
             key = p["player_id"] or f"name:{p['name']}"
@@ -195,11 +196,17 @@ def members(store: Any) -> dict[str, Any]:
                 "runs": p["runs"],
                 "corporation_name": names.get(p["corporation_id"] or ""),
             }
+            if p["covers_from"] is not None:
+                covers[ev] = p["covers_from"]
     seasons = [
         {
             "event": ev,
             "season": rse_season(ev),
             "ends": (date.fromisoformat(ev) + timedelta(days=1)).isoformat(),
+            "players_from_season": covers.get(ev),  # player points here also cover earlier seasons
+            "players_in": next(  # this season's player points are recorded with a later one
+                (e for e, first in covers.items() if e > ev and (rse_season(ev) or 0) >= first), None
+            ),
         }
         for ev in events
     ]
