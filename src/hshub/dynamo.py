@@ -798,7 +798,7 @@ class DynamoStore:
             ExpressionAttributeValues=_vals(pk=f"DLINK#{discord_id}", pre="LINK#"),
             ConsistentRead=True,
         )
-        return sort_links([{"primary": False, **_strip(r)} for r in rows])
+        return sort_links([{"status": "pending", "primary": False, **_strip(r)} for r in rows])
 
     def request_link(
         self, discord_id: str, discord_name: str, player_id: str, player_name: str, now: str
@@ -917,8 +917,11 @@ class DynamoStore:
             **self._update(
                 self._link_key(discord_id, player_id),
                 "SET discord_id = :d, discord_name = :dn, player_id = :pid, player_name = :pn, "
-                "requested_at = if_not_exists(requested_at, :now)",
-                _vals(d=discord_id, dn=discord_name, pid=player_id, pn=player_name, now=now),
+                "requested_at = if_not_exists(requested_at, :now), #s = if_not_exists(#s, :pending)",
+                _vals(
+                    d=discord_id, dn=discord_name, pid=player_id, pn=player_name, now=now, pending="pending"
+                ),
+                names={"#s": "status"},
             )
         )
         self._approve(discord_id, player_id, officer_id, now, primary, cond=None)
