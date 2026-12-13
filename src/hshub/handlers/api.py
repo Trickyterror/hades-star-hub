@@ -171,6 +171,7 @@ def members(store: Any) -> dict[str, Any]:
                 "corporation_id": cid,
                 "corporation_name": names.get(cid),
                 "red_stars": m.get("total_runs", 0),
+                "last_red_star": m.get("last_run_at"),
                 "member": True,
                 "rse": {},
             }
@@ -187,6 +188,7 @@ def members(store: Any) -> dict[str, Any]:
                     "corporation_id": p["corporation_id"],
                     "corporation_name": names.get(p["corporation_id"] or ""),
                     "red_stars": None,
+                    "last_red_star": None,
                     "member": False,
                     "rse": {},
                 },

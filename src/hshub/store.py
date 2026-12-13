@@ -77,7 +77,8 @@ class Store(Protocol):
 
     def corp_runs(self, corp_id: str, limit: int) -> list[dict[str, Any]]: ...
 
-    def corp_members(self, corp_id: str) -> list[dict[str, Any]]: ...
+    def corp_members(self, corp_id: str) -> list[dict[str, Any]]:
+        """Players whose latest corp this is, with total_runs and last_run_at (latest Red Star end)."""
 
     def corp_white_stars(self, corp_id: str, limit: int) -> list[dict[str, Any]]: ...
 
@@ -444,6 +445,7 @@ class MemoryStore:
         self.rs_event_players: dict[tuple[str, str], dict[str, Any]] = {}
         self.rs_ranks: dict[tuple[str, str], dict[str, Any]] = {}
         self.ws_records: dict[str, dict[str, int]] = {}
+        self.last_run: dict[str, str] = {}
         self.ws_history: dict[tuple[str, str], dict[str, Any]] = {}
 
     # -- writes ---------------------------------------------------------------
@@ -493,6 +495,10 @@ class MemoryStore:
 
     def _aggregate(self, run: _Run) -> None:
         label = star_label(run.star_level, run.dark)
+        if run.ended_at:
+            for p in run.contributors:
+                if run.ended_at > self.last_run.get(p["player_id"], ""):
+                    self.last_run[p["player_id"]] = run.ended_at
         if run.ended_at and not run.counted:
             run.counted = True
             for p in run.contributors:
@@ -715,7 +721,13 @@ class MemoryStore:
         for p in self.players.values():
             if p["corporation_id"] == corp_id:
                 total = self.stats.get((p["player_id"], "ALL"), {})
-                out.append({**self._clean(p), "total_runs": int(total.get("runs", 0))})
+                out.append(
+                    {
+                        **self._clean(p),
+                        "total_runs": int(total.get("runs", 0)),
+                        "last_run_at": self.last_run.get(p["player_id"]),
+                    }
+                )
         return sorted(out, key=lambda p: (-p["total_runs"], name_key(p["name"])))
 
     def _ws_view(self, m: WhiteStarMatch, perspective: str | None) -> dict[str, Any]:
