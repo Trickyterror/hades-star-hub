@@ -388,3 +388,14 @@ def test_board_title_shows_the_corp_level(store: Any) -> None:
     assert board["embeds"][0]["title"].endswith("·  Level 18")  # type: ignore[index]
     kitties = h.board_for(store, h.corp_cfg(KITTIES), h.now_utc())  # type: ignore[arg-type]
     assert "Level" not in kitties["embeds"][0]["title"]  # type: ignore[index]
+
+
+def test_nameplate_above_each_board(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WS_ASSET_URL", "https://site.example/assets")
+    board = h.board_for(store, h.corp_cfg(TITANS), h.now_utc())
+    plate, main = board["embeds"]  # type: ignore[index]
+    assert plate["image"]["url"].startswith("https://site.example/assets/ws-name-titans.png?v=")
+    assert plate["color"] == main["color"] and "title" not in main
+    assert "_title" not in ws.sendable(board)  # type: ignore[arg-type]
+    text = ws.as_text(board)  # type: ignore[arg-type]
+    assert text["content"].startswith("## 🪐 ") and "embeds" not in text

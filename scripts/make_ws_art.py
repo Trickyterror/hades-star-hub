@@ -40,12 +40,61 @@ CORP_HEXES = {"titans": (627, 218), "kitties": (281, 508), "nebulae": (973, 506)
 HEX_R = 172
 
 
-def corp_levels() -> dict[str, int]:
-    """Corp levels for the badges, from the deployment config (wsCorps[].level)."""
+def ws_corps() -> list[dict]:
+    """The signup corps from the deployment config (wsCorps: art, name, level)."""
     import json
 
-    cfg = json.loads((ROOT / "infra" / "cdk.json").read_text("utf-8"))["context"]["hshub"]
-    return {c["art"]: int(c["level"]) for c in cfg.get("wsCorps", []) if c.get("level")}
+    return json.loads((ROOT / "infra" / "cdk.json").read_text("utf-8"))["context"]["hshub"].get("wsCorps", [])
+
+
+def corp_levels() -> dict[str, int]:
+    """Corp levels for the badges, from the deployment config (wsCorps[].level)."""
+    return {c["art"]: int(c["level"]) for c in ws_corps() if c.get("level")}
+
+
+# Name colours on the nameplates (match the boards' accent colours).
+NAME_COLORS = {
+    "titans": (236, 64, 70),
+    "kitties": (92, 184, 255),
+    "nebulae": (244, 190, 60),
+    "raptor": (246, 84, 132),
+}
+
+
+def soft_stars(w: int, h: int, seed: int) -> Image.Image:
+    """A simple, faint starfield on transparent: it's a background, not the focus."""
+    rng = np.random.default_rng(seed)
+    img = Image.new("RGBA", (w, h), (10, 12, 24, 150))
+    d = ImageDraw.Draw(img)
+    for _ in range(w * h // 900):
+        x, y = rng.integers(0, w), rng.integers(0, h)
+        a = int(60 + 140 * rng.random() ** 3)
+        r = 1 if rng.random() < 0.9 else 2
+        d.ellipse([x - r, y - r, x + r, y + r], fill=(220, 228, 255, a))
+    return img
+
+
+def nameplate(art: str, name: str, level: int | None) -> Image.Image:
+    """The corp's name, large and in its colour, over faint stars, with its emblem."""
+    w, h = 1000, 150
+    img = soft_stars(w, h, sum(map(ord, art)))
+    emb = hex_emblem(art, None).resize((120, 120), Image.LANCZOS)
+    img.alpha_composite(emb, (24, 15))
+    d = ImageDraw.Draw(img)
+    color = NAME_COLORS.get(art, (240, 240, 250))
+    size = 74
+    font = ImageFont.truetype(BOLD, size)
+    while d.textlength(name, font=font) > w - 200 and size > 40:
+        size -= 4
+        font = ImageFont.truetype(BOLD, size)
+    y = (h - size) / 2 - 12
+    for dx, dy in ((3, 3), (2, 2)):
+        d.text((168 + dx, y + dy), name, font=font, fill=(0, 0, 0, 200))
+    d.text((168, y), name, font=font, fill=(*color, 255))
+    if level:
+        small = ImageFont.truetype(COND, 26)
+        spaced(d, (172, y + size + 14), f"CORP LEVEL {level}", small, (210, 215, 235), 3)
+    return img
 
 
 def hex_emblem(art: str, level: int | None) -> Image.Image:
@@ -110,6 +159,8 @@ def main() -> None:
     levels = corp_levels()
     for name in CORP_HEXES:
         hex_emblem(name, levels.get(name)).save(OUT / f"ws-{name}.png")
+    for c in ws_corps():
+        nameplate(c["art"], c.get("name", c["art"]), c.get("level")).save(OUT / f"ws-name-{c['art']}.png")
     for f in sorted(OUT.glob("ws-*.png")):
         print(f.name, f.stat().st_size // 1024, "KB")
 
