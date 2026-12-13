@@ -108,6 +108,33 @@ const corpLink = (id, name) => h("a", { href: `#/corp/${id}` }, name);
 const playerLink = (id, name) => h("a", { href: `#/player/${id}` }, name);
 const resultBadge = (r) => h("span", { class: `badge ${r}` }, r.toUpperCase());
 
+// The corp's recent White Stars, with a button that loads its whole history, by year.
+function wsHistory(id, recent, rec) {
+  const total = (rec.win || 0) + (rec.loss || 0) + (rec.draw || 0);
+  const box = h("div", {}, wsTable(recent, true));
+  if (total <= recent.length) return box;
+  const btn = h("button", { type: "button", class: "more" }, `Show all ${fmtNum(total)} White Stars`);
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.textContent = "Loading…";
+    const all = await api(`/api/corps/${id}/whitestars?limit=2000`);
+    if (!all) { btn.disabled = false; btn.textContent = "Couldn't load. Try again"; return; }
+    const years = new Map();
+    for (const w of all.whitestars) {
+      const y = w.ended_at ? w.ended_at.slice(0, 4) : "Undated";
+      if (!years.has(y)) years.set(y, []);
+      years.get(y).push(w);
+    }
+    box.replaceChildren(...[...years.entries()].map(([y, rows]) => {
+      const n = (r) => rows.filter((w) => w.result === r).length;
+      return h("details", { class: "year", open: y === [...years.keys()][0] },
+        h("summary", {}, h("b", {}, y), h("span", { class: "muted" }, `  ${rows.length} White Stars · ${n("win")}–${n("loss")}–${n("draw")}`)),
+        wsTable(rows, true));
+    }));
+  });
+  return [box, btn];
+}
+
 function wsTable(rows, perspective) {
   // Results from the corp's own channel also carry XP gained and who played.
   const withXp = rows.some((w) => w.xp_gained !== null && w.xp_gained !== undefined);
@@ -173,7 +200,7 @@ async function viewCorp(id) {
     h("h2", {}, "White Stars in progress"),
     liveTable(active, true),
     h("h2", {}, "White Star results"),
-    wsTable(data.whitestars, true),
+    wsHistory(id, data.whitestars, rec),
     progression.length > 1
       ? [h("h2", {}, "Level history"),
          table(["As of", "Level", "XP"], progression.map((p) => [fmtDay(p.as_of), `L${p.level}`, fmtNum(p.xp)]), "")]
@@ -381,6 +408,11 @@ async function viewMembers(seasonSel, corpSel) {
     data.corporations.map((c) => h("option", { value: c.corporation_id, selected: corp && c.corporation_id === corp.corporation_id }, c.name)));
   seasonPick.addEventListener("change", () => go(seasonPick.value === "all" ? null : seasonPick.value, corp && corp.corporation_id));
   corpPick.addEventListener("change", () => go(season && season.event, corpPick.value === "all" ? null : corpPick.value));
+  // Corps sort in the hub's order (Titans o Terror, Three Kitties, ...), not alphabetically.
+  const corpRank = (name) => {
+    const i = data.corporations.findIndex((c) => c.name === name);
+    return name ? (i < 0 ? 100 : i) : null;
+  };
   const nameCell = (p) => (p.player_id ? playerLink(p.player_id, p.name) : h("span", { title: "Seen only in the tracking sheet" }, p.name));
   let body;
   if (season) {
@@ -401,7 +433,7 @@ async function viewMembers(seasonSel, corpSel) {
       sortableTable("members-season", [
         { label: "#", cell: (r) => r.rank, sort: (r) => r.rank },
         { label: "Player", cell: (r) => nameCell(r.p), sort: (r) => r.p.name },
-        { label: "Corporation", cell: (r) => r.s.corporation_name || "–", sort: (r) => r.s.corporation_name },
+        { label: "Corporation", cell: (r) => r.s.corporation_name || "–", sort: (r) => corpRank(r.s.corporation_name) },
         { label: "Points", cell: (r) => h("b", {}, fmtNum(r.s.points)), sort: (r) => r.s.points, desc: true },
         { label: "Share", cell: (r) => (total ? `${(100 * r.s.points / total).toFixed(1)}%` : "–"), sort: (r) => r.s.points, desc: true },
         { label: "Runs", cell: (r) => fmtNum(r.s.runs), sort: (r) => r.s.runs, desc: true },
@@ -429,7 +461,7 @@ async function viewMembers(seasonSel, corpSel) {
       h("p", { class: "muted" }, `${rows.length} current members. Click a column heading to sort by it. Pick a season to see everyone who scored in it, including players who have since left.`),
       sortableTable("members-all", [
         { label: "Player", cell: (r) => nameCell(r.p), sort: (r) => r.p.name },
-        { label: "Corporation", cell: (r) => r.p.corporation_name || "–", sort: (r) => r.p.corporation_name },
+        { label: "Corporation", cell: (r) => r.p.corporation_name || "–", sort: (r) => corpRank(r.p.corporation_name) },
         { label: "Discord", cell: (r) => (r.p.discord_linked ? h("span", { title: "Linked with /link", "aria-label": "Linked" }, "✓") : ""),
           sort: (r) => (r.p.discord_linked ? 1 : null), desc: true },
         { label: "Red Stars", cell: (r) => fmtNum(r.p.red_stars), sort: (r) => r.p.red_stars, desc: true },

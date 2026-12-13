@@ -7,13 +7,14 @@ import re
 from datetime import date, timedelta
 from typing import Any
 
-from .. import runtime
+from .. import corp_names, runtime
 from ..models import HEX64
 from ..store import rse_season
 
 CACHE_S = 60
 _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/corps$"), "corps"),
+    (re.compile(r"^/api/corps/([0-9a-f]{64})/whitestars$"), "corp_whitestars"),
     (re.compile(r"^/api/corps/([0-9a-f]{64})$"), "corp"),
     (re.compile(r"^/api/players/([0-9a-f]{64})$"), "player"),
     (re.compile(r"^/api/players$"), "player_search"),
@@ -225,12 +226,23 @@ def members(store: Any) -> dict[str, Any]:
 
 
 def route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
+    """Every response calls our corps by their display names (see corp_names)."""
+    status, body = _route(path, qs, store)
+    by_id = corp_names.display_names()
+    if by_id:
+        body = corp_names.display(body, by_id, corp_names.known_names(store))
+    return status, body
+
+
+def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
     for pattern, name in _ROUTES:
         m = pattern.match(path)
         if not m:
             continue
         if name == "corps":
-            return 200, {"corporations": store.list_corps()}
+            return 200, {"corporations": corp_names.ordered(store.list_corps(), featured_ids())}
+        if name == "corp_whitestars":
+            return 200, {"whitestars": store.corp_white_stars(m.group(1), _limit(qs, 1000, 2000))}
         if name == "corp":
             cid = m.group(1)
             corp = store.get_corp(cid)

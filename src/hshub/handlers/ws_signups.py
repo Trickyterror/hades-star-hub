@@ -15,7 +15,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .. import discord, runtime
+from .. import corp_names, discord, runtime
 from .. import ws_signups as ws
 
 API = "https://discord.com/api/v10"
@@ -62,6 +62,9 @@ def save_slot(store: Any, st: dict[str, Any]) -> bool:
 
 
 def corp_name(store: Any, cid: str) -> str:
+    shown = corp_names.display_names().get(cid)
+    if shown:
+        return shown
     c = store.get_corp(cid)
     return str(c["name"]) if c else "Unknown corporation"
 
