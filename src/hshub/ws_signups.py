@@ -53,9 +53,12 @@ AVAILABILITY_LEVELS = {
 }
 
 
+ART_VERSION = "3"  # bump when web/assets/ws-* change: Discord caches images by URL
+
+
 def asset_url(name: str) -> str | None:
     base = os.environ.get("WS_ASSET_URL", "").rstrip("/")
-    return f"{base}/{name}" if base.startswith("https://") else None
+    return f"{base}/{name}?v={ART_VERSION}" if base.startswith("https://") else None
 
 
 def color_of(cfg: CorpCfg) -> int:
