@@ -201,28 +201,41 @@ def link_command(
 
     if name == "me" or name == "stats":
         who = uid if name == "me" else target
-        link = store.get_link(who)
-        if not link or link["status"] != "approved":
+        links = store.player_links(who)
+        approved = [v for v in links if v["status"] == "approved"]
+        if not approved:
             if name == "me":
-                pending = " Your request is waiting for an officer." if link else ""
+                pending = " Your request is waiting for an officer." if links else ""
                 return discord.message(
                     f"You haven't linked an in-game player yet.{pending} Use `/link` to link yours.",
                     ephemeral=True,
                 )
             return discord.message(f"<@{who}> hasn't linked an in-game player.", ephemeral=True)
-        p = store.get_player(link["player_id"]) or {"name": link["player_name"]}
-        url = f"\n<{site_url}/#/player/{link['player_id']}>" if site_url else ""
-        return discord.message(discord.render_player(p, None, True) + url)
+        main = approved[0]  # the primary account
+        p = store.get_player(main["player_id"]) or {"name": main["player_name"]}
+        text = discord.render_player(p, None, True)
+        if len(approved) > 1:
+            text += "\nAlts: " + ", ".join(f"**{discord.esc(v['player_name'])}**" for v in approved[1:])
+        if site_url:
+            text += f"\n<{site_url}/#/player/{main['player_id']}>"
+        return discord.message(text)
 
     if name == "unlink":
         who = target or uid
         if who != uid and not officer:
             return discord.message("Only officers can unlink another member.", ephemeral=True)
-        gone = store.unlink(who)
-        runtime.log_event("unlink", by_officer=who != uid)
+        only = None
+        if opts.get("player"):
+            picked = _player_from_option(store, opts.get("player"))
+            if picked is None:
+                return discord.message("I couldn't find that player.", ephemeral=True)
+            only = picked["player_id"]
+        gone = store.unlink(who, only)
+        runtime.log_event("unlink", by_officer=who != uid, count=gone)
         whose = "Your" if who == uid else f"<@{who}>'s"
+        what = "link was" if gone == 1 else "links were"
         return discord.message(
-            f"{whose} link was removed." if gone else "There was no link to remove.", ephemeral=True
+            f"{whose} {what} removed." if gone else "There was no link to remove.", ephemeral=True
         )
 
     # /link
@@ -251,10 +264,11 @@ def link_command(
             f"**{discord.esc(pname)}** is already linked to another member. Ask an officer if that's wrong.",
             ephemeral=True,
         )
+    already = [v["player_name"] for v in store.player_links(uid) if v["status"] == "approved"]
     store.request_link(uid, uname, pid, pname, _now())
     corp = store.get_corp(player.get("corporation_id") or "") if player.get("corporation_id") else None
     posted = post_approval_request(
-        discord.link_request_message(uid, uname, player, corp["name"] if corp else None, site_url)
+        discord.link_request_message(uid, uname, player, corp["name"] if corp else None, site_url, already)
     )
     runtime.log_event("link_requested", posted=posted)
     if not posted:
@@ -277,8 +291,8 @@ def press_link_button(store: Any, interaction: dict[str, Any]) -> dict[str, Any]
     officer_id, _name, roles = _invoker(interaction)
     if not _is_officer(roles):
         return discord.message("Only officers can approve or reject link requests.", ephemeral=True)
-    link = store.get_link(member_id)
-    pname = link["player_name"] if link and link["player_id"] == pid else "that player"
+    link = next((v for v in store.player_links(member_id) if v["player_id"] == pid), None)
+    pname = link["player_name"] if link else "that player"
     result = store.decide_link(member_id, pid, action == "a", officer_id, _now())
     runtime.log_event("link_decided", result=result)
     if result == "approved":

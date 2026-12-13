@@ -72,9 +72,17 @@ COMMANDS: list[dict[str, Any]] = [
     },
     {
         "name": "unlink",
-        "description": "Remove your Discord-to-player link (officers can unlink a member)",
+        "description": "Remove your link (or one account's); officers can unlink a member",
         "contexts": [0],
         "options": [
+            {
+                "type": 3,
+                "name": "player",
+                "description": "Only this game account (default: all of them)",
+                "required": False,
+                "autocomplete": True,
+                "max_length": 100,
+            },
             {"type": 6, "name": "member", "description": "Officers: unlink this member", "required": False},
         ],
     },
@@ -142,7 +150,12 @@ def update(content: str) -> dict[str, Any]:
 
 
 def link_request_message(
-    discord_id: str, discord_name: str, player: dict[str, Any], corp_name: str | None, site_url: str
+    discord_id: str,
+    discord_name: str,
+    player: dict[str, Any],
+    corp_name: str | None,
+    site_url: str,
+    already: list[str] | None = None,
 ) -> dict[str, Any]:
     """The officers' approval message, with Approve and Reject buttons. Mentions render as
     names but ping nobody (allowed_mentions is empty)."""
@@ -153,6 +166,10 @@ def link_request_message(
         + (f" · {esc(corp_name)}" if corp_name else "")
         + f" · {player.get('total_runs', 0):,} Red Stars tracked",
     ]
+    if already:
+        lines.append(
+            "Already linked: " + ", ".join(f"**{esc(n)}**" for n in already) + " (this would be an alt)"
+        )
     if site_url:
         lines.append(f"<{site_url}/#/player/{pid}>")
     return {
