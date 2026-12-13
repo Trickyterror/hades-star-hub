@@ -252,7 +252,7 @@ def board_payload(
     embed: dict[str, Any] = {
         "author": {"name": BRAND},
         "title": (f"🪐 {corp_name}" + (f"  ·  Level {level}" if level else ""))[:256],
-        "description": "Tap **🚀 Sign up / change**: pick a White Star, availability and lead. No typing.",
+        "description": "Tap **🚀 Sign up / change**: pick a White Star, availability and lead.",
         "color": color_of(cfg),
         "fields": fields + in_orbit,
         "footer": {
@@ -318,9 +318,7 @@ def header_payload(hidden: list[tuple[str, str]] | None = None) -> dict[str, Any
         "title": "Ф  TITANS OF TERROR · WHITE STAR COMMAND",
         "description": (
             "Each corp flies **two White Stars** of 5 days. Sign up on your corp's board below:\n"
-            "🚀 **Pick** your White Star · 📶 **Availability** 1 to 10 · ⭐ **Lead** if you'd like to\n\n"
-            f"The first **{ROSTER_SIZE}** make the roster and the next **{BENCH_SIZE}** wait on the bench; "
-            "officers can move people. When a White Star launches, signups for the next one open at once."
+            "🚀 **Pick** your White Star · 📶 **Availability** 1 to 10 · ⭐ **Lead** if you'd like to"
         ),
         "color": ART_COLORS["titans"],
         "footer": {"text": BRAND},
