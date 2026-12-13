@@ -230,6 +230,19 @@ def board_payload(
     }
 
 
+def as_text(payload: dict[str, Any]) -> dict[str, Any]:
+    """The same board as plain text, for a channel where the bot may not post embeds."""
+    if not payload.get("embeds"):
+        return payload
+    e = payload["embeds"][0]
+    parts = [f"## {e['title']}", e.get("description", "")]
+    parts += [f"**{f['name']}**\n{f['value']}" for f in e.get("fields", [])]
+    text = "\n\n".join(p for p in parts if p)
+    if len(text) > 2000:
+        text = text[:1990].rsplit("\n", 1)[0] + "\n…"
+    return {**{k: v for k, v in payload.items() if k != "embeds"}, "content": text}
+
+
 def header_payload() -> dict[str, Any]:
     return {
         "content": (
