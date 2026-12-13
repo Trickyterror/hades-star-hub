@@ -29,7 +29,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "WS_CORPS",
         json.dumps(
             [
-                {"id": TITANS, "slots": ["Kronos", "Gaia"]},
+                {"id": TITANS, "slots": ["Kronos", "Gaia"], "level": 18},
                 {"id": KITTIES, "slots": ["WS1", "WS2"]},
                 {"id": NEBULAE, "slots": ["WS1", "WS2"]},
                 {"id": RAPTOR, "slots": ["WS1", "WS2"], "hidden": [True, True]},
@@ -256,7 +256,9 @@ class FakeRest(h.Rest):
         for _, m in sorted(self.messages.items(), key=lambda kv: int(kv[0])):
             title = m["embeds"][0]["title"] if m.get("embeds") else m.get("content", "").split("\n")[0]
             out.append(
-                "header" if "WHITE STAR COMMAND" in title else title.removeprefix("## ").removeprefix("🪐 ")
+                "header"
+                if "WHITE STAR COMMAND" in title
+                else title.removeprefix("## ").removeprefix("🪐 ").split("  ·  Level")[0]
             )
         return out
 
@@ -379,3 +381,10 @@ def test_dismiss_deletes_the_panel(monkeypatch: pytest.MonkeyPatch) -> None:
     ]
     h.tick({"dismiss": {"app_id": "x", "token": "../../evil"}}, None)
     assert len(calls) == 1  # malformed ids are ignored
+
+
+def test_board_title_shows_the_corp_level(store: Any) -> None:
+    board = h.board_for(store, h.corp_cfg(TITANS), h.now_utc())  # type: ignore[arg-type]
+    assert board["embeds"][0]["title"].endswith("·  Level 18")  # type: ignore[index]
+    kitties = h.board_for(store, h.corp_cfg(KITTIES), h.now_utc())  # type: ignore[arg-type]
+    assert "Level" not in kitties["embeds"][0]["title"]  # type: ignore[index]

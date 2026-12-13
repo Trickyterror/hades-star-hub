@@ -47,7 +47,8 @@
             "Kronos",
             "Gaia"
           ],
-          "art": "titans"
+          "art": "titans",
+          "level": 18
         },
         {
           "id": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
@@ -55,7 +56,8 @@
             "WS1",
             "WS2"
           ],
-          "art": "kitties"
+          "art": "kitties",
+          "level": 17
         },
         {
           "id": "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f",
@@ -63,7 +65,8 @@
             "WS1",
             "WS2"
           ],
-          "art": "nebulae"
+          "art": "nebulae",
+          "level": 14
         },
         {
           "id": "5964326e22b48ad60773cb2b0c3bc3650edca9d8e23962ec4ac9981c052d2b7b",
@@ -75,7 +78,8 @@
             true,
             true
           ],
-          "art": "raptor"
+          "art": "raptor",
+          "level": 8
         }
       ],
       "wsUtcOffset": "-07:00",
