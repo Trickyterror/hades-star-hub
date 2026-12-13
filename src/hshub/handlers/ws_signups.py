@@ -21,6 +21,7 @@ from .. import ws_signups as ws
 API = "https://discord.com/api/v10"
 ADMINISTRATOR = 1 << 3
 MODAL, MODAL_SUBMIT = 9, 5
+MISSING_PERMISSIONS = 50013
 TEXT_INPUT = 4
 
 
@@ -624,8 +625,15 @@ def sync_boards(store: Any, rest: Rest, channel: str, now: datetime) -> dict[str
     state = store.ws_boards(channel) or {"header": None, "boards": []}
     base = f"/channels/{channel}/messages"
 
+    def send(method: str, path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        """Send a board; without the Embed Links permission (Discord code 50013), send it as text."""
+        status, body = rest.call(method, path, payload)
+        if status == 403 and body.get("code") == MISSING_PERMISSIONS and payload.get("embeds"):
+            status, body = rest.call(method, path, ws.as_text(payload))
+        return status, body
+
     def post(payload: dict[str, Any]) -> str | None:
-        status, body = rest.call("POST", base, payload)
+        status, body = send("POST", base, payload)
         stats["posted"] += 1
         if status < 300 and "id" in body:
             return str(body["id"])
@@ -665,7 +673,7 @@ def sync_boards(store: Any, rest: Rest, channel: str, now: datetime) -> dict[str
     ):
         b, payload = boards[keep], desired[keep][1]
         if b.get("hash") != ws.payload_hash(payload):
-            status, body = rest.call("PATCH", f"{base}/{b['message_id']}", payload)
+            status, body = send("PATCH", f"{base}/{b['message_id']}", payload)
             stats["edited"] += 1
             if status >= 300 and status != 404:
                 runtime.log_event("ws_edit_failed", status=status, error=json.dumps(body)[:800])

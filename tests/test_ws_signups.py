@@ -279,3 +279,23 @@ def test_channel_boards_in_order_and_kept_current(store: Any, redstar_events: li
     store.ws_save_boards(CHANNEL, store_state)
     h.sync_boards(store, rest, CHANNEL, h.now_utc())
     assert rest.titles() == ["header", "Ƭιтαηѕ Ф тєʀʀσƦ", "Nebulae Traders", "Unknown corporation"]
+
+
+def test_boards_fall_back_to_text_without_embed_permission(store: Any) -> None:
+    class NoEmbeds(FakeRest):
+        def call(
+            self, method: str, path: str, payload: dict[str, Any] | None = None
+        ) -> tuple[int, dict[str, Any]]:
+            if payload and payload.get("embeds"):
+                self.calls.append((method, path))
+                return 403, {"message": "Missing Permissions", "code": 50013}
+            return super().call(method, path, payload)
+
+    rest = NoEmbeds()
+    act(store, f"ws:pw:{TITANS}", values=["1"])
+    h.sync_boards(store, rest, CHANNEL, h.now_utc())
+    boards = [m for m in rest.messages.values() if "Roster" in m.get("content", "")]
+    assert len(boards) == 3 and all("embeds" not in m for m in boards)
+    assert "**⚔️ Kronos: signups for the next White Star**" in boards[0]["content"]
+    assert "Roster 1/10" in boards[0]["content"] and len(boards[0]["content"]) <= 2000
+    assert boards[0]["components"]  # the buttons are still there
