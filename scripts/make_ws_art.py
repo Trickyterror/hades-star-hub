@@ -12,13 +12,16 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-OUT = Path(__file__).resolve().parent.parent / "web" / "assets"
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "web" / "assets"
+ART = ROOT / "art"  # the corp's own artwork: fleet command scene and the Φ emblem
 BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 COND = "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf"
 
-# Emblem colours (also the boards' accent colours in hshub.ws_signups.CORP_COLORS).
+# Emblem colours (the boards' accent colours are in hshub.ws_signups.ART_COLORS).
+RED, GOLD, BLACK = (214, 40, 48), (240, 178, 60), (14, 12, 18)
 EMBLEMS = {
-    "titans": ((244, 179, 64), (120, 52, 18)),  # gold
+    "titans": ((226, 58, 64), (70, 12, 16)),  # Titans red (their own emblem is drawn separately)
     "kitties": ((236, 104, 196), (88, 24, 96)),  # magenta
     "nebulae": ((64, 210, 214), (14, 64, 92)),  # teal
     "raptor": ((232, 76, 61), (84, 16, 20)),  # red
@@ -148,11 +151,115 @@ def emblem(light: tuple[int, int, int], dark: tuple[int, int, int]) -> Image.Ima
     return bg
 
 
+def ws_space(s: int, rng: np.random.Generator) -> Image.Image:
+    """A White Star as seen in game: teal nebula swirl, hex grid, glowing core, purple motes."""
+    yy, xx = np.mgrid[0:s, 0:s].astype(np.float32) / s - 0.5
+    r = np.sqrt(xx * xx + yy * yy)
+    ang = np.arctan2(yy, xx)
+    swirl = 0.5 + 0.5 * np.sin(ang * 3 + r * 22)
+    base = np.dstack(
+        [14 + 20 * swirl * np.exp(-r * 3), 28 + 60 * swirl * np.exp(-r * 3), 40 + 70 * swirl * np.exp(-r * 3)]
+    )
+    core = np.exp(-((r / 0.06) ** 2))[..., None] * np.array([210, 240, 250], np.float32)
+    img = np.clip(base + core, 0, 255)
+    img[np.exp(-((r / 0.022) ** 2)) > 0.5] = 0  # the dark centre
+    out = Image.fromarray(img.astype(np.uint8)).convert("RGBA")
+    d = ImageDraw.Draw(out)
+    size = s / 7
+    for row in range(-1, 9):
+        for col in range(-1, 9):
+            cx = col * size * 1.5
+            cy = row * size * 1.732 + (size * 0.866 if col % 2 else 0)
+            pts = [(cx + size * np.cos(np.pi / 3 * k), cy + size * np.sin(np.pi / 3 * k)) for k in range(6)]
+            d.polygon(pts, outline=(120, 170, 190, 40))
+    for _ in range(40):
+        x, y = rng.integers(0, s, 2)
+        d.ellipse([x - 2, y - 2, x + 2, y + 2], fill=(160, 110, 255, 200))
+    return out.filter(ImageFilter.GaussianBlur(0.4))
+
+
+def four_point_star(d: ImageDraw.ImageDraw, c: tuple[float, float], r: float, fill: tuple[int, ...]) -> None:
+    """The Titans' red star: four long points with short diagonals."""
+    x, y = c
+    pts = []
+    for k in range(8):
+        a = np.pi / 4 * k - np.pi / 2
+        rr = r if k % 2 == 0 else r * 0.28
+        pts.append((x + rr * np.cos(a), y + rr * np.sin(a)))
+    d.polygon(pts, fill=fill)
+
+
+def hexagon(c: tuple[float, float], r: float) -> list[tuple[float, float]]:
+    return [
+        (c[0] + r * np.cos(np.pi / 3 * k + np.pi / 6), c[1] + r * np.sin(np.pi / 3 * k + np.pi / 6))
+        for k in range(6)
+    ]
+
+
+def titans_emblem() -> Image.Image:
+    """Black hexagon, gold rim, the red four-point star: the Titans mark."""
+    s = 256
+    img = Image.new("RGBA", (s, s))
+    d = ImageDraw.Draw(img)
+    d.polygon(hexagon((s / 2, s / 2), 124), fill=GOLD)
+    d.polygon(hexagon((s / 2, s / 2), 114), fill=BLACK)
+    glowl = Image.new("RGBA", (s, s))
+    four_point_star(ImageDraw.Draw(glowl), (s / 2, s / 2), 92, (*RED, 255))
+    img.alpha_composite(glowl.filter(ImageFilter.GaussianBlur(10)))
+    four_point_star(d, (s / 2, s / 2), 92, (*RED, 255))
+    four_point_star(d, (s / 2, s / 2), 40, (255, 110, 110, 255))
+    return img
+
+
+def corp_emblem(light: tuple[int, int, int], dark: tuple[int, int, int], seed: int) -> Image.Image:
+    """A corp's planet over an in-game White Star backdrop, in a hexagon."""
+    s = 256
+    rng = np.random.default_rng(seed)
+    bg = ws_space(s, rng)
+    p = planet(s, light, dark, ring=True)
+    bg.alpha_composite(p)
+    mask = Image.new("L", (s, s))
+    ImageDraw.Draw(mask).polygon(hexagon((s / 2, s / 2), 126), fill=255)
+    rim = Image.new("RGBA", (s, s))
+    ImageDraw.Draw(rim).polygon(hexagon((s / 2, s / 2), 126), outline=(*light, 255), width=6)
+    bg.putalpha(mask)
+    bg.alpha_composite(rim)
+    return bg
+
+
+def titans_banner() -> Image.Image:
+    """The corp's fleet-command art (ships, planet and battle map; no faces) with the title."""
+    w, h = 1200, 300
+    src = Image.open(ART / "titans-fleet-command.png").convert("RGB")
+    crop = src.crop((640, 30, 1672, 288)).resize((w, h), Image.LANCZOS)
+    # darken the left so the title reads, keep the ships bright on the right
+    shade = np.clip(np.linspace(0.12, 1.0, w) ** 0.8, 0, 1)[None, :, None]
+    img = Image.fromarray((np.asarray(crop, np.float32) * shade).astype(np.uint8))
+    d = ImageDraw.Draw(img)
+    big = ImageFont.truetype(BOLD, 62)
+    sub = ImageFont.truetype(BOLD, 46)
+    small = ImageFont.truetype(COND, 22)
+    emblem = Image.open(ART / "titans-phi-emblem.png").convert("RGBA").resize((210, 210), Image.LANCZOS)
+    img.paste(emblem, (34, 45), emblem)
+    for dx, dy in ((3, 3), (0, 0)):  # drop shadow, then the text
+        col = BLACK if dx else None
+        spaced(d, (268 + dx, 64 + dy), "TITANS OF TERROR", big, col or (245, 245, 250), 3)
+        spaced(d, (270 + dx, 140 + dy), "WHITE STAR COMMAND", sub, col or GOLD, 4)
+    d.rectangle([270, 206, 860, 210], fill=RED)
+    spaced(d, (270, 222), "SIGN UPS  ·  ROSTERS  ·  KRONOS & GAIA", small, (225, 225, 235), 3)
+    return img
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    banner().save(OUT / "ws-banner.png")
-    for name, (light, dark) in EMBLEMS.items():
-        emblem(light, dark).save(OUT / f"ws-{name}.png")
+    titans_banner().save(OUT / "ws-banner.png", optimize=False)
+    Image.open(ART / "titans-phi-emblem.png").convert("RGBA").resize((256, 256), Image.LANCZOS).save(
+        OUT / "ws-brand.png"
+    )
+    titans_emblem().save(OUT / "ws-titans.png")
+    for i, (name, (light, dark)) in enumerate(EMBLEMS.items()):
+        if name != "titans":
+            corp_emblem(light, dark, i).save(OUT / f"ws-{name}.png")
     for f in sorted(OUT.glob("ws-*.png")):
         print(f.name, f.stat().st_size // 1024, "KB")
 

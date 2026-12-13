@@ -168,7 +168,7 @@ def card(
 ) -> dict[str, Any]:
     """A small branded card for private panels."""
     embed: dict[str, Any] = {
-        "author": {"name": ws.BRAND},
+        "author": {"name": ws.BRAND, **({"icon_url": u} if (u := ws.asset_url("ws-brand.png")) else {})},
         "title": title[:256],
         "description": description[:4000],
         "color": ws.color_of(cfg),
