@@ -627,7 +627,11 @@ def sync_boards(store: Any, rest: Rest, channel: str, now: datetime) -> dict[str
     def post(payload: dict[str, Any]) -> str | None:
         status, body = rest.call("POST", base, payload)
         stats["posted"] += 1
-        return str(body["id"]) if status < 300 and "id" in body else None
+        if status < 300 and "id" in body:
+            return str(body["id"])
+        # Discord says what it rejected (field paths, no secrets): log it to fix the payload.
+        runtime.log_event("ws_post_failed", status=status, error=json.dumps(body)[:800])
+        return None
 
     def delete(mid: str) -> None:
         rest.call("DELETE", f"{base}/{mid}")
@@ -661,8 +665,10 @@ def sync_boards(store: Any, rest: Rest, channel: str, now: datetime) -> dict[str
     ):
         b, payload = boards[keep], desired[keep][1]
         if b.get("hash") != ws.payload_hash(payload):
-            status, _ = rest.call("PATCH", f"{base}/{b['message_id']}", payload)
+            status, body = rest.call("PATCH", f"{base}/{b['message_id']}", payload)
             stats["edited"] += 1
+            if status >= 300 and status != 404:
+                runtime.log_event("ws_edit_failed", status=status, error=json.dumps(body)[:800])
             if status == 404:
                 break  # deleted by someone: re-post it and everything after it
             b["hash"] = ws.payload_hash(payload)
