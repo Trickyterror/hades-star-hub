@@ -22,8 +22,8 @@ Key design (PK / SK, plus two overloaded GSIs)::
         GSI1: CORPWSW#<corpId> / <startOrEndTs>#<whiteStarId>
   CORP#<corpId>             / WSWSTATS             channel White Star win/loss/draw/xp counters
   WSW#sheet-…#<corpId>      / WSW                  a White Star imported from a tracking sheet
-  DLINK#<discordUserId>     / LINK                 a member's Discord <-> player link (private)
-        GSI1: DLINKS / <discordUserId>            (approved links only)
+  DLINK#<discordUserId>     / LINK#<playerId>      a member's link to one game account (private)
+        GSI1: DLINKS / <discordUserId>#<playerId> (approved links only)
         GSI2: DLINKP#<playerId> / <discordUserId> (approved links only)
   PLAYER#<playerId>         / WSREC                the player's White Star win/loss/draw counters
   PLAYER#<playerId>         / WSP#<sortKey>        one White Star the player played in
@@ -82,6 +82,7 @@ from .store import (
     rs_event_view,
     rs_stats_view,
     run_view,
+    sort_links,
     stats_view,
     ws_sort_key,
 )
@@ -788,92 +789,147 @@ class DynamoStore:
             ]
         )
 
-    def get_link(self, discord_id: str) -> dict[str, Any] | None:
-        res = self.db.get_item(
-            TableName=self.table, Key=_key(f"DLINK#{discord_id}", "LINK"), ConsistentRead=True
+    def _link_key(self, discord_id: str, player_id: str) -> dict[str, Any]:
+        return _key(f"DLINK#{discord_id}", f"LINK#{player_id}")
+
+    def player_links(self, discord_id: str) -> list[dict[str, Any]]:
+        rows = self._query(
+            KeyConditionExpression="PK = :pk AND begins_with(SK, :pre)",
+            ExpressionAttributeValues=_vals(pk=f"DLINK#{discord_id}", pre="LINK#"),
+            ConsistentRead=True,
         )
-        return _strip(_plain(res["Item"])) if "Item" in res else None
+        return sort_links([{"primary": False, **_strip(r)} for r in rows])
 
     def request_link(
         self, discord_id: str, discord_name: str, player_id: str, player_name: str, now: str
     ) -> None:
-        self.db.put_item(
-            TableName=self.table,
-            Item={
-                **_key(f"DLINK#{discord_id}", "LINK"),
-                **{
-                    k: _av(v)
-                    for k, v in {
-                        "discord_id": discord_id,
-                        "discord_name": discord_name,
-                        "player_id": player_id,
-                        "player_name": player_name,
-                        "status": "pending",
-                        "requested_at": now,
-                    }.items()
-                },
-            },
-        )
+        item = {
+            "discord_id": discord_id,
+            "discord_name": discord_name,
+            "player_id": player_id,
+            "player_name": player_name,
+            "status": "pending",
+            "primary": False,
+            "requested_at": now,
+        }
+        try:  # never turn an approved link back into a request
+            self.db.put_item(
+                TableName=self.table,
+                Item={**self._link_key(discord_id, player_id), **{k: _av(v) for k, v in item.items()}},
+                ConditionExpression="attribute_not_exists(PK) OR #s <> :ok",
+                ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues=_vals(ok="approved"),
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
 
-    def _approve_expr(
-        self, discord_id: str, player_id: str, officer_id: str, now: str
-    ) -> tuple[str, dict[str, Any]]:
-        return (
-            "SET #s = :ok, decided_by = :o, decided_at = :now, "
-            "GSI1PK = :g1, GSI1SK = :d, GSI2PK = :g2, GSI2SK = :d",
-            _vals(ok="approved", o=officer_id, now=now, g1="DLINKS", d=discord_id, g2=f"DLINKP#{player_id}"),
-        )
+    def _approve(
+        self,
+        discord_id: str,
+        player_id: str,
+        officer_id: str,
+        now: str,
+        primary: bool | None,
+        cond: str | None,
+    ) -> bool:
+        """Approve in one transaction; making it primary also clears the member's old primary."""
+        others = [
+            v
+            for v in self.player_links(discord_id)
+            if v["player_id"] != player_id and v["status"] == "approved"
+        ]
+        if primary is None:
+            primary = not any(v.get("primary") for v in others)
+        ops: list[dict[str, Any]] = [
+            {
+                "Update": self._update(
+                    self._link_key(discord_id, player_id),
+                    "SET #s = :ok, #p = :primary, decided_by = :o, decided_at = :now, "
+                    "GSI1PK = :g1, GSI1SK = :g1sk, GSI2PK = :g2, GSI2SK = :d",
+                    _vals(
+                        ok="approved",
+                        primary=primary,
+                        o=officer_id,
+                        now=now,
+                        g1="DLINKS",
+                        g1sk=f"{discord_id}#{player_id}",
+                        g2=f"DLINKP#{player_id}",
+                        d=discord_id,
+                        **({"pending": "pending"} if cond else {}),
+                    ),
+                    cond=cond,
+                    names={"#s": "status", "#p": "primary"},
+                )
+            }
+        ]
+        if primary:
+            ops += [
+                {
+                    "Update": self._update(
+                        self._link_key(discord_id, v["player_id"]),
+                        "SET #p = :f",
+                        _vals(f=False),
+                        names={"#p": "primary"},
+                    )
+                }
+                for v in others
+                if v.get("primary")
+            ]
+        return self._tx(ops)
 
     def decide_link(self, discord_id: str, player_id: str, approve: bool, officer_id: str, now: str) -> str:
-        key = _key(f"DLINK#{discord_id}", "LINK")
-        pending = "#s = :pending AND player_id = :pid"
-        try:
-            if not approve:
+        key = self._link_key(discord_id, player_id)
+        if not approve:
+            try:
                 self.db.delete_item(
                     TableName=self.table,
                     Key=key,
-                    ConditionExpression=pending,
+                    ConditionExpression="#s = :pending",
                     ExpressionAttributeNames={"#s": "status"},
-                    ExpressionAttributeValues=_vals(pending="pending", pid=player_id),
+                    ExpressionAttributeValues=_vals(pending="pending"),
                 )
                 return "rejected"
-            holder = self.player_link_holder(player_id)
-            if holder and holder != discord_id:
-                return "taken"
-            expr, vals = self._approve_expr(discord_id, player_id, officer_id, now)
-            self.db.update_item(
-                **self._update(
-                    key,
-                    expr,
-                    {**vals, **_vals(pending="pending", pid=player_id)},
-                    cond=pending,
-                    names={"#s": "status"},
-                )
-            )
-            return "approved"
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
-                return "stale"
-            raise
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                    return "stale"
+                raise
+        holder = self.player_link_holder(player_id)
+        if holder and holder != discord_id:
+            return "taken"
+        ok = self._approve(discord_id, player_id, officer_id, now, None, cond="#s = :pending")
+        return "approved" if ok else "stale"
 
     def set_link(
-        self, discord_id: str, discord_name: str, player_id: str, player_name: str, officer_id: str, now: str
+        self,
+        discord_id: str,
+        discord_name: str,
+        player_id: str,
+        player_name: str,
+        officer_id: str,
+        now: str,
+        primary: bool | None = None,
     ) -> str:
         holder = self.player_link_holder(player_id)
         if holder and holder != discord_id:
             return "taken"
-        self.request_link(discord_id, discord_name, player_id, player_name, now)
-        expr, vals = self._approve_expr(discord_id, player_id, officer_id, now)
         self.db.update_item(
-            **self._update(_key(f"DLINK#{discord_id}", "LINK"), expr, vals, names={"#s": "status"})
+            **self._update(
+                self._link_key(discord_id, player_id),
+                "SET discord_id = :d, discord_name = :dn, player_id = :pid, player_name = :pn, "
+                "requested_at = if_not_exists(requested_at, :now)",
+                _vals(d=discord_id, dn=discord_name, pid=player_id, pn=player_name, now=now),
+            )
         )
+        self._approve(discord_id, player_id, officer_id, now, primary, cond=None)
         return "approved"
 
-    def unlink(self, discord_id: str) -> bool:
-        res = self.db.delete_item(
-            TableName=self.table, Key=_key(f"DLINK#{discord_id}", "LINK"), ReturnValues="ALL_OLD"
-        )
-        return "Attributes" in res
+    def unlink(self, discord_id: str, player_id: str | None = None) -> int:
+        links = self.player_links(discord_id)
+        gone = [v for v in links if player_id is None or v["player_id"] == player_id]
+        for v in gone:
+            self.db.delete_item(TableName=self.table, Key=self._link_key(discord_id, v["player_id"]))
+        return len(gone)
 
     def player_link_holder(self, player_id: str) -> str | None:
         rows = self._gsi("GSI2", f"DLINKP#{player_id}")

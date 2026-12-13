@@ -68,7 +68,7 @@ def test_reject(store: Any, redstar_events: list[dict[str, Any]], _env: list[Any
     run(store, "link", {"player": MENEMYR}, ALICE)
     reject = _env[0]["components"][0]["components"][1]["custom_id"]
     assert "rejected" in text(press(store, reject, OFFICER, OFFICER_ROLE))
-    assert store.get_link(ALICE) is None
+    assert store.player_links(ALICE) == []
 
 
 def test_one_member_per_player(store: Any, redstar_events: list[dict[str, Any]], _env: list[Any]) -> None:
@@ -80,17 +80,34 @@ def test_one_member_per_player(store: Any, redstar_events: list[dict[str, Any]],
     assert "already linked to another member" in text(run(store, "link", {"player": MENEMYR}, BOB))
 
 
-def test_a_replaced_request_cannot_be_approved(
-    store: Any, redstar_events: list[dict[str, Any]], _env: list[Any]
-) -> None:
+def test_alts(store: Any, redstar_events: list[dict[str, Any]], _env: list[Any]) -> None:
     ingest(store, redstar_events)
     run(store, "link", {"player": MENEMYR}, ALICE)
-    run(store, "link", {"player": AFBOMBERS}, ALICE)  # changed their mind
-    assert "already handled or replaced" in text(
-        press(store, f"lk:a:{ALICE}:{MENEMYR}", OFFICER, OFFICER_ROLE)
-    )
+    assert "Approved" in text(press(store, f"lk:a:{ALICE}:{MENEMYR}", OFFICER, OFFICER_ROLE))
+    run(store, "link", {"player": AFBOMBERS}, ALICE)  # a second account
+    assert "Already linked: **Menemyr** (this would be an alt)" in _env[-1]["content"]
     assert "Approved" in text(press(store, f"lk:a:{ALICE}:{AFBOMBERS}", OFFICER, OFFICER_ROLE))
-    assert store.get_link(ALICE)["player_id"] == AFBOMBERS
+    links = store.player_links(ALICE)
+    assert [(v["player_id"], v["primary"]) for v in links] == [(MENEMYR, True), (AFBOMBERS, False)]
+    me = text(run(store, "me", {}, ALICE))
+    assert me.startswith("**Menemyr**") and "Alts: **Afbombers**" in me  # primary first
+    # an officer makes the alt the primary
+    run(store, "link", {"player": AFBOMBERS, "member": ALICE}, OFFICER, OFFICER_ROLE)
+    store.set_link(ALICE, "Al", AFBOMBERS, "Afbombers", OFFICER, "2026-12-13T00:00:00Z", primary=True)
+    assert [v["player_id"] for v in store.player_links(ALICE) if v["primary"]] == [AFBOMBERS]
+    assert "link was removed" in text(run(store, "unlink", {"player": MENEMYR}, ALICE))
+    assert [v["player_id"] for v in store.player_links(ALICE)] == [AFBOMBERS]
+    assert store.player_link_holder(MENEMYR) is None
+
+
+def test_requesting_an_approved_link_again_changes_nothing(
+    store: Any, redstar_events: list[dict[str, Any]]
+) -> None:
+    ingest(store, redstar_events)
+    store.set_link(ALICE, "Al", MENEMYR, "Menemyr", OFFICER, "2026-12-13T00:00:00Z")
+    store.request_link(ALICE, "Al", MENEMYR, "Menemyr", "2026-12-13T01:00:00Z")
+    [link] = store.player_links(ALICE)
+    assert (link["status"], link["primary"]) == ("approved", True)
 
 
 def test_officers_link_and_unlink_others(
@@ -100,7 +117,7 @@ def test_officers_link_and_unlink_others(
     assert "Only officers" in text(run(store, "link", {"player": MENEMYR, "member": BOB}, ALICE, OTHER_ROLE))
     assert "Linked" in text(run(store, "link", {"player": MENEMYR, "member": BOB}, OFFICER, OFFICER_ROLE))
     assert _env == []  # no approval needed
-    assert store.get_link(BOB)["status"] == "approved"
+    assert [v["status"] for v in store.player_links(BOB)] == ["approved"]
     assert "Only officers" in text(run(store, "unlink", {"member": BOB}, ALICE))
     assert "removed" in text(run(store, "unlink", {"member": BOB}, OFFICER, OFFICER_ROLE))
     assert "no link" in text(run(store, "unlink", {}, BOB))
