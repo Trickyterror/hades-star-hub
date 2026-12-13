@@ -30,6 +30,36 @@ class CorpCfg:
     corporation_id: str
     slots: tuple[str, str]  # names of WS1 and WS2, e.g. ("Kronos", "Gaia")
     hidden: tuple[bool, bool]  # hidden when first set up (officers change it afterwards)
+    art: str = "titans"  # emblem web/assets/ws-<art>.png and accent colour
+
+
+ART_COLORS = {"titans": 0xF4B340, "kitties": 0xEC68C4, "nebulae": 0x40D2D6, "raptor": 0xE84C3D}
+BRAND = "Ƭιтαηѕ Ф тєʀʀσƦ · White Star Command"
+KEYCAPS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
+BENCH_MARKS = ["🅑1", "🅑2", "🅑3", "🅑4", "🅑5"]
+
+# What each availability level means (shown in the menu and to officers).
+AVAILABILITY_LEVELS = {
+    10: ("Always on", "Online around the clock; can answer almost any ping"),
+    9: ("Nearly always", "Checks in every hour or two, day and night"),
+    8: ("Very active", "Every few hours, including some late nights"),
+    7: ("Active", "Regularly through most of my waking hours"),
+    6: ("Steady", "Every 3 to 4 hours while I'm awake"),
+    5: ("Moderate", "Several check-ins a day"),
+    4: ("Fair", "Morning, midday and evening"),
+    3: ("Light", "Once or twice a day"),
+    2: ("Occasional", "About once a day, sometimes less"),
+    1: ("Minimal", "When I can; please don't count on me for timing"),
+}
+
+
+def asset_url(name: str) -> str | None:
+    base = os.environ.get("WS_ASSET_URL", "").rstrip("/")
+    return f"{base}/{name}" if base.startswith("https://") else None
+
+
+def color_of(cfg: CorpCfg) -> int:
+    return ART_COLORS.get(cfg.art, 0xF4B340)
 
 
 def corps_config() -> list[CorpCfg]:
@@ -40,6 +70,7 @@ def corps_config() -> list[CorpCfg]:
             str(c["id"]),
             (str(c.get("slots", ["WS1", "WS2"])[0]), str(c.get("slots", ["WS1", "WS2"])[1])),
             (bool(c.get("hidden", [False, False])[0]), bool(c.get("hidden", [False, False])[1])),
+            str(c.get("art", "titans")),
         )
         for c in raw
     ]
@@ -149,22 +180,37 @@ def ordered(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # ------------------------------------------------------------------- rendering
 
 
-def _line(i: int, r: dict[str, Any]) -> str:
-    avail = r.get("availability")
-    bits = [f"{i}. {esc(str(r['name'])[:28])}", f"`{avail}/10`" if avail else "`?/10`"]
-    if r.get("lead"):
-        bits.append("⭐ lead")
-    return " ".join(bits)
+def bar(n: int | None) -> str:
+    return f"`{'▰' * n}{'▱' * (10 - n)}`" if n else "`??????????`"
+
+
+def _name(r: dict[str, Any]) -> str:
+    return esc(str(r["name"])[:20]) + (" ⭐" if r.get("lead") else "")
 
 
 def roster_text(rows: list[dict[str, Any]]) -> str:
+    """Every roster place (1-10) and bench place, filled or open."""
     roster = [r for r in ordered(rows) if r["place"] == "roster"]
     bench = [r for r in ordered(rows) if r["place"] == "bench"]
-    out = [f"**Roster {len(roster)}/{ROSTER_SIZE}**"]
-    out += [_line(i, r) for i, r in enumerate(roster, 1)] or ["_nobody yet_"]
-    out.append(f"**Bench {len(bench)}/{BENCH_SIZE}**")
-    out += [_line(i, r) for i, r in enumerate(bench, 1)] or ["_empty_"]
-    return "\n".join(out)[:1024]
+    out = [f"**🚀 Roster {len(roster)}/{ROSTER_SIZE}**"]
+    for i in range(ROSTER_SIZE):
+        out.append(
+            f"{KEYCAPS[i]} {_name(roster[i])} {bar(roster[i].get('availability'))}"
+            if i < len(roster)
+            else f"{KEYCAPS[i]} ▫️ *open*"
+        )
+    out.append(f"**🛰️ Bench {len(bench)}/{BENCH_SIZE}**")
+    for i in range(BENCH_SIZE):
+        out.append(
+            f"{BENCH_MARKS[i]} {_name(bench[i])} {bar(bench[i].get('availability'))}"
+            if i < len(bench)
+            else f"{BENCH_MARKS[i]} ▫️ *open*"
+        )
+    return "\n".join(out)
+
+
+def _fit(text: str, limit: int = 1024) -> str:
+    return text if len(text) <= limit else text[: limit - 2].rsplit("\n", 1)[0] + "\n…"
 
 
 def board_payload(
@@ -174,39 +220,47 @@ def board_payload(
 ) -> dict[str, Any]:
     """One corp's board. slots: (state, next-cycle signups, running-cycle signups) for WS1, WS2."""
     fields = []
+    in_orbit = []
     for (state, nxt, running), name in zip(slots, cfg.slots, strict=True):
         if state.get("hidden"):
             continue
         start = unix(state["next_start"])
         fields.append(
             {
-                "name": f"⚔️ {name}: signups for the next White Star",
-                "value": f"Starts <t:{start}:F> (<t:{start}:R>)\n{roster_text(nxt)}"[:1024],
+                "name": f"⚔️ {name.upper()}",
+                "value": _fit(f"🗓️ Launch <t:{start}:f>\n⏳ <t:{start}:R>\n\n{roster_text(nxt)}"),
                 "inline": True,
             }
         )
         if state.get("running_start"):
             end = unix(iso(parse_iso(state["running_start"]) + DURATION))
-            team = ", ".join(esc(str(r["name"])[:24]) for r in ordered(running) if r["place"] == "roster")
-            fields.append(
+            team = " · ".join(_name(r) for r in ordered(running) if r["place"] == "roster")
+            in_orbit.append(
                 {
-                    "name": f"🛰️ {name}: in progress",
-                    "value": f"Ends <t:{end}:F> (<t:{end}:R>)\n{team or '_no roster recorded_'}"[:1024],
+                    "name": f"🌌 {name.upper()} · IN PROGRESS",
+                    "value": _fit(f"Ends <t:{end}:f> (<t:{end}:R>)\n{team or '*no roster recorded*'}"),
                     "inline": False,
                 }
             )
     cid = cfg.corporation_id
+    embed: dict[str, Any] = {
+        "author": {"name": BRAND},
+        "title": f"🪐 {corp_name}"[:256],
+        "description": "Tap **🚀 Sign up / change**: pick a White Star, availability and lead. No typing.",
+        "color": color_of(cfg),
+        "fields": fields + in_orbit,
+        "footer": {
+            "text": f"⭐ = wants to lead  ·  ▰ = availability  ·  {ROSTER_SIZE} roster + {BENCH_SIZE} bench"
+        },
+    }
+    emblem = asset_url(f"ws-{cfg.art}.png")
+    if emblem:
+        embed["thumbnail"] = {"url": emblem}
+        embed["author"]["icon_url"] = asset_url("ws-titans.png")
     return {
         "content": "",
         "allowed_mentions": NO_MENTIONS,
-        "embeds": [
-            {
-                "title": corp_name[:256],
-                "description": "Press **Sign up / change** to join or update your signup. No typing needed.",
-                "color": 0x3B82F6,
-                "fields": fields,
-            }
-        ],
+        "embeds": [embed],
         "components": [
             {
                 "type": ACTION_ROW,
@@ -215,13 +269,21 @@ def board_payload(
                         "type": BUTTON,
                         "style": PRIMARY,
                         "label": "Sign up / change",
+                        "emoji": {"name": "🚀"},
                         "custom_id": f"ws:su:{cid}",
                     },
-                    {"type": BUTTON, "style": SECONDARY, "label": "Withdraw", "custom_id": f"ws:wd:{cid}"},
+                    {
+                        "type": BUTTON,
+                        "style": SECONDARY,
+                        "label": "Withdraw",
+                        "emoji": {"name": "🛬"},
+                        "custom_id": f"ws:wd:{cid}",
+                    },
                     {
                         "type": BUTTON,
                         "style": SECONDARY,
                         "label": "Officer tools",
+                        "emoji": {"name": "🛠️"},
                         "custom_id": f"ws:of:{cid}",
                     },
                 ],
@@ -243,30 +305,54 @@ def as_text(payload: dict[str, Any]) -> dict[str, Any]:
     return {**{k: v for k, v in payload.items() if k != "embeds"}, "content": text}
 
 
-def header_payload() -> dict[str, Any]:
-    return {
-        "content": (
-            "## White Star signups\n"
-            "Each corp runs two White Stars of 5 days. Pick your White Star, how available you'll be "
-            "(1 = rarely, 10 = always on) and whether you'd like to lead. The first "
-            f"{ROSTER_SIZE} make the roster, the next {BENCH_SIZE} the bench; officers can move people.\n"
-            "When a White Star starts, signups for the next one open here straight away."
+def header_payload(hidden: list[tuple[str, str]] | None = None) -> dict[str, Any]:
+    """The channel's first message: banner, how it works, officer tools, and an Unhide button
+    for each corp whose signups are hidden. hidden: (corp id, name)."""
+    embed: dict[str, Any] = {
+        "title": "Ф  WHITE STAR COMMAND",
+        "description": (
+            "Each corp flies **two White Stars** of 5 days. Sign up on your corp's board below:\n"
+            "🚀 **Pick** your White Star · 📶 **Availability** 1 to 10 · ⭐ **Lead** if you'd like to\n\n"
+            f"The first **{ROSTER_SIZE}** make the roster and the next **{BENCH_SIZE}** wait on the bench; "
+            "officers can move people. When a White Star launches, signups for the next one open at once."
         ),
-        "allowed_mentions": NO_MENTIONS,
-        "components": [
+        "color": ART_COLORS["titans"],
+        "footer": {"text": BRAND},
+    }
+    banner = asset_url("ws-banner.png")
+    if banner:
+        embed["image"] = {"url": banner}
+    rows: list[dict[str, Any]] = [
+        {
+            "type": ACTION_ROW,
+            "components": [
+                {
+                    "type": BUTTON,
+                    "style": SECONDARY,
+                    "label": "Officer tools",
+                    "emoji": {"name": "🛠️"},
+                    "custom_id": "ws:oc",
+                }
+            ],
+        }
+    ]
+    if hidden:
+        rows.append(
             {
                 "type": ACTION_ROW,
                 "components": [
                     {
                         "type": BUTTON,
                         "style": SECONDARY,
-                        "label": "Officer tools (all corps)",
-                        "custom_id": "ws:oc",
+                        "label": f"Unhide {name}"[:80],
+                        "emoji": {"name": "🔓"},
+                        "custom_id": f"ws:uh:{cid}",
                     }
+                    for cid, name in hidden[:5]
                 ],
             }
-        ],
-    }
+        )
+    return {"content": "", "allowed_mentions": NO_MENTIONS, "embeds": [embed], "components": rows}
 
 
 def payload_hash(payload: dict[str, Any]) -> str:
@@ -301,7 +387,27 @@ def buttons(*items: tuple[str, int, str]) -> dict[str, Any]:
     }
 
 
-AVAILABILITY = [
-    (f"{n} – " + ("always on" if n == 10 else "rarely on" if n == 1 else "available"), str(n))
-    for n in range(10, 0, -1)
-]
+AVAILABILITY = [(f"{n} · {AVAILABILITY_LEVELS[n][0]}", str(n)) for n in range(10, 0, -1)]
+
+
+def availability_select(custom_id: str, chosen: int | None) -> dict[str, Any]:
+    """1-10 with a description for each level."""
+    return {
+        "type": ACTION_ROW,
+        "components": [
+            {
+                "type": STRING_SELECT,
+                "custom_id": custom_id,
+                "placeholder": "📶 How available will you be?",
+                "options": [
+                    {
+                        "label": f"{n} · {AVAILABILITY_LEVELS[n][0]}",
+                        "description": AVAILABILITY_LEVELS[n][1][:100],
+                        "value": str(n),
+                        "default": n == chosen,
+                    }
+                    for n in range(10, 0, -1)
+                ],
+            }
+        ],
+    }

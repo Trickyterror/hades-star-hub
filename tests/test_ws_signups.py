@@ -67,7 +67,13 @@ def act(
 
 
 def content(reply: dict[str, Any]) -> str:
-    return str(reply["data"].get("content", ""))
+    """Everything a panel says: its text and its card (title, description, fields)."""
+    data = reply["data"]
+    parts = [str(data.get("content", ""))]
+    for e in data.get("embeds") or []:
+        parts += [e.get("title", ""), e.get("description", "")]
+        parts += [f"{f['name']}: {f['value']}" for f in e.get("fields", [])]
+    return "\n".join(p for p in parts if p)
 
 
 def signups(store: Any, cid: str = TITANS, n: int = 1) -> list[dict[str, Any]]:
@@ -96,7 +102,7 @@ def test_a_white_star_starts_runs_5_days_and_opens_the_next(store: Any, _env: di
     assert len(store.ws_signups(TITANS, 1, 1)) == 3  # the running roster is kept
     board = h.board_for(store, h.corp_cfg(TITANS), h.now_utc())  # type: ignore[arg-type]
     names = [f["name"] for f in board["embeds"][0]["fields"]]  # type: ignore[index]
-    assert "🛰️ Kronos: in progress" in names
+    assert "🌌 KRONOS · IN PROGRESS" in names
     _env["now"] = datetime(2026, 12, 20, 15, 1, tzinfo=UTC)  # 5 days later
     kronos = h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[0]  # type: ignore[arg-type]
     assert kronos["running_cycle"] is None
@@ -111,14 +117,18 @@ def test_member_signs_up_with_no_typing(store: Any) -> None:
     options = [o["value"] for o in first["data"]["components"][0]["components"][0]["options"]]
     assert options == ["1", "2", "any"]
     r = act(store, f"ws:pw:{TITANS}", values=["2"])
-    assert r["type"] == discord.UPDATE_MESSAGE and "signed up for **Gaia** (roster)" in content(r)
+    assert r["type"] == discord.UPDATE_MESSAGE and "**Gaia** · 🚀 roster" in content(r)
     act(store, f"ws:pa:{TITANS}", values=["8"])
     r = act(store, f"ws:lt:{TITANS}")
-    assert "Availability: **8/10** · Lead: **yes**" in content(r)
+    assert "**8/10 · Very active**" in content(r) and "⭐ Lead: **Yes**" in content(r)
     [row] = signups(store, n=2)
     assert (row["availability"], row["lead"], row["place"]) == (8, True, "roster")
     r = act(store, f"ws:pw:{TITANS}", values=["1"])  # change of mind: moves, keeps choices
-    assert "**Kronos**" in content(r) and signups(store, n=2) == [] and signups(store)[0]["availability"] == 8
+    assert (
+        "**Kronos** · 🚀 roster" in content(r)
+        and signups(store, n=2) == []
+        and signups(store)[0]["availability"] == 8
+    )
     assert "withdrawn" in content(act(store, f"ws:wd:{TITANS}"))
     assert signups(store) == []
 
@@ -131,7 +141,7 @@ def test_roster_then_bench_then_full(store: Any) -> None:
     assert "full" in content(act(store, f"ws:pw:{TITANS}", "599999999999999999", values=["1"]))
     # "either" goes where there's room
     r = act(store, f"ws:pw:{TITANS}", "599999999999999999", values=["any"])
-    assert "**Gaia**" in content(r)
+    assert "**Gaia** · 🚀 roster" in content(r)
 
 
 def test_availability_needs_a_signup_first(store: Any) -> None:
@@ -242,10 +252,13 @@ class FakeRest(h.Rest):
         return 200, {}
 
     def titles(self) -> list[str]:
-        return [
-            m["embeds"][0]["title"] if m.get("embeds") else "header"
-            for _, m in sorted(self.messages.items(), key=lambda kv: int(kv[0]))
-        ]
+        out = []
+        for _, m in sorted(self.messages.items(), key=lambda kv: int(kv[0])):
+            title = m["embeds"][0]["title"] if m.get("embeds") else m.get("content", "").split("\n")[0]
+            out.append(
+                "header" if "WHITE STAR COMMAND" in title else title.removeprefix("## ").removeprefix("🪐 ")
+            )
+        return out
 
 
 def test_channel_boards_in_order_and_kept_current(store: Any, redstar_events: list[dict[str, Any]]) -> None:
@@ -296,6 +309,73 @@ def test_boards_fall_back_to_text_without_embed_permission(store: Any) -> None:
     h.sync_boards(store, rest, CHANNEL, h.now_utc())
     boards = [m for m in rest.messages.values() if "Roster" in m.get("content", "")]
     assert len(boards) == 3 and all("embeds" not in m for m in boards)
-    assert "**⚔️ Kronos: signups for the next White Star**" in boards[0]["content"]
+    assert "**⚔️ KRONOS**" in boards[0]["content"]
     assert "Roster 1/10" in boards[0]["content"] and len(boards[0]["content"]) <= 2000
     assert boards[0]["components"]  # the buttons are still there
+
+
+def test_board_shows_every_place(store: Any) -> None:
+    act(store, f"ws:pw:{TITANS}", values=["1"])
+    act(store, f"ws:pa:{TITANS}", values=["7"])
+    board = h.board_for(store, h.corp_cfg(TITANS), h.now_utc())  # type: ignore[arg-type]
+    kronos = board["embeds"][0]["fields"][0]["value"]  # type: ignore[index]
+    assert "1️⃣ user01 `▰▰▰▰▰▰▰▱▱▱`" in kronos and "🔟 ▫️ *open*" in kronos and "🅑5 ▫️ *open*" in kronos
+    assert kronos.count("*open*") == ws.ROSTER_SIZE + ws.BENCH_SIZE - 1
+    assert len(kronos) <= 1024
+
+
+def test_availability_levels_each_have_a_description(store: Any) -> None:
+    act(store, f"ws:pw:{TITANS}", values=["1"])
+    r = act(store, f"ws:su:{TITANS}")
+    menu = r["data"]["components"][1]["components"][0]
+    assert [o["value"] for o in menu["options"]] == [str(n) for n in range(10, 0, -1)]
+    descriptions = [o["description"] for o in menu["options"]]
+    assert len(set(descriptions)) == 10 and all(descriptions)
+
+
+def test_done_closes_the_panel(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    dismissed: list[str] = []
+    monkeypatch.setattr(h, "dismiss_later", lambda i: dismissed.append(i["data"]["custom_id"]))
+    act(store, f"ws:pw:{TITANS}", values=["1"])
+    r = act(store, f"ws:dn:{TITANS}")
+    assert r["type"] == discord.UPDATE_MESSAGE and r["data"]["components"] == []
+    assert "all set" in content(r) and dismissed == [f"ws:dn:{TITANS}"]
+    assert len(signups(store)) == 1  # Done doesn't change the signup
+
+
+def test_unhide_button_for_hidden_corps(store: Any) -> None:
+    rest = FakeRest()
+    h.sync_boards(store, rest, CHANNEL, h.now_utc())
+    header = next(m for m in rest.messages.values() if "WHITE STAR COMMAND" in m["embeds"][0]["title"])
+    unhide = [
+        c["custom_id"]
+        for row in header["components"]
+        for c in row["components"]
+        if c["custom_id"].startswith("ws:uh")
+    ]
+    assert unhide == [f"ws:uh:{RAPTOR}"]
+    assert "Only officers" in content(act(store, f"ws:uh:{RAPTOR}"))
+    assert "visible again" in content(act(store, f"ws:uh:{RAPTOR}", "1", OFFICER_ROLE))
+    h.sync_boards(store, rest, CHANNEL, h.now_utc())
+    header = next(m for m in rest.messages.values() if "WHITE STAR COMMAND" in m["embeds"][0]["title"])
+    assert len(header["components"]) == 1  # no hidden corps left
+    assert rest.titles()[-1] == "Unknown corporation"  # Raptor's board is back, last
+
+
+def test_dismiss_deletes_the_panel(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(h.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        h.runtime, "http_request", lambda url, **kw: calls.append((kw["method"], url)) or (204, {}, b"")
+    )
+    assert h.tick({"dismiss": {"app_id": "1580750277252878538", "token": "fake-token"}}, None) == {
+        "dismissed": True
+    }
+    assert calls == [
+        (
+            "DELETE",
+            "https://discord.com/api/v10/webhooks/1580750277252878538/fake-token/messages/@original",
+        )
+    ]
+    h.tick({"dismiss": {"app_id": "x", "token": "../../evil"}}, None)
+    assert len(calls) == 1  # malformed ids are ignored
