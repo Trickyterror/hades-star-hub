@@ -13,7 +13,8 @@ Key design (PK / SK, plus two overloaded GSIs)::
   PLAYER#<playerId>         / PROFILE
         GSI1: CORP#<corpId> / PLAYER#<playerId>
         GSI2: PNAME#<nameKey> / PLAYER#<playerId>
-  PLAYER#<playerId>         / STATS#<label|ALL>    running sums for averages
+  PLAYER#<playerId>         / STATS#<label|ALL>    running sums for averages (ALL also keeps
+                                                   last_run_at, when their latest Red Star ended)
   WS#<objectKey>            / WS                   one White Star match
         GSI1: WSALL / <endedTs>#<objectKey>
   WSW#<whiteStarId>#<corpId> / WSW                 one corp's side of a channel White Star
@@ -364,6 +365,24 @@ class DynamoStore:
             self._tx(items)
         if run.get("ended_at") and not run.get("corp_counted"):
             self._count_corp_run(sid, run, label)
+        if run.get("ended_at"):
+            for p in contributors:  # idempotent: only ever moves the date forward
+                self.raise_last_run(p["player_id"], run["ended_at"])
+
+    def raise_last_run(self, player_id: str, ended_at: str) -> None:
+        """Record when the player last finished a Red Star (on their all-time totals)."""
+        try:
+            self.db.update_item(
+                **self._update(
+                    _key(f"PLAYER#{player_id}", "STATS#ALL"),
+                    "SET last_run_at = :t",
+                    _vals(t=ended_at),
+                    cond="attribute_not_exists(last_run_at) OR last_run_at < :t",
+                )
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
 
     def _count_corp_run(self, sid: str, run: dict[str, Any], label: str) -> None:
         """Add a finished run to its corp's Red Star totals and, if it earned event points, to
@@ -908,9 +927,11 @@ class DynamoStore:
     def corp_members(self, corp_id: str) -> list[dict[str, Any]]:
         members = [_strip(p) for p in self._gsi("GSI1", f"CORP#{corp_id}", "PLAYER#")]
         totals = self._batch_get([_key(f"PLAYER#{p['player_id']}", "STATS#ALL") for p in members])
-        by_pid = {t["PK"][7:]: int(t.get("runs", 0)) for t in totals}
+        by_pid = {t["PK"][7:]: t for t in totals}
         for p in members:
-            p["total_runs"] = by_pid.get(p["player_id"], 0)
+            t = by_pid.get(p["player_id"], {})
+            p["total_runs"] = int(t.get("runs", 0))
+            p["last_run_at"] = t.get("last_run_at")
         return sorted(members, key=lambda p: (-p["total_runs"], name_key(p["name"])))
 
     def _batch_get(self, keys: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:

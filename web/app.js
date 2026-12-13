@@ -41,6 +41,48 @@ function table(headers, rows, empty) {
       h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c)))))));
 }
 
+// A table whose columns sort when their header is clicked (again to reverse).
+// cols: [{ label, cell(item) -> node, sort?(item) -> number|string|null, desc?: start high-to-low }]
+// Empty values always go last. The chosen order is kept per table id while the page is open.
+const sortStates = {};
+function sortableTable(id, cols, items, empty, initial) {
+  if (!items.length) return h("p", { class: "muted" }, empty);
+  let state = sortStates[id] || initial || { col: null, dir: 1 };
+  const tbody = h("tbody", {});
+  const heads = cols.map((c, i) => {
+    if (!c.sort) return { th: h("th", { scope: "col" }, c.label) };
+    const arrow = h("span", { class: "arrow", "aria-hidden": "true" });
+    const btn = h("button", { type: "button", class: "sort", title: `Sort by ${c.label}` }, c.label, arrow);
+    btn.addEventListener("click", () => {
+      state = { col: i, dir: state.col === i ? -state.dir : c.desc ? -1 : 1 };
+      sortStates[id] = state;
+      render();
+    });
+    return { th: h("th", { scope: "col" }, btn), arrow };
+  });
+  const compare = (x, y) => {
+    const ex = x === null || x === undefined || x === "";
+    const ey = y === null || y === undefined || y === "";
+    if (ex || ey) return ex === ey ? 0 : ex ? 1 : -1;  // empties last in either direction
+    const d = typeof x === "string" ? x.localeCompare(y, undefined, { sensitivity: "base", numeric: true }) : x - y;
+    return d * state.dir;
+  };
+  function render() {
+    const c = cols[state.col];
+    const rows = c && c.sort ? [...items].sort((a, b) => compare(c.sort(a), c.sort(b))) : items;
+    tbody.replaceChildren(...rows.map((it) => h("tr", {}, cols.map((col) => h("td", {}, col.cell(it))))));
+    heads.forEach((hd, i) => {
+      if (!hd.arrow) return;
+      const on = i === state.col;
+      hd.arrow.textContent = on ? (state.dir > 0 ? " ▲" : " ▼") : " ↕";
+      hd.th.setAttribute("aria-sort", on ? (state.dir > 0 ? "ascending" : "descending") : "none");
+      hd.th.classList.toggle("sorted", on);
+    });
+  }
+  render();
+  return h("div", { class: "table-wrap" }, h("table", { class: "sortable" }, h("thead", {}, h("tr", {}, heads.map((x) => x.th))), tbody));
+}
+
 function fmtRelative(iso) {
   if (!iso) return "–";
   const mins = Math.round((new Date(iso) - Date.now()) / 60000);
@@ -356,9 +398,14 @@ async function viewMembers(seasonSel, corpSel) {
         ? h("p", {}, `Player points for ${seasonText(season)} were recorded together with ${seasonText(later)}: `,
             h("a", { href: `#/members/${later.event}/${corp ? corp.corporation_id : "all"}` }, `see seasons ${later.players_from_season}–${later.season}`), ".")
         : h("p", { class: "muted" }, `${rows.length} players scored ${fmtNum(total)} points in ${label} (${season.players_from_season ? "through " : ""}${eventName(season)}).`),
-      table(["#", "Player", "Corporation", "Points", "Share", "Runs"],
-        rows.map(({ p, s }, i) => [i + 1, nameCell(p), s.corporation_name || "–", h("b", {}, fmtNum(s.points)), total ? `${(100 * s.points / total).toFixed(1)}%` : "–", fmtNum(s.runs)]),
-        "Nobody scored for this selection."),
+      sortableTable("members-season", [
+        { label: "#", cell: (r) => r.rank, sort: (r) => r.rank },
+        { label: "Player", cell: (r) => nameCell(r.p), sort: (r) => r.p.name },
+        { label: "Corporation", cell: (r) => r.s.corporation_name || "–", sort: (r) => r.s.corporation_name },
+        { label: "Points", cell: (r) => h("b", {}, fmtNum(r.s.points)), sort: (r) => r.s.points, desc: true },
+        { label: "Share", cell: (r) => (total ? `${(100 * r.s.points / total).toFixed(1)}%` : "–"), sort: (r) => r.s.points, desc: true },
+        { label: "Runs", cell: (r) => fmtNum(r.s.runs), sort: (r) => r.s.runs, desc: true },
+      ], rows.map((r, i) => ({ ...r, rank: i + 1 })), "Nobody scored for this selection."),
     ];
   } else {
     // Current members, with their totals across every season.
@@ -368,7 +415,8 @@ async function viewMembers(seasonSel, corpSel) {
       .map((p) => {
         const vals = Object.values(p.rse);
         const best = Object.entries(p.rse).sort((a, b) => b[1].points - a[1].points)[0];
-        return { p, total: vals.reduce((t, v) => t + v.points, 0), seasons: vals.length, best };
+        const w = p.white_stars;
+        return { p, total: vals.reduce((t, v) => t + v.points, 0), seasons: vals.length, best, ws: w ? w.win + w.loss + w.draw : 0 };
       })
       .sort((a, b) => b.total - a.total || (b.p.red_stars || 0) - (a.p.red_stars || 0));
     const bestCell = (best) => {
@@ -378,14 +426,25 @@ async function viewMembers(seasonSel, corpSel) {
       return [fmtNum(best[1].points), h("span", { class: "muted" }, ` (${tag})`)];
     };
     body = [
-      h("p", { class: "muted" }, `${rows.length} current members. Pick a season to see everyone who scored in it, including players who have since left.`),
-      table(["Player", "Corporation", "Red Stars", "White Stars W–L–D", "RSE points (all seasons)", "Seasons", "Best season",
-        ...recent.map((x) => `S${x.season || "?"}`)],
-        rows.map(({ p, total, seasons, best }) => [nameCell(p), p.corporation_name || "–", fmtNum(p.red_stars),
-          h("span", { title: p.white_stars ? `${winPct(p.white_stars)} won` : "" }, wldText(p.white_stars)),
-          h("b", {}, fmtNum(total)), fmtNum(seasons), bestCell(best),
-          ...recent.map((x) => (p.rse[x.event] ? fmtNum(p.rse[x.event].points) : "–"))]),
-        "No members found."),
+      h("p", { class: "muted" }, `${rows.length} current members. Click a column heading to sort by it. Pick a season to see everyone who scored in it, including players who have since left.`),
+      sortableTable("members-all", [
+        { label: "Player", cell: (r) => nameCell(r.p), sort: (r) => r.p.name },
+        { label: "Corporation", cell: (r) => r.p.corporation_name || "–", sort: (r) => r.p.corporation_name },
+        { label: "Red Stars", cell: (r) => fmtNum(r.p.red_stars), sort: (r) => r.p.red_stars, desc: true },
+        { label: "Last Red Star", cell: (r) => (r.p.last_red_star ? h("span", { title: fmtDate(r.p.last_red_star) }, fmtDay(r.p.last_red_star)) : "–"),
+          sort: (r) => r.p.last_red_star, desc: true },
+        { label: "White Stars", cell: (r) => fmtNum(r.ws), sort: (r) => r.ws || null, desc: true },
+        { label: "W–L–D", cell: (r) => h("span", { title: r.p.white_stars ? `${winPct(r.p.white_stars)} won` : "" }, wldText(r.p.white_stars)),
+          sort: (r) => (r.ws ? r.p.white_stars.win / r.ws : null), desc: true },
+        { label: "RSE points (all seasons)", cell: (r) => h("b", {}, fmtNum(r.total)), sort: (r) => r.total, desc: true },
+        { label: "Seasons", cell: (r) => fmtNum(r.seasons), sort: (r) => r.seasons, desc: true },
+        { label: "Best season", cell: (r) => bestCell(r.best), sort: (r) => (r.best ? r.best[1].points : null), desc: true },
+        ...recent.map((x) => ({
+          label: `S${x.season || "?"}`,
+          cell: (r) => (r.p.rse[x.event] ? fmtNum(r.p.rse[x.event].points) : "–"),
+          sort: (r) => (r.p.rse[x.event] ? r.p.rse[x.event].points : null), desc: true,
+        })),
+      ], rows, "No members found.", { col: 6, dir: -1 }),
     ];
   }
   return [

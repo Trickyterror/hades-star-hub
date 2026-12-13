@@ -192,6 +192,13 @@ def test_members_tab(
     by_name = {p["name"]: p for p in body["players"]}
     m = by_name["Menemyr"]
     assert m["member"] and m["red_stars"] == 2 and m["corporation_id"] == TITANS
+    ends = [
+        e["Timestamp"]
+        for e in redstar_events
+        if e["EventType"] == "RedStarEnded"
+        and any(p["PlayerID"] == MENEMYR for p in e["PlayersWhoContributed"])
+    ]
+    assert m["last_red_star"][:19] == max(ends)[:19]  # the latest of their finished Red Stars
     assert {ev: v["points"] for ev, v in m["rse"].items()} == {EVENT: 57162, "2025-03-29": 1234}
     old = by_name["Old Timer"]
     assert not old["member"] and old["player_id"] is None and old["rse"]["2025-03-29"]["points"] == 99
