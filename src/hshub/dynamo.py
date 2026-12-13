@@ -25,6 +25,9 @@ Key design (PK / SK, plus two overloaded GSIs)::
   DLINK#<discordUserId>     / LINK#<playerId>      a member's link to one game account (private)
         GSI1: DLINKS / <discordUserId>#<playerId> (approved links only)
         GSI2: DLINKP#<playerId> / <discordUserId> (approved links only)
+  WSSLOT#<corpId>#<1|2>     / STATE                a White Star slot: next/running cycle, hidden
+  WSSU#<corpId>#<slot>#<cycle> / U#<discordUserId>  one member's signup for one cycle (private)
+  WSBOARD#<channelId>       / STATE                our messages in the signup channel
   PLAYER#<playerId>         / WSREC                the player's White Star win/loss/draw counters
   PLAYER#<playerId>         / WSP#<sortKey>        one White Star the player played in
   CORP#<corpId>             / RSSTATS              Red Star counters: runs, dark, n_<label>,
@@ -43,6 +46,7 @@ condition expressions, so retries and replays never double count.
 
 from __future__ import annotations
 
+import json
 import random
 import time
 from datetime import UTC, datetime
@@ -787,6 +791,82 @@ class DynamoStore:
                 },
                 *self._ws_player_ops({**m, "source": "import"}, known),
             ]
+        )
+
+    def ws_slot(self, corp_id: str, slot: int) -> dict[str, Any] | None:
+        res = self.db.get_item(
+            TableName=self.table, Key=_key(f"WSSLOT#{corp_id}#{slot}", "STATE"), ConsistentRead=True
+        )
+        if "Item" not in res:
+            return None
+        st = _strip(_plain(res["Item"]))
+        return {
+            **st,
+            "slot": int(st["slot"]),
+            "cycle": int(st["cycle"]),
+            "version": int(st.get("version", 0)),
+            "running_cycle": int(st["running_cycle"]) if st.get("running_cycle") is not None else None,
+        }
+
+    def ws_save_slot(self, state: dict[str, Any]) -> bool:
+        item = {k: v for k, v in state.items() if v is not None} | {"version": state["version"] + 1}
+        try:
+            self.db.put_item(
+                TableName=self.table,
+                Item={
+                    **_key(f"WSSLOT#{state['corp_id']}#{state['slot']}", "STATE"),
+                    **{k: _av(v) for k, v in item.items()},
+                },
+                ConditionExpression="attribute_not_exists(PK) OR version = :v",
+                ExpressionAttributeValues=_vals(v=state["version"]),
+            )
+            return True
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+
+    def ws_signups(self, corp_id: str, slot: int, cycle: int) -> list[dict[str, Any]]:
+        rows = self._query(
+            KeyConditionExpression="PK = :pk",
+            ExpressionAttributeValues=_vals(pk=f"WSSU#{corp_id}#{slot}#{cycle}"),
+            ConsistentRead=True,
+        )
+        out = []
+        for r in rows:
+            r = _strip(r)
+            r["availability"] = int(r["availability"]) if r.get("availability") is not None else None
+            r["lead"] = bool(r.get("lead"))
+            out.append(r)
+        return out
+
+    def ws_put_signup(self, corp_id: str, slot: int, cycle: int, row: dict[str, Any]) -> None:
+        self.db.put_item(
+            TableName=self.table,
+            Item={
+                **_key(f"WSSU#{corp_id}#{slot}#{cycle}", f"U#{row['discord_id']}"),
+                **{k: _av(v) for k, v in row.items() if v is not None},
+            },
+        )
+
+    def ws_delete_signup(self, corp_id: str, slot: int, cycle: int, discord_id: str) -> bool:
+        res = self.db.delete_item(
+            TableName=self.table,
+            Key=_key(f"WSSU#{corp_id}#{slot}#{cycle}", f"U#{discord_id}"),
+            ReturnValues="ALL_OLD",
+        )
+        return "Attributes" in res
+
+    def ws_boards(self, channel_id: str) -> dict[str, Any] | None:
+        res = self.db.get_item(
+            TableName=self.table, Key=_key(f"WSBOARD#{channel_id}", "STATE"), ConsistentRead=True
+        )
+        return json.loads(_plain(res["Item"])["state"]) if "Item" in res else None
+
+    def ws_save_boards(self, channel_id: str, state: dict[str, Any]) -> None:
+        self.db.put_item(
+            TableName=self.table,
+            Item={**_key(f"WSBOARD#{channel_id}", "STATE"), "state": _av(json.dumps(state))},
         )
 
     def _link_key(self, discord_id: str, player_id: str) -> dict[str, Any]:

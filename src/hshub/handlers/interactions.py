@@ -11,6 +11,7 @@ from typing import Any
 from .. import discord, runtime
 from ..models import HEX64
 from ..store import name_key
+from . import ws_signups
 from .api import active_white_stars_for, featured_ids
 
 MAX_BODY = 64 * 1024
@@ -41,8 +42,12 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
     try:
         if kind == discord.AUTOCOMPLETE:
             return runtime.respond(200, suggest_players(store, interaction))
+        custom_id = str(interaction.get("data", {}).get("custom_id", ""))
+        if kind in (discord.MESSAGE_COMPONENT, ws_signups.MODAL_SUBMIT) and custom_id.startswith("ws:"):
+            runtime.log_event("ws", action=custom_id[:5])
+            return runtime.respond(200, ws_signups.handle(store, interaction))
         if kind == discord.MESSAGE_COMPONENT:
-            runtime.log_event("button", custom_id=str(interaction.get("data", {}).get("custom_id", ""))[:8])
+            runtime.log_event("button", custom_id=custom_id[:8])
             return runtime.respond(200, press_link_button(store, interaction))
         if kind != discord.APPLICATION_COMMAND:
             return runtime.respond(400)
