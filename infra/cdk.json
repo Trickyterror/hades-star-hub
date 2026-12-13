@@ -29,7 +29,10 @@
       "logRetentionDays": 30,
       "discordGuildId": "1215955043170258954",
       "linkApprovalChannelId": "1218971925045575842",
-      "officerRoleIds": []
+      "officerRoleIds": [
+        "1218939152565800993",
+        "1448473352527151295"
+      ]
     },
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
     "@aws-cdk/core:checkSecretUsage": true,
