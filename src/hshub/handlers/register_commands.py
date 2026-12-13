@@ -67,11 +67,55 @@ def diagnose(app_id: str, token: str) -> dict[str, Any]:
     }
 
 
+def diagnose_server(guild_id: str, channel_id: str, token: str) -> dict[str, Any]:
+    """The server's roles (id and name) and whether the bot can view and post in a channel.
+    Invoke with {"diagnose": true, "guild_id": "...", "channel_id": "..."}."""
+    if not (guild_id.isdigit() and channel_id.isdigit()):
+        return {"error": "guild_id and channel_id must be numeric"}
+    roles = _get(f"/guilds/{guild_id}/roles", token)
+    me = _get("/users/@me", token)
+    member = _get(f"/guilds/{guild_id}/members/{me.get('id')}", token) if "id" in me else me
+    channel = _get(f"/channels/{channel_id}", token)
+    out: dict[str, Any] = {
+        "roles": [{"id": r["id"], "name": r["name"]} for r in roles] if isinstance(roles, list) else roles,
+        "channel": {k: channel.get(k) for k in ("id", "name", "guild_id")} if "id" in channel else channel,
+    }
+    if isinstance(roles, list) and "roles" in member and "id" in channel:
+        by_id = {r["id"]: int(r["permissions"]) for r in roles}
+        perms = by_id.get(guild_id, 0)
+        for rid in member["roles"]:
+            perms |= by_id.get(rid, 0)
+        if not perms & (1 << 3):  # administrator overrides every channel setting
+            ow = {o["id"]: o for o in channel.get("permission_overwrites", [])}
+
+            def apply(allow: int, deny: int) -> None:
+                nonlocal perms
+                perms = (perms & ~deny) | allow
+
+            if guild_id in ow:
+                apply(int(ow[guild_id]["allow"]), int(ow[guild_id]["deny"]))
+            allow = deny = 0
+            for rid in member["roles"]:
+                if rid in ow:
+                    allow |= int(ow[rid]["allow"])
+                    deny |= int(ow[rid]["deny"])
+            apply(allow, deny)
+            if me["id"] in ow:
+                apply(int(ow[me["id"]]["allow"]), int(ow[me["id"]]["deny"]))
+        out["bot_can"] = {
+            "view": bool(perms & ((1 << 10) | (1 << 3))),
+            "send": bool(perms & ((1 << 11) | (1 << 3))),
+        }
+    return out
+
+
 def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
     if event.get("diagnose"):
         token = runtime.secret("BOT_TOKEN_SECRET_ARN")
         if token is None:
             return {"error": "bot token not set"}
+        if event.get("guild_id"):
+            return diagnose_server(str(event["guild_id"]), str(event.get("channel_id", "")), token)
         return diagnose(runtime.env("DISCORD_APP_ID"), token)
     if event.get("RequestType") == "Delete":
         return {"PhysicalResourceId": event.get("PhysicalResourceId", "discord-commands")}

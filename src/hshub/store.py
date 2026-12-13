@@ -124,6 +124,33 @@ class Store(Protocol):
     def white_star_sides(self, white_star_id: str) -> list[str]:
         """The tracked corps that have a channel record of this White Star."""
 
+    # --- Discord account <-> in-game player links (kept private: never shown on the website)
+    def get_link(self, discord_id: str) -> dict[str, Any] | None:
+        """The member's link: status 'pending' (waiting for an officer) or 'approved'."""
+
+    def request_link(
+        self, discord_id: str, discord_name: str, player_id: str, player_name: str, now: str
+    ) -> None:
+        """Ask to link (replacing any earlier request or link of this member)."""
+
+    def decide_link(self, discord_id: str, player_id: str, approve: bool, officer_id: str, now: str) -> str:
+        """Approve or reject a pending request for exactly this player. Returns 'approved',
+        'rejected', 'stale' (no such pending request) or 'taken' (someone else has the player)."""
+
+    def set_link(
+        self, discord_id: str, discord_name: str, player_id: str, player_name: str, officer_id: str, now: str
+    ) -> str:
+        """An officer links a member directly: 'approved' or 'taken'."""
+
+    def unlink(self, discord_id: str) -> bool:
+        """Remove the member's link or request. False if they had none."""
+
+    def player_link_holder(self, player_id: str) -> str | None:
+        """The Discord id with an approved link to this player, if any."""
+
+    def linked_player_ids(self) -> set[str]:
+        """Every player with an approved link."""
+
     def player_white_stars(self, player_id: str) -> dict[str, Any]:
         """A player's White Star record (win/loss/draw) and their matches, newest first."""
 
@@ -446,6 +473,7 @@ class MemoryStore:
         self.rs_ranks: dict[tuple[str, str], dict[str, Any]] = {}
         self.ws_records: dict[str, dict[str, int]] = {}
         self.last_run: dict[str, str] = {}
+        self.links: dict[str, dict[str, Any]] = {}
         self.ws_history: dict[tuple[str, str], dict[str, Any]] = {}
 
     # -- writes ---------------------------------------------------------------
@@ -647,6 +675,57 @@ class MemoryStore:
         known = [p["player_id"] for p in m.get("players", []) if p.get("player_id")]
         self._count_ws_players({**m, "source": "import"}, known)
         return True
+
+    def get_link(self, discord_id: str) -> dict[str, Any] | None:
+        link = self.links.get(discord_id)
+        return dict(link) if link else None
+
+    def request_link(
+        self, discord_id: str, discord_name: str, player_id: str, player_name: str, now: str
+    ) -> None:
+        self.links[discord_id] = {
+            "discord_id": discord_id,
+            "discord_name": discord_name,
+            "player_id": player_id,
+            "player_name": player_name,
+            "status": "pending",
+            "requested_at": now,
+        }
+
+    def decide_link(self, discord_id: str, player_id: str, approve: bool, officer_id: str, now: str) -> str:
+        link = self.links.get(discord_id)
+        if not link or link["status"] != "pending" or link["player_id"] != player_id:
+            return "stale"
+        if not approve:
+            del self.links[discord_id]
+            return "rejected"
+        holder = self.player_link_holder(player_id)
+        if holder and holder != discord_id:
+            return "taken"
+        link.update(status="approved", decided_by=officer_id, decided_at=now)
+        return "approved"
+
+    def set_link(
+        self, discord_id: str, discord_name: str, player_id: str, player_name: str, officer_id: str, now: str
+    ) -> str:
+        holder = self.player_link_holder(player_id)
+        if holder and holder != discord_id:
+            return "taken"
+        self.request_link(discord_id, discord_name, player_id, player_name, now)
+        self.links[discord_id].update(status="approved", decided_by=officer_id, decided_at=now)
+        return "approved"
+
+    def unlink(self, discord_id: str) -> bool:
+        return self.links.pop(discord_id, None) is not None
+
+    def player_link_holder(self, player_id: str) -> str | None:
+        return next(
+            (d for d, v in self.links.items() if v["player_id"] == player_id and v["status"] == "approved"),
+            None,
+        )
+
+    def linked_player_ids(self) -> set[str]:
+        return {v["player_id"] for v in self.links.values() if v["status"] == "approved"}
 
     def white_star_sides(self, white_star_id: str) -> list[str]:
         return sorted(

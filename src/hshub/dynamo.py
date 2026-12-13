@@ -22,6 +22,9 @@ Key design (PK / SK, plus two overloaded GSIs)::
         GSI1: CORPWSW#<corpId> / <startOrEndTs>#<whiteStarId>
   CORP#<corpId>             / WSWSTATS             channel White Star win/loss/draw/xp counters
   WSW#sheet-…#<corpId>      / WSW                  a White Star imported from a tracking sheet
+  DLINK#<discordUserId>     / LINK                 a member's Discord <-> player link (private)
+        GSI1: DLINKS / <discordUserId>            (approved links only)
+        GSI2: DLINKP#<playerId> / <discordUserId> (approved links only)
   PLAYER#<playerId>         / WSREC                the player's White Star win/loss/draw counters
   PLAYER#<playerId>         / WSP#<sortKey>        one White Star the player played in
   CORP#<corpId>             / RSSTATS              Red Star counters: runs, dark, n_<label>,
@@ -784,6 +787,100 @@ class DynamoStore:
                 *self._ws_player_ops({**m, "source": "import"}, known),
             ]
         )
+
+    def get_link(self, discord_id: str) -> dict[str, Any] | None:
+        res = self.db.get_item(
+            TableName=self.table, Key=_key(f"DLINK#{discord_id}", "LINK"), ConsistentRead=True
+        )
+        return _strip(_plain(res["Item"])) if "Item" in res else None
+
+    def request_link(
+        self, discord_id: str, discord_name: str, player_id: str, player_name: str, now: str
+    ) -> None:
+        self.db.put_item(
+            TableName=self.table,
+            Item={
+                **_key(f"DLINK#{discord_id}", "LINK"),
+                **{
+                    k: _av(v)
+                    for k, v in {
+                        "discord_id": discord_id,
+                        "discord_name": discord_name,
+                        "player_id": player_id,
+                        "player_name": player_name,
+                        "status": "pending",
+                        "requested_at": now,
+                    }.items()
+                },
+            },
+        )
+
+    def _approve_expr(
+        self, discord_id: str, player_id: str, officer_id: str, now: str
+    ) -> tuple[str, dict[str, Any]]:
+        return (
+            "SET #s = :ok, decided_by = :o, decided_at = :now, "
+            "GSI1PK = :g1, GSI1SK = :d, GSI2PK = :g2, GSI2SK = :d",
+            _vals(ok="approved", o=officer_id, now=now, g1="DLINKS", d=discord_id, g2=f"DLINKP#{player_id}"),
+        )
+
+    def decide_link(self, discord_id: str, player_id: str, approve: bool, officer_id: str, now: str) -> str:
+        key = _key(f"DLINK#{discord_id}", "LINK")
+        pending = "#s = :pending AND player_id = :pid"
+        try:
+            if not approve:
+                self.db.delete_item(
+                    TableName=self.table,
+                    Key=key,
+                    ConditionExpression=pending,
+                    ExpressionAttributeNames={"#s": "status"},
+                    ExpressionAttributeValues=_vals(pending="pending", pid=player_id),
+                )
+                return "rejected"
+            holder = self.player_link_holder(player_id)
+            if holder and holder != discord_id:
+                return "taken"
+            expr, vals = self._approve_expr(discord_id, player_id, officer_id, now)
+            self.db.update_item(
+                **self._update(
+                    key,
+                    expr,
+                    {**vals, **_vals(pending="pending", pid=player_id)},
+                    cond=pending,
+                    names={"#s": "status"},
+                )
+            )
+            return "approved"
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return "stale"
+            raise
+
+    def set_link(
+        self, discord_id: str, discord_name: str, player_id: str, player_name: str, officer_id: str, now: str
+    ) -> str:
+        holder = self.player_link_holder(player_id)
+        if holder and holder != discord_id:
+            return "taken"
+        self.request_link(discord_id, discord_name, player_id, player_name, now)
+        expr, vals = self._approve_expr(discord_id, player_id, officer_id, now)
+        self.db.update_item(
+            **self._update(_key(f"DLINK#{discord_id}", "LINK"), expr, vals, names={"#s": "status"})
+        )
+        return "approved"
+
+    def unlink(self, discord_id: str) -> bool:
+        res = self.db.delete_item(
+            TableName=self.table, Key=_key(f"DLINK#{discord_id}", "LINK"), ReturnValues="ALL_OLD"
+        )
+        return "Attributes" in res
+
+    def player_link_holder(self, player_id: str) -> str | None:
+        rows = self._gsi("GSI2", f"DLINKP#{player_id}")
+        return rows[0]["discord_id"] if rows else None
+
+    def linked_player_ids(self) -> set[str]:
+        return {r["player_id"] for r in self._gsi("GSI1", "DLINKS")}
 
     def white_star_sides(self, white_star_id: str) -> list[str]:
         cids = [c["corporation_id"] for c in self.list_corps()]  # tracked corps only: a handful

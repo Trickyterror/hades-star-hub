@@ -12,8 +12,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from .models import star_label
 
 MAX_SKEW_S = 300
-PING, APPLICATION_COMMAND = 1, 2
-PONG, CHANNEL_MESSAGE = 1, 4
+PING, APPLICATION_COMMAND, MESSAGE_COMPONENT, AUTOCOMPLETE = 1, 2, 3, 4
+PONG, CHANNEL_MESSAGE, UPDATE_MESSAGE, AUTOCOMPLETE_RESULT = 1, 4, 7, 8
+BUTTON, ACTION_ROW, SUCCESS, DANGER = 2, 1, 3, 4
 EPHEMERAL = 1 << 6
 NO_MENTIONS: dict[str, list[str]] = {"parse": []}
 
@@ -48,6 +49,42 @@ COMMANDS: list[dict[str, Any]] = [
         ],
     },
     {"name": "site", "description": "Link to the stats website"},
+    {
+        "name": "link",
+        "description": "Link your Discord account to your in-game player (an officer approves it)",
+        "contexts": [0],  # servers only: approval needs the server's officer roles
+        "options": [
+            {
+                "type": 3,
+                "name": "player",
+                "description": "Your in-game name (pick from the list)",
+                "required": True,
+                "autocomplete": True,
+                "max_length": 100,
+            },
+            {
+                "type": 6,
+                "name": "member",
+                "description": "Officers: link this member directly",
+                "required": False,
+            },
+        ],
+    },
+    {
+        "name": "unlink",
+        "description": "Remove your Discord-to-player link (officers can unlink a member)",
+        "contexts": [0],
+        "options": [
+            {"type": 6, "name": "member", "description": "Officers: unlink this member", "required": False},
+        ],
+    },
+    {"name": "me", "description": "Your own Red Star stats (after /link)", "contexts": [0]},
+    {
+        "name": "stats",
+        "description": "Red Star stats for a server member who has linked their player",
+        "contexts": [0],
+        "options": [{"type": 6, "name": "member", "description": "The member", "required": True}],
+    },
 ]
 
 
@@ -86,6 +123,70 @@ def message(content: str, ephemeral: bool = False) -> dict[str, Any]:
     if ephemeral:
         data["flags"] = EPHEMERAL
     return {"type": CHANNEL_MESSAGE, "data": data}
+
+
+def autocomplete(choices: list[tuple[str, str]]) -> dict[str, Any]:
+    """Up to 25 (label, value) suggestions for an autocomplete option."""
+    return {
+        "type": AUTOCOMPLETE_RESULT,
+        "data": {"choices": [{"name": n[:100], "value": v[:100]} for n, v in choices[:25]]},
+    }
+
+
+def update(content: str) -> dict[str, Any]:
+    """Replace the message a button was pressed on, removing its buttons."""
+    return {
+        "type": UPDATE_MESSAGE,
+        "data": {"content": content[:2000], "components": [], "allowed_mentions": NO_MENTIONS},
+    }
+
+
+def link_request_message(
+    discord_id: str, discord_name: str, player: dict[str, Any], corp_name: str | None, site_url: str
+) -> dict[str, Any]:
+    """The officers' approval message, with Approve and Reject buttons. Mentions render as
+    names but ping nobody (allowed_mentions is empty)."""
+    pid = player["player_id"]
+    lines = [
+        f"🔗 **Link request** from <@{discord_id}> ({esc(discord_name)})",
+        f"In-game player: **{esc(player['name'])}**"
+        + (f" · {esc(corp_name)}" if corp_name else "")
+        + f" · {player.get('total_runs', 0):,} Red Stars tracked",
+    ]
+    if site_url:
+        lines.append(f"<{site_url}/#/player/{pid}>")
+    return {
+        "content": "\n".join(lines)[:2000],
+        "allowed_mentions": NO_MENTIONS,
+        "components": [
+            {
+                "type": ACTION_ROW,
+                "components": [
+                    {
+                        "type": BUTTON,
+                        "style": SUCCESS,
+                        "label": "Approve",
+                        "custom_id": f"lk:a:{discord_id}:{pid}",
+                    },
+                    {
+                        "type": BUTTON,
+                        "style": DANGER,
+                        "label": "Reject",
+                        "custom_id": f"lk:r:{discord_id}:{pid}",
+                    },
+                ],
+            }
+        ],
+    }
+
+
+_LINK_BUTTON = re.compile(r"^lk:([ar]):(\d{5,25}):([0-9a-f]{64})$")
+
+
+def parse_link_button(custom_id: str) -> tuple[str, str, str] | None:
+    """(action 'a'|'r', discord user id, player id) from an approval button, or None."""
+    m = _LINK_BUTTON.match(custom_id or "")
+    return (m.group(1), m.group(2), m.group(3)) if m else None
 
 
 def options(interaction: dict[str, Any]) -> dict[str, Any]:

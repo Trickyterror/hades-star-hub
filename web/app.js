@@ -430,6 +430,8 @@ async function viewMembers(seasonSel, corpSel) {
       sortableTable("members-all", [
         { label: "Player", cell: (r) => nameCell(r.p), sort: (r) => r.p.name },
         { label: "Corporation", cell: (r) => r.p.corporation_name || "–", sort: (r) => r.p.corporation_name },
+        { label: "Discord", cell: (r) => (r.p.discord_linked ? h("span", { title: "Linked with /link", "aria-label": "Linked" }, "✓") : ""),
+          sort: (r) => (r.p.discord_linked ? 1 : null), desc: true },
         { label: "Red Stars", cell: (r) => fmtNum(r.p.red_stars), sort: (r) => r.p.red_stars, desc: true },
         { label: "Last Red Star", cell: (r) => (r.p.last_red_star ? h("span", { title: fmtDate(r.p.last_red_star) }, fmtDay(r.p.last_red_star)) : "–"),
           sort: (r) => r.p.last_red_star, desc: true },
@@ -444,7 +446,7 @@ async function viewMembers(seasonSel, corpSel) {
           cell: (r) => (r.p.rse[x.event] ? fmtNum(r.p.rse[x.event].points) : "–"),
           sort: (r) => (r.p.rse[x.event] ? r.p.rse[x.event].points : null), desc: true,
         })),
-      ], rows, "No members found.", { col: 6, dir: -1 }),
+      ], rows, "No members found.", { col: 7, dir: -1 }),
     ];
   }
   return [

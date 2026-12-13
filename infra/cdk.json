@@ -1,6 +1,10 @@
 {
   "app": "python3 app.py",
-  "watch": { "include": ["**"] },
+  "watch": {
+    "include": [
+      "**"
+    ]
+  },
   "context": {
     "hshub": {
       "region": "us-east-2",
@@ -18,13 +22,20 @@
         "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f",
         "5964326e22b48ad60773cb2b0c3bc3650edca9d8e23962ec4ac9981c052d2b7b"
       ],
-      "redStarChannelIds": ["1358904544725176361"],
+      "redStarChannelIds": [
+        "1358904544725176361"
+      ],
       "whitestarLivePollMinutes": 10,
-      "logRetentionDays": 30
+      "logRetentionDays": 30,
+      "discordGuildId": "1215955043170258954",
+      "linkApprovalChannelId": "1218971925045575842",
+      "officerRoleIds": []
     },
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
     "@aws-cdk/core:checkSecretUsage": true,
-    "@aws-cdk/core:target-partitions": ["aws"],
+    "@aws-cdk/core:target-partitions": [
+      "aws"
+    ],
     "@aws-cdk/aws-iam:minimizePolicies": true,
     "@aws-cdk/aws-s3:createDefaultLoggingPolicy": true,
     "@aws-cdk/aws-s3:serverAccessLogsUseBucketPolicy": true,
