@@ -13,6 +13,7 @@ Idempotency rules (shared by both implementations):
 
 from __future__ import annotations
 
+import json
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -159,6 +160,25 @@ class Store(Protocol):
 
     def linked_player_ids(self) -> set[str]:
         """Every player with an approved link."""
+
+    # --- White Star signups (Discord channel): slot states, signups and board messages
+    def ws_slot(self, corp_id: str, slot: int) -> dict[str, Any] | None:
+        """A corp's White Star slot: next cycle and start, running cycle, hidden, version."""
+
+    def ws_save_slot(self, state: dict[str, Any]) -> bool:
+        """Save if nobody saved since it was read (state['version'] is the version read)."""
+
+    def ws_signups(self, corp_id: str, slot: int, cycle: int) -> list[dict[str, Any]]:
+        """Signups for one cycle of a slot."""
+
+    def ws_put_signup(self, corp_id: str, slot: int, cycle: int, row: dict[str, Any]) -> None: ...
+
+    def ws_delete_signup(self, corp_id: str, slot: int, cycle: int, discord_id: str) -> bool: ...
+
+    def ws_boards(self, channel_id: str) -> dict[str, Any] | None:
+        """Which messages in the signup channel are ours: header and one board per corp."""
+
+    def ws_save_boards(self, channel_id: str, state: dict[str, Any]) -> None: ...
 
     def player_white_stars(self, player_id: str) -> dict[str, Any]:
         """A player's White Star record (win/loss/draw) and their matches, newest first."""
@@ -490,6 +510,9 @@ class MemoryStore:
         self.ws_records: dict[str, dict[str, int]] = {}
         self.last_run: dict[str, str] = {}
         self.links: dict[tuple[str, str], dict[str, Any]] = {}
+        self.ws_slots: dict[tuple[str, int], dict[str, Any]] = {}
+        self.ws_rows: dict[tuple[str, int, int, str], dict[str, Any]] = {}
+        self.ws_board_state: dict[str, dict[str, Any]] = {}
         self.ws_history: dict[tuple[str, str], dict[str, Any]] = {}
 
     # -- writes ---------------------------------------------------------------
@@ -691,6 +714,33 @@ class MemoryStore:
         known = [p["player_id"] for p in m.get("players", []) if p.get("player_id")]
         self._count_ws_players({**m, "source": "import"}, known)
         return True
+
+    def ws_slot(self, corp_id: str, slot: int) -> dict[str, Any] | None:
+        st = self.ws_slots.get((corp_id, slot))
+        return dict(st) if st else None
+
+    def ws_save_slot(self, state: dict[str, Any]) -> bool:
+        key = (state["corp_id"], state["slot"])
+        if self.ws_slots.get(key, {}).get("version", 0) != state["version"]:
+            return False
+        self.ws_slots[key] = {**state, "version": state["version"] + 1}
+        return True
+
+    def ws_signups(self, corp_id: str, slot: int, cycle: int) -> list[dict[str, Any]]:
+        return [dict(v) for (c, s, cy, _), v in self.ws_rows.items() if (c, s, cy) == (corp_id, slot, cycle)]
+
+    def ws_put_signup(self, corp_id: str, slot: int, cycle: int, row: dict[str, Any]) -> None:
+        self.ws_rows[(corp_id, slot, cycle, row["discord_id"])] = dict(row)
+
+    def ws_delete_signup(self, corp_id: str, slot: int, cycle: int, discord_id: str) -> bool:
+        return self.ws_rows.pop((corp_id, slot, cycle, discord_id), None) is not None
+
+    def ws_boards(self, channel_id: str) -> dict[str, Any] | None:
+        b = self.ws_board_state.get(channel_id)
+        return json.loads(json.dumps(b)) if b else None
+
+    def ws_save_boards(self, channel_id: str, state: dict[str, Any]) -> None:
+        self.ws_board_state[channel_id] = json.loads(json.dumps(state))
 
     def player_links(self, discord_id: str) -> list[dict[str, Any]]:
         return sort_links([dict(v) for (d, _), v in self.links.items() if d == discord_id])

@@ -32,7 +32,50 @@
       "officerRoleIds": [
         "1218939152565800993",
         "1448473352527151295"
-      ]
+      ],
+      "wsSignupChannelId": "1581715297914716240",
+      "wsOfficerRoleIds": [
+        "1218939152565800993",
+        "1448473352527151295",
+        "1299379273442000926",
+        "1348022778422366378"
+      ],
+      "wsCorps": [
+        {
+          "id": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+          "slots": [
+            "Kronos",
+            "Gaia"
+          ]
+        },
+        {
+          "id": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+          "slots": [
+            "WS1",
+            "WS2"
+          ]
+        },
+        {
+          "id": "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f",
+          "slots": [
+            "WS1",
+            "WS2"
+          ]
+        },
+        {
+          "id": "5964326e22b48ad60773cb2b0c3bc3650edca9d8e23962ec4ac9981c052d2b7b",
+          "slots": [
+            "WS1",
+            "WS2"
+          ],
+          "hidden": [
+            true,
+            true
+          ]
+        }
+      ],
+      "wsUtcOffset": "-07:00",
+      "wsTimezoneLabel": "Arizona time"
     },
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
     "@aws-cdk/core:checkSecretUsage": true,

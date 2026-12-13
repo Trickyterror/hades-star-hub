@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -114,6 +115,11 @@ class Config:
     discord_guild_id: str = ""  # the corp's server: /link and its approvals work only there
     link_approval_channel_id: str = ""  # where officers approve /link requests
     officer_role_ids: tuple[str, ...] = ()  # roles allowed to approve links and link others
+    ws_signup_channel_id: str = ""  # White Star signup boards live here
+    ws_officer_role_ids: tuple[str, ...] = ()  # roles that manage signups (server admins can too)
+    ws_corps_json: str = "[]"  # corps with signups, in board order: id, slot names, hidden at first
+    ws_utc_offset: str = "-07:00"  # the clock officers type start dates in
+    ws_tz_label: str = "Arizona time"
 
 
 RED_STAR_SOURCES = ("discord-channel", "webhook-relay")
@@ -138,8 +144,27 @@ def load_config(scope: Construct) -> Config:
         discord_guild_id=str(c.get("discordGuildId", "")),
         link_approval_channel_id=str(c.get("linkApprovalChannelId", "")),
         officer_role_ids=tuple(str(x) for x in c.get("officerRoleIds", [])),
+        ws_signup_channel_id=str(c.get("wsSignupChannelId", "")),
+        ws_officer_role_ids=tuple(str(x) for x in c.get("wsOfficerRoleIds", [])),
+        ws_corps_json=json.dumps(c.get("wsCorps", []), separators=(",", ":"), ensure_ascii=False),
+        ws_utc_offset=str(c.get("wsUtcOffset", "-07:00")),
+        ws_tz_label=str(c.get("wsTimezoneLabel", "Arizona time")),
     )
-    snowflakes = (cfg.discord_guild_id, cfg.link_approval_channel_id, *cfg.officer_role_ids)
+    snowflakes = (
+        cfg.discord_guild_id,
+        cfg.link_approval_channel_id,
+        *cfg.officer_role_ids,
+        cfg.ws_signup_channel_id,
+        *cfg.ws_officer_role_ids,
+    )
+    if not re.fullmatch(r"[+-]\d{2}:\d{2}", cfg.ws_utc_offset):
+        raise ValueError("wsUtcOffset must look like -07:00")
+    for corp in json.loads(cfg.ws_corps_json):
+        if (
+            not re.fullmatch(r"[0-9a-f]{64}", str(corp.get("id", "")))
+            or len(corp.get("slots", ["", ""])) != 2
+        ):
+            raise ValueError("each wsCorps entry needs a 64-hex id and two slot names")
     if not all(x == "" or x.isdigit() for x in snowflakes):
         raise ValueError(
             "discordGuildId, linkApprovalChannelId and officerRoleIds must be numeric Discord IDs"
@@ -494,6 +519,40 @@ class HsHubStack(cdk.Stack):
         # Writes: Discord<->player links. Token: to post link requests for officers to approve.
         table.grant_read_write_data(interactions_fn)
         bot_token.grant_read(interactions_fn)
+
+        # White Star signups: a job keeps the channel's boards current and starts each White
+        # Star on time (every minute, and when a button press asks it to).
+        ws_env = {
+            "WS_CORPS": cfg.ws_corps_json,
+            "WS_UTC_OFFSET": cfg.ws_utc_offset,
+            "WS_TZ_LABEL": cfg.ws_tz_label,
+        }
+        ws_fn = fn(
+            "WsBoards",
+            "ws_signups.tick",
+            timeout=60,
+            env={
+                **ws_env,
+                "WS_CHANNEL_ID": cfg.ws_signup_channel_id,
+                "BOT_TOKEN_SECRET_ARN": bot_token.secret_arn,
+            },
+        )
+        table.grant_read_write_data(ws_fn)
+        bot_token.grant_read(ws_fn)
+        if cfg.ws_signup_channel_id:
+            events.Rule(
+                self,
+                "WsBoardsSchedule",
+                schedule=events.Schedule.rate(Duration.minutes(1)),
+                targets=[targets.LambdaFunction(ws_fn, retry_attempts=0)],
+            )
+        for k, v in {
+            **ws_env,
+            "WS_OFFICER_ROLE_IDS": ",".join(cfg.ws_officer_role_ids),
+            "WS_TICK_FN": ws_fn.function_name,
+        }.items():
+            interactions_fn.add_environment(k, v)
+        ws_fn.grant_invoke(interactions_fn)
         http_api.add_routes(
             path="/discord/interactions",
             methods=[apigw.HttpMethod.POST],

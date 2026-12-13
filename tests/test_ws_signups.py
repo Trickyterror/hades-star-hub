@@ -1,0 +1,281 @@
+"""White Star signups: member panel, officer tools, cycles and the channel's boards."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from hshub import discord
+from hshub import ws_signups as ws
+from hshub.handlers import ws_signups as h
+from test_store_contract import KITTIES, TITANS
+
+GUILD, OFFICER_ROLE = "1215955043170258954", "1299379273442000926"
+NEBULAE = "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f"
+RAPTOR = "5964326e22b48ad60773cb2b0c3bc3650edca9d8e23962ec4ac9981c052d2b7b"
+SUNDAY = datetime(2026, 12, 13, 17, 0, tzinfo=UTC)  # Sunday 10:00 in Arizona
+CHANNEL = "1581715297914716240"
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("DISCORD_GUILD_ID", GUILD)
+    monkeypatch.setenv("WS_OFFICER_ROLE_IDS", f"{OFFICER_ROLE},1348022778422366378")
+    monkeypatch.setenv("WS_UTC_OFFSET", "-07:00")
+    monkeypatch.setenv(
+        "WS_CORPS",
+        json.dumps(
+            [
+                {"id": TITANS, "slots": ["Kronos", "Gaia"]},
+                {"id": KITTIES, "slots": ["WS1", "WS2"]},
+                {"id": NEBULAE, "slots": ["WS1", "WS2"]},
+                {"id": RAPTOR, "slots": ["WS1", "WS2"], "hidden": [True, True]},
+            ]
+        ),
+    )
+    clock = {"now": SUNDAY}
+    monkeypatch.setattr(h, "now_utc", lambda: clock["now"])
+    monkeypatch.setattr(h, "trigger_refresh", lambda: None)
+    return clock
+
+
+def act(
+    store: Any,
+    custom_id: str,
+    uid: str = "500000000000000001",
+    *roles: str,
+    values: list[str] | None = None,
+    perms: str = "0",
+    ephemeral: bool = False,
+    **data: Any,
+) -> dict[str, Any]:
+    interaction = {
+        "type": discord.MESSAGE_COMPONENT,
+        "guild_id": GUILD,
+        "member": {
+            "user": {"id": uid, "username": f"user{uid[-2:]}"},
+            "roles": list(roles),
+            "permissions": perms,
+        },
+        "data": {"custom_id": custom_id, "values": values or [], **data},
+        "message": {"flags": discord.EPHEMERAL if ephemeral else 0},
+    }
+    return h.handle(store, interaction)
+
+
+def content(reply: dict[str, Any]) -> str:
+    return str(reply["data"].get("content", ""))
+
+
+def signups(store: Any, cid: str = TITANS, n: int = 1) -> list[dict[str, Any]]:
+    st = h.slots_for(store, h.corp_cfg(cid), h.now_utc())[n - 1]  # type: ignore[arg-type]
+    return ws.ordered(store.ws_signups(cid, n, st["cycle"]))
+
+
+# ------------------------------------------------------------------ dates and cycles
+
+
+def test_default_start_is_tuesday_morning_arizona() -> None:
+    assert ws.iso(ws.default_start(SUNDAY)) == "2026-12-15T15:00:00Z"  # Tue 08:00 at UTC-7
+    tue = datetime(2026, 12, 15, 15, 0, tzinfo=UTC)
+    assert ws.default_start(tue) == tue
+    assert ws.iso(ws.default_start(tue + timedelta(minutes=1))) == "2026-12-22T15:00:00Z"
+
+
+def test_a_white_star_starts_runs_5_days_and_opens_the_next(store: Any, _env: dict[str, Any]) -> None:
+    for i in range(3):
+        act(store, f"ws:pw:{TITANS}", f"50000000000000000{i}", values=["1"])
+    _env["now"] = datetime(2026, 12, 15, 15, 1, tzinfo=UTC)  # just after Tuesday's start
+    kronos = h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[0]  # type: ignore[arg-type]
+    assert (kronos["running_cycle"], kronos["cycle"]) == (1, 2)
+    assert kronos["next_start"] == "2026-12-22T15:00:00Z"  # first Tuesday after it finishes (Sun 20th)
+    assert signups(store) == []  # a fresh list for the next one
+    assert len(store.ws_signups(TITANS, 1, 1)) == 3  # the running roster is kept
+    board = h.board_for(store, h.corp_cfg(TITANS), h.now_utc())  # type: ignore[arg-type]
+    names = [f["name"] for f in board["embeds"][0]["fields"]]  # type: ignore[index]
+    assert "🛰️ Kronos: in progress" in names
+    _env["now"] = datetime(2026, 12, 20, 15, 1, tzinfo=UTC)  # 5 days later
+    kronos = h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[0]  # type: ignore[arg-type]
+    assert kronos["running_cycle"] is None
+
+
+# ------------------------------------------------------------------ members
+
+
+def test_member_signs_up_with_no_typing(store: Any) -> None:
+    first = act(store, f"ws:su:{TITANS}")
+    assert first["data"]["flags"] == discord.EPHEMERAL and "pick the White Star" in content(first)
+    options = [o["value"] for o in first["data"]["components"][0]["components"][0]["options"]]
+    assert options == ["1", "2", "any"]
+    r = act(store, f"ws:pw:{TITANS}", values=["2"])
+    assert r["type"] == discord.UPDATE_MESSAGE and "signed up for **Gaia** (roster)" in content(r)
+    act(store, f"ws:pa:{TITANS}", values=["8"])
+    r = act(store, f"ws:lt:{TITANS}")
+    assert "Availability: **8/10** · Lead: **yes**" in content(r)
+    [row] = signups(store, n=2)
+    assert (row["availability"], row["lead"], row["place"]) == (8, True, "roster")
+    r = act(store, f"ws:pw:{TITANS}", values=["1"])  # change of mind: moves, keeps choices
+    assert "**Kronos**" in content(r) and signups(store, n=2) == [] and signups(store)[0]["availability"] == 8
+    assert "withdrawn" in content(act(store, f"ws:wd:{TITANS}"))
+    assert signups(store) == []
+
+
+def test_roster_then_bench_then_full(store: Any) -> None:
+    for i in range(ws.ROSTER_SIZE + ws.BENCH_SIZE):
+        act(store, f"ws:pw:{TITANS}", f"5{i:017d}", values=["1"])
+    rows = signups(store)
+    assert [r["place"] for r in rows].count("roster") == 10 and [r["place"] for r in rows].count("bench") == 5
+    assert "full" in content(act(store, f"ws:pw:{TITANS}", "599999999999999999", values=["1"]))
+    # "either" goes where there's room
+    r = act(store, f"ws:pw:{TITANS}", "599999999999999999", values=["any"])
+    assert "**Gaia**" in content(r)
+
+
+def test_availability_needs_a_signup_first(store: Any) -> None:
+    assert "Pick a White Star first" in content(act(store, f"ws:pa:{TITANS}", values=["5"]))
+
+
+def test_only_in_our_server(store: Any) -> None:
+    r = h.handle(
+        store, {"guild_id": "1", "member": {"user": {"id": "1"}}, "data": {"custom_id": f"ws:su:{TITANS}"}}
+    )
+    assert "isn't recognised" in content(r)
+
+
+# ------------------------------------------------------------------ officers
+
+
+def test_officer_tools_need_a_role_or_admin(store: Any) -> None:
+    assert "Only officers" in content(act(store, f"ws:of:{TITANS}"))
+    assert "Officer tools" in content(act(store, f"ws:of:{TITANS}", "1", OFFICER_ROLE))
+    assert "Officer tools" in content(act(store, f"ws:of:{TITANS}", "1", perms=str(1 << 3)))  # server admin
+    assert "Only officers" in content(act(store, f"ws:mv:{TITANS}:500000000000000001", values=["1b"]))
+
+
+def test_officer_moves_and_edits_members(store: Any) -> None:
+    member = "500000000000000007"
+    act(store, f"ws:pw:{TITANS}", member, values=["1"])
+    panel = act(
+        store,
+        f"ws:mu:{TITANS}",
+        "1",
+        OFFICER_ROLE,
+        values=[member],
+        resolved={"users": {member: {"username": "seven"}}},
+    )
+    assert "Kronos roster" in content(panel)
+    r = act(store, f"ws:mv:{TITANS}:{member}", "1", OFFICER_ROLE, values=["2b"])
+    assert "Moved to Gaia bench" in content(r)
+    assert signups(store) == [] and signups(store, n=2)[0]["place"] == "bench"
+    act(store, f"ws:ma:{TITANS}:{member}", "1", OFFICER_ROLE, values=["3"])
+    act(store, f"ws:ml:{TITANS}:{member}", "1", OFFICER_ROLE)
+    row = signups(store, n=2)[0]
+    assert (row["availability"], row["lead"]) == (3, True)
+    # an officer can add someone who never signed up
+    act(store, f"ws:mv:{TITANS}:500000000000000008", "1", OFFICER_ROLE, values=["1r"])
+    assert signups(store)[0]["discord_id"] == "500000000000000008"
+    assert "Removed" in content(act(store, f"ws:mv:{TITANS}:{member}", "1", OFFICER_ROLE, values=["rm"]))
+
+
+def test_officer_changes_start_date(store: Any, _env: dict[str, Any]) -> None:
+    modal = act(store, f"ws:sd:{TITANS}:1", "1", OFFICER_ROLE)
+    assert modal["type"] == h.MODAL
+    assert modal["data"]["components"][0]["components"][0]["value"] == "2026-12-15 08:00"
+
+    def submit(text: str) -> str:
+        return content(
+            act(
+                store,
+                f"ws:sm:{TITANS}:1",
+                "1",
+                OFFICER_ROLE,
+                components=[{"components": [{"custom_id": "start", "value": text}]}],
+            )
+        )
+
+    assert "now starts" in submit("2026-12-16 19:30")
+    assert h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[0]["next_start"] == "2026-12-17T02:30:00Z"  # type: ignore[arg-type]
+    assert "Use the form" in submit("next tuesday")
+    _env["now"] = datetime(2026, 12, 17, 3, 0, tzinfo=UTC)  # it has started: runs until the 22nd
+    assert "can't start before" in submit("2026-12-20 08:00")
+    assert "now starts" in submit("2026-12-21 20:00")  # after it finishes (21st 19:30 Arizona)
+
+
+def test_hiding(store: Any) -> None:
+    assert h.board_for(store, h.corp_cfg(RAPTOR), h.now_utc()) is None  # type: ignore[arg-type]
+    assert "closed" in content(act(store, f"ws:su:{RAPTOR}"))
+    act(store, f"ws:hd:{RAPTOR}:1", "1", OFFICER_ROLE)
+    board = h.board_for(store, h.corp_cfg(RAPTOR), h.now_utc())  # type: ignore[arg-type]
+    assert board is not None and len(board["embeds"][0]["fields"]) == 1  # WS1 only
+    r = act(store, f"ws:su:{RAPTOR}")
+    assert [o["value"] for o in r["data"]["components"][0]["components"][0]["options"]] == ["1"]
+
+
+# ------------------------------------------------------------------ the channel
+
+
+class FakeRest(h.Rest):
+    def __init__(self) -> None:
+        super().__init__("token")
+        self.messages: dict[str, dict[str, Any]] = {}
+        self.calls: list[tuple[str, str]] = []
+        self.n = 0
+
+    def call(
+        self, method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        self.calls.append((method, path))
+        mid = path.rsplit("/", 1)[-1]
+        if method == "POST":
+            self.n += 1
+            self.messages[str(self.n)] = payload or {}
+            return 200, {"id": str(self.n)}
+        if mid not in self.messages:
+            return 404, {}
+        if method == "PATCH":
+            self.messages[mid] = payload or {}
+        if method == "DELETE":
+            del self.messages[mid]
+        return 200, {}
+
+    def titles(self) -> list[str]:
+        return [
+            m["embeds"][0]["title"] if m.get("embeds") else "header"
+            for _, m in sorted(self.messages.items(), key=lambda kv: int(kv[0]))
+        ]
+
+
+def test_channel_boards_in_order_and_kept_current(store: Any, redstar_events: list[dict[str, Any]]) -> None:
+    from test_store_contract import ingest
+
+    ingest(store, redstar_events)  # gives Titans and three kitties their names
+    rest = FakeRest()
+    h.sync_boards(store, rest, CHANNEL, h.now_utc())
+    assert rest.titles() == [
+        "header",
+        "Ƭιтαηѕ Ф тєʀʀσƦ",
+        "three kitties",
+        "Nebulae Traders",
+    ]  # Raptor hidden
+    rest.calls.clear()
+    h.sync_boards(store, rest, CHANNEL, h.now_utc())
+    assert rest.calls == []  # nothing changed, nothing sent
+    act(store, f"ws:pw:{KITTIES}", values=["1"])
+    h.sync_boards(store, rest, CHANNEL, h.now_utc())
+    assert [c[0] for c in rest.calls] == ["PATCH"]  # only the kitties board
+    # showing Raptor adds its board at the end; hiding three kitties re-posts the boards after it
+    act(store, f"ws:hd:{RAPTOR}:2", "1", OFFICER_ROLE)
+    act(store, f"ws:hd:{KITTIES}:1", "1", OFFICER_ROLE)
+    act(store, f"ws:hd:{KITTIES}:2", "1", OFFICER_ROLE)
+    h.sync_boards(store, rest, CHANNEL, h.now_utc())
+    assert rest.titles() == ["header", "Ƭιтαηѕ Ф тєʀʀσƦ", "Nebulae Traders", "Unknown corporation"]
+    # someone deleted the header: everything is posted again, in order
+    del rest.messages[min(rest.messages, key=int)]
+    store_state = store.ws_boards(CHANNEL)
+    store_state["header"]["hash"] = "stale"
+    store.ws_save_boards(CHANNEL, store_state)
+    h.sync_boards(store, rest, CHANNEL, h.now_utc())
+    assert rest.titles() == ["header", "Ƭιтαηѕ Ф тєʀʀσƦ", "Nebulae Traders", "Unknown corporation"]
