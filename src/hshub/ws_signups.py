@@ -54,7 +54,7 @@ AVAILABILITY_LEVELS = {
 }
 
 
-ART_VERSION = "4"  # bump when web/assets/ws-* change: Discord caches images by URL
+ART_VERSION = "5"  # bump when web/assets/ws-* change: Discord caches images by URL
 
 
 def asset_url(name: str) -> str | None:
@@ -259,14 +259,19 @@ def board_payload(
             "text": f"⭐ = wants to lead  ·  ▰ = availability  ·  {ROSTER_SIZE} roster + {BENCH_SIZE} bench"
         },
     }
-    emblem = asset_url(f"ws-{cfg.art}.png")
-    if emblem:
-        embed["thumbnail"] = {"url": emblem}
+    embeds = [embed]
+    plate = asset_url(f"ws-name-{cfg.art}.png")
+    if plate:
+        # The corp's name, large and in its colour, as a nameplate above the board (Discord
+        # can't size or colour title text).
+        embed.pop("title")
         embed["author"]["icon_url"] = asset_url("ws-brand.png")
+        embeds = [{"color": color_of(cfg), "image": {"url": plate}}, embed]
     return {
+        "_title": embed.get("title") or f"🪐 {corp_name}",  # for the text version; never sent
         "content": "",
         "allowed_mentions": NO_MENTIONS,
-        "embeds": [embed],
+        "embeds": embeds,
         "components": [
             {
                 "type": ACTION_ROW,
@@ -302,8 +307,9 @@ def as_text(payload: dict[str, Any]) -> dict[str, Any]:
     """The same board as plain text, for a channel where the bot may not post embeds."""
     if not payload.get("embeds"):
         return payload
-    e = payload["embeds"][0]
-    parts = [f"## {e['title']}", e.get("description", "")]
+    e = next((x for x in payload["embeds"] if "fields" in x or "description" in x), payload["embeds"][-1])
+    title = e.get("title") or payload.get("_title", "")
+    parts = [f"## {title}" if title else "", e.get("description", "")]
     parts += [f"**{f['name']}**\n{f['value']}" for f in e.get("fields", [])]
     text = "\n\n".join(p for p in parts if p)
     if len(text) > 2000:
@@ -358,6 +364,11 @@ def header_payload(hidden: list[tuple[str, str]] | None = None) -> dict[str, Any
             }
         )
     return {"content": "", "allowed_mentions": NO_MENTIONS, "embeds": [embed], "components": rows}
+
+
+def sendable(payload: dict[str, Any]) -> dict[str, Any]:
+    """What goes to Discord: without our own bookkeeping keys (those start with '_')."""
+    return {k: v for k, v in payload.items() if not k.startswith("_")}
 
 
 def payload_hash(payload: dict[str, Any]) -> str:

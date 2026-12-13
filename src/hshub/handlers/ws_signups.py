@@ -690,9 +690,9 @@ def sync_boards(store: Any, rest: Rest, channel: str, now: datetime) -> dict[str
 
     def send(method: str, path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         """Send a board; without the Embed Links permission (Discord code 50013), send it as text."""
-        status, body = rest.call(method, path, payload)
+        status, body = rest.call(method, path, ws.sendable(payload))
         if status == 403 and body.get("code") == MISSING_PERMISSIONS and payload.get("embeds"):
-            status, body = rest.call(method, path, ws.as_text(payload))
+            status, body = rest.call(method, path, ws.sendable(ws.as_text(payload)))
         return status, body
 
     def post(payload: dict[str, Any]) -> str | None:

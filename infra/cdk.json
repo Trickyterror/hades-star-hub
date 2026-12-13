@@ -48,7 +48,8 @@
             "Gaia"
           ],
           "art": "titans",
-          "level": 18
+          "level": 18,
+          "name": "Ƭιтαηѕ Ф тєʀʀσƦ"
         },
         {
           "id": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
@@ -57,7 +58,8 @@
             "WS2"
           ],
           "art": "kitties",
-          "level": 17
+          "level": 17,
+          "name": "three kitties"
         },
         {
           "id": "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f",
@@ -66,7 +68,8 @@
             "WS2"
           ],
           "art": "nebulae",
-          "level": 14
+          "level": 14,
+          "name": "Nebulae Traders"
         },
         {
           "id": "5964326e22b48ad60773cb2b0c3bc3650edca9d8e23962ec4ac9981c052d2b7b",
@@ -79,7 +82,8 @@
             true
           ],
           "art": "raptor",
-          "level": 8
+          "level": 8,
+          "name": "Raptor Armada"
         }
       ],
       "wsUtcOffset": "-07:00",
