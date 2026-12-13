@@ -33,8 +33,8 @@ class CorpCfg:
     art: str = "titans"  # emblem web/assets/ws-<art>.png and accent colour
 
 
-ART_COLORS = {"titans": 0xF4B340, "kitties": 0xEC68C4, "nebulae": 0x40D2D6, "raptor": 0xE84C3D}
-BRAND = "Ƭιтαηѕ Ф тєʀʀσƦ · White Star Command"
+ART_COLORS = {"titans": 0xD62830, "kitties": 0xEC68C4, "nebulae": 0x40D2D6, "raptor": 0xE84C3D}
+BRAND = "TITANS OF TERROR · WHITE STAR COMMAND"
 KEYCAPS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
 BENCH_MARKS = ["🅑1", "🅑2", "🅑3", "🅑4", "🅑5"]
 
@@ -256,7 +256,7 @@ def board_payload(
     emblem = asset_url(f"ws-{cfg.art}.png")
     if emblem:
         embed["thumbnail"] = {"url": emblem}
-        embed["author"]["icon_url"] = asset_url("ws-titans.png")
+        embed["author"]["icon_url"] = asset_url("ws-brand.png")
     return {
         "content": "",
         "allowed_mentions": NO_MENTIONS,
@@ -309,7 +309,7 @@ def header_payload(hidden: list[tuple[str, str]] | None = None) -> dict[str, Any
     """The channel's first message: banner, how it works, officer tools, and an Unhide button
     for each corp whose signups are hidden. hidden: (corp id, name)."""
     embed: dict[str, Any] = {
-        "title": "Ф  WHITE STAR COMMAND",
+        "title": "Ф  TITANS OF TERROR · WHITE STAR COMMAND",
         "description": (
             "Each corp flies **two White Stars** of 5 days. Sign up on your corp's board below:\n"
             "🚀 **Pick** your White Star · 📶 **Availability** 1 to 10 · ⭐ **Lead** if you'd like to\n\n"
@@ -322,6 +322,7 @@ def header_payload(hidden: list[tuple[str, str]] | None = None) -> dict[str, Any
     banner = asset_url("ws-banner.png")
     if banner:
         embed["image"] = {"url": banner}
+        embed["footer"]["icon_url"] = asset_url("ws-brand.png")
     rows: list[dict[str, Any]] = [
         {
             "type": ACTION_ROW,
