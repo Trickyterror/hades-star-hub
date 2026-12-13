@@ -105,6 +105,7 @@ def diagnose_server(guild_id: str, channel_id: str, token: str) -> dict[str, Any
         out["bot_can"] = {
             "view": bool(perms & ((1 << 10) | (1 << 3))),
             "send": bool(perms & ((1 << 11) | (1 << 3))),
+            "embed_links": bool(perms & ((1 << 14) | (1 << 3))),
         }
     return out
 

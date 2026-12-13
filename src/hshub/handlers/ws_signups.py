@@ -130,8 +130,15 @@ def invoker(interaction: dict[str, Any]) -> tuple[str, str]:
 # ------------------------------------------------------------------ responses
 
 
-def panel(content: str, components: list[dict[str, Any]], *, update: bool) -> dict[str, Any]:
-    data = {"content": content[:2000], "components": components, "allowed_mentions": discord.NO_MENTIONS}
+def panel(
+    content: str, components: list[dict[str, Any]], *, update: bool, embed: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "content": content[:2000],
+        "components": components,
+        "allowed_mentions": discord.NO_MENTIONS,
+    }
+    data["embeds"] = [embed] if embed else []
     if update:
         return {"type": discord.UPDATE_MESSAGE, "data": data}
     return {"type": discord.CHANNEL_MESSAGE, "data": {**data, "flags": discord.EPHEMERAL}}
@@ -156,63 +163,106 @@ def _slot_line(cfg: ws.CorpCfg, st: dict[str, Any], rows: list[dict[str, Any]]) 
 # ------------------------------------------------------------------ member panel
 
 
+def card(
+    cfg: ws.CorpCfg, title: str, description: str, fields: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """A small branded card for private panels."""
+    embed: dict[str, Any] = {
+        "author": {"name": ws.BRAND},
+        "title": title[:256],
+        "description": description[:4000],
+        "color": ws.color_of(cfg),
+        "fields": fields or [],
+    }
+    emblem = ws.asset_url(f"ws-{cfg.art}.png")
+    if emblem:
+        embed["thumbnail"] = {"url": emblem}
+    return embed
+
+
 def member_panel(store: Any, cfg: ws.CorpCfg, uid: str, *, update: bool, notice: str = "") -> dict[str, Any]:
     cid = cfg.corporation_id
     slots = slots_for(store, cfg, now_utc())
     visible = [st for st in slots if not st.get("hidden")]
     mine = find_signup(store, cid, slots, uid)
-    lines = [f"**{corp_name(store, cid)}: White Star signup**"]
-    if notice:
-        lines.append(notice)
+    title = f"🪐 {corp_name(store, cid)} · White Star signup"
+    done = ("Done", ws.SUCCESS, f"ws:dn:{cid}")
+    if not visible:
+        return panel(
+            "", [], update=update, embed=card(cfg, title, "🔒 This corp's signups are closed right now.")
+        )
     choices = [
         (
-            f"{cfg.slots[st['slot'] - 1]} (starts {ws.format_local(st['next_start'])} {ws.tz_label()})",
+            f"⚔️ {cfg.slots[st['slot'] - 1]}: launches {ws.format_local(st['next_start'])} ({ws.tz_label()})",
             str(st["slot"]),
         )
         for st in visible
     ]
     if len(visible) > 1:
-        choices.append(("Either one (wherever there's room)", "any"))
-    if not visible:
-        return panel(
-            "\n".join([*lines, "This corp's White Star signups are closed right now."]), [], update=update
-        )
+        choices.append(("🎲 Either one: wherever there's room", "any"))
+    note_line = f"\n\n{notice}" if notice else ""
     if mine is None:
-        lines.append(
-            "Step 1: pick the White Star you want. Then choose your availability and whether you'd lead."
+        desc = (
+            "**Step 1:** pick the White Star you want to fly. Then set availability and whether you'd lead."
         )
         return panel(
-            "\n".join(lines), [ws.select(f"ws:pw:{cid}", "Which White Star?", choices)], update=update
+            "",
+            [ws.select(f"ws:pw:{cid}", "🚀 Which White Star?", choices), ws.buttons(done)],
+            update=update,
+            embed=card(cfg, title, desc + note_line),
         )
     n, row = mine
-    lead = "yes" if row.get("lead") else "no"
-    lines.append(
-        f"You're signed up for **{cfg.slots[n - 1]}** ({row['place']}). "
-        f"Availability: **{row.get('availability') or '?'}/10** · Lead: **{lead}**"
+    avail = row.get("availability")
+    level = (
+        f"**{avail}/10 · {ws.AVAILABILITY_LEVELS[avail][0]}**\n{ws.bar(avail)}"
+        if avail
+        else "⚠️ *not set yet*"
     )
-    if not row.get("availability"):
-        lines.append("Please choose your availability below.")
+    where = "🚀 roster" if row["place"] == "roster" else "🛰️ bench"
+    fields: list[dict[str, Any]] = [
+        {
+            "name": "⚔️ White Star",
+            "value": f"**{cfg.slots[n - 1]}** · {where}",
+            "inline": True,
+        },
+        {"name": "⭐ Lead", "value": "**Yes**" if row.get("lead") else "No", "inline": True},
+        {"name": "📶 Availability", "value": level, "inline": False},
+    ]
+    desc = "Change anything below; it saves as you go. Press **Done** when you're finished."
     return panel(
-        "\n".join(lines),
+        "",
         [
             ws.select(f"ws:pw:{cid}", "Change White Star", choices, str(n)),
-            ws.select(
-                f"ws:pa:{cid}",
-                "Availability (10 = always on)",
-                ws.AVAILABILITY,
-                str(row.get("availability") or ""),
-            ),
+            ws.availability_select(f"ws:pa:{cid}", avail),
             ws.buttons(
                 (
-                    "I'd like to lead ✓" if row.get("lead") else "I'd like to lead",
-                    ws.SUCCESS if row.get("lead") else ws.SECONDARY,
+                    "Lead: yes ⭐" if row.get("lead") else "I'd like to lead",
+                    ws.PRIMARY if row.get("lead") else ws.SECONDARY,
                     f"ws:lt:{cid}",
                 ),
                 ("Withdraw", ws.DANGER, f"ws:wd:{cid}"),
+                done,
             ),
         ],
         update=update,
+        embed=card(cfg, title, desc + note_line, fields),
     )
+
+
+def dismiss_later(interaction: dict[str, Any]) -> None:
+    """Delete the private panel a moment after answering (the board job does it)."""
+    fn = os.environ.get("WS_TICK_FN", "")
+    app, token = str(interaction.get("application_id", "")), str(interaction.get("token", ""))
+    if not fn or not app.isdigit() or not token:
+        return
+    try:
+        import boto3
+
+        client = boto3.client("lambda")  # type: ignore[no-untyped-call]
+        payload = json.dumps({"dismiss": {"app_id": app, "token": token}}).encode()
+        client.invoke(FunctionName=fn, InvocationType="Event", Payload=payload)
+    except Exception:  # the panel just stays; members can dismiss it themselves
+        runtime.log.exception("dismiss trigger failed")
 
 
 def choose_slot(store: Any, cfg: ws.CorpCfg, uid: str, name: str, want: str) -> str:
@@ -313,7 +363,7 @@ def corp_panel(store: Any, cfg: ws.CorpCfg, *, update: bool, notice: str = "") -
     s1, s2 = cfg.slots
 
     def hide(st: dict[str, Any]) -> str:
-        return ("Show " if st.get("hidden") else "Hide ") + cfg.slots[st["slot"] - 1]
+        return ("🔓 Show " if st.get("hidden") else "🙈 Hide ") + cfg.slots[st["slot"] - 1]
 
     return panel(
         "\n".join(lines),
@@ -329,8 +379,8 @@ def corp_panel(store: Any, cfg: ws.CorpCfg, *, update: bool, notice: str = "") -
                 ],
             },
             ws.buttons(
-                (f"{s1} start date", ws.SECONDARY, f"ws:sd:{cid}:1"),
-                (f"{s2} start date", ws.SECONDARY, f"ws:sd:{cid}:2"),
+                (f"🗓️ {s1} start", ws.SECONDARY, f"ws:sd:{cid}:1"),
+                (f"🗓️ {s2} start", ws.SECONDARY, f"ws:sd:{cid}:2"),
                 (hide(slots[0]), ws.SECONDARY, f"ws:hd:{cid}:1"),
                 (hide(slots[1]), ws.SECONDARY, f"ws:hd:{cid}:2"),
             ),
@@ -497,6 +547,10 @@ def handle(store: Any, interaction: dict[str, Any]) -> dict[str, Any]:
     cid = cfg.corporation_id
 
     # --- members
+    if action == "dn":
+        dismiss_later(interaction)
+        thanks = card(cfg, "✅ You're all set", "Your signup is saved. See you among the stars! 🚀")
+        return panel("", [], update=True, embed=thanks)
     if action == "su":
         return member_panel(store, cfg, uid, update=False)
     if action == "wd":
@@ -524,6 +578,13 @@ def handle(store: Any, interaction: dict[str, Any]) -> dict[str, Any]:
     # --- officers
     if not is_officer(interaction):
         return note("Only officers can use these tools.")
+    if action == "uh":
+        for n in (1, 2):
+            st = slots_for(store, cfg, now_utc())[n - 1]
+            if st.get("hidden"):
+                toggle_hidden(store, cfg, n)
+        trigger_refresh()
+        return note(f"🔓 {corp_name(store, cid)} signups are visible again; its board appears in a moment.")
     if action in ("of", "ob"):
         return corp_panel(store, cfg, update=action == "ob")
     if action == "mu" and values and values[0].isdigit():
@@ -645,11 +706,17 @@ def sync_boards(store: Any, rest: Rest, channel: str, now: datetime) -> dict[str
         rest.call("DELETE", f"{base}/{mid}")
         stats["deleted"] += 1
 
-    header = ws.header_payload()
+    cfgs = ws.corps_config()
+    hidden = [
+        (c.corporation_id, corp_name(store, c.corporation_id))
+        for c in cfgs
+        if all(st.get("hidden") for st in slots_for(store, c, now))
+    ]
+    header = ws.header_payload(hidden)
     h = state.get("header")
     rebuild = h is None
     if h and h.get("hash") != ws.payload_hash(header):
-        status, _ = rest.call("PATCH", f"{base}/{h['id']}", header)
+        status, _ = send("PATCH", f"{base}/{h['id']}", header)
         stats["edited"] += 1
         rebuild = status == 404  # deleted by someone: everything after it must be re-posted
         if not rebuild:
@@ -665,7 +732,7 @@ def sync_boards(store: Any, rest: Rest, channel: str, now: datetime) -> dict[str
             store.ws_save_boards(channel, state)
             return stats
 
-    desired = [(cfg, p) for cfg in ws.corps_config() if (p := board_for(store, cfg, now)) is not None]
+    desired = [(cfg, p) for cfg in cfgs if (p := board_for(store, cfg, now)) is not None]
     boards = state["boards"]
     keep = 0
     while (
@@ -695,8 +762,20 @@ def sync_boards(store: Any, rest: Rest, channel: str, now: datetime) -> dict[str
     return stats
 
 
+def dismiss(app_id: str, token: str) -> None:
+    """Delete a member's private panel (the interaction's own message; no bot token needed)."""
+    if not (app_id.isdigit() and token.replace("-", "").replace("_", "").replace(".", "").isalnum()):
+        return
+    time.sleep(1.5)  # let them see the confirmation
+    runtime.http_request(f"{API}/webhooks/{app_id}/{token}/messages/@original", method="DELETE", timeout=5.0)
+
+
 def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
     """Every minute, and on request after a change: advance White Stars and update the boards."""
+    if isinstance(event.get("dismiss"), dict):
+        d = event["dismiss"]
+        dismiss(str(d.get("app_id", "")), str(d.get("token", "")))
+        return {"dismissed": True}
     channel = os.environ.get("WS_CHANNEL_ID", "")
     token = runtime.secret("BOT_TOKEN_SECRET_ARN")
     if not channel.isdigit() or token is None:

@@ -523,6 +523,7 @@ class HsHubStack(cdk.Stack):
         # White Star signups: a job keeps the channel's boards current and starts each White
         # Star on time (every minute, and when a button press asks it to).
         ws_env = {
+            "WS_ASSET_URL": f"{site_url}/assets",  # banner and corp emblems (web/assets)
             "WS_CORPS": cfg.ws_corps_json,
             "WS_UTC_OFFSET": cfg.ws_utc_offset,
             "WS_TZ_LABEL": cfg.ws_tz_label,

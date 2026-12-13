@@ -46,21 +46,24 @@
           "slots": [
             "Kronos",
             "Gaia"
-          ]
+          ],
+          "art": "titans"
         },
         {
           "id": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
           "slots": [
             "WS1",
             "WS2"
-          ]
+          ],
+          "art": "kitties"
         },
         {
           "id": "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f",
           "slots": [
             "WS1",
             "WS2"
-          ]
+          ],
+          "art": "nebulae"
         },
         {
           "id": "5964326e22b48ad60773cb2b0c3bc3650edca9d8e23962ec4ac9981c052d2b7b",
@@ -71,7 +74,8 @@
           "hidden": [
             true,
             true
-          ]
+          ],
+          "art": "raptor"
         }
       ],
       "wsUtcOffset": "-07:00",
