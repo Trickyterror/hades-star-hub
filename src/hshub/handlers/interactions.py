@@ -8,7 +8,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .. import discord, runtime
+from .. import corp_names, discord, runtime
 from ..models import HEX64
 from ..store import name_key
 from . import ws_signups
@@ -92,13 +92,22 @@ def dispatch(
         ]
         return discord.message("\n\n".join(out))
     if name == "corp":
-        corps = store.find_corp(query)
-        if not corps:
+        cid = corp_names.find_by_display_name(query)  # "titans o terror" as well as the game's name
+        if cid is None:
+            corps = store.find_corp(query)
+            if not corps:
+                return discord.message(
+                    f"No corporation named **{discord.esc(query)}** found.", ephemeral=True
+                )
+            cid = corps[0]["corporation_id"]
+        corp = store.get_corp(cid)
+        if corp is None:
             return discord.message(f"No corporation named **{discord.esc(query)}** found.", ephemeral=True)
-        cid = corps[0]["corporation_id"]
-        corp = store.get_corp(cid) or corps[0]
-        live = active_white_stars_for(store, cid)
-        return discord.message(discord.render_corp(corp, store.corp_white_stars(cid, 5), site_url, live))
+        shown = corp_names.display(
+            {"corp": corp, "ws": store.corp_white_stars(cid, 5), "live": active_white_stars_for(store, cid)},
+            by_name=corp_names.known_names(store),
+        )
+        return discord.message(discord.render_corp(shown["corp"], shown["ws"], site_url, shown["live"]))
     return discord.message("Unknown command.", ephemeral=True)
 
 

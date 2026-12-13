@@ -53,7 +53,7 @@ AVAILABILITY_LEVELS = {
 }
 
 
-ART_VERSION = "6"  # bump when web/assets/ws-* change: Discord caches images by URL
+ART_VERSION = "7"  # bump when web/assets/ws-* change: Discord caches images by URL
 
 
 def asset_url(name: str) -> str | None:

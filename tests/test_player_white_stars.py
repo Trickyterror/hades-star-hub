@@ -121,3 +121,19 @@ def test_a_corp_less_end_goes_to_the_corp_of_its_start(store: Any) -> None:
     assert process(store, end) == "new"
     assert store.get_corp(TITANS)["white_star_record"] == {"win": 0, "loss": 1, "draw": 0}
     assert store.player_white_stars(PLAYERS[0])["record"] == {"win": 0, "loss": 1, "draw": 0}
+
+
+def test_corp_white_star_history_endpoint(store: Any) -> None:
+    for i in range(30):  # more than the corp page's 25
+        store.record_imported_white_star(
+            _imported(
+                white_star_id=f"sheet-Y2-{i}-A",
+                period=None,
+                ended_at=f"2025-{1 + i % 12:02d}-{1 + i:02d}T00:00:00.000000Z",
+            )
+        )
+    status, body = route(f"/api/corps/{TITANS}/whitestars", {"limit": "2000"}, store)
+    assert status == 200 and len(body["whitestars"]) == 30
+    ends = [w["ended_at"] for w in body["whitestars"]]
+    assert ends == sorted(ends, reverse=True)  # newest first
+    assert route(f"/api/corps/{'0' * 64}/whitestars", {}, store)[1] == {"whitestars": []}

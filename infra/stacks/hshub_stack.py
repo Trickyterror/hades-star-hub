@@ -120,6 +120,7 @@ class Config:
     ws_corps_json: str = "[]"  # corps with signups, in board order: id, slot names, hidden at first
     ws_utc_offset: str = "-07:00"  # the clock officers type start dates in
     ws_tz_label: str = "Arizona time"
+    corp_display_names_json: str = "{}"  # corp id -> the name the hub shows (Titans o Terror)
 
 
 RED_STAR_SOURCES = ("discord-channel", "webhook-relay")
@@ -149,7 +150,13 @@ def load_config(scope: Construct) -> Config:
         ws_corps_json=json.dumps(c.get("wsCorps", []), separators=(",", ":"), ensure_ascii=False),
         ws_utc_offset=str(c.get("wsUtcOffset", "-07:00")),
         ws_tz_label=str(c.get("wsTimezoneLabel", "Arizona time")),
+        corp_display_names_json=json.dumps(
+            c.get("corpDisplayNames", {}), separators=(",", ":"), ensure_ascii=False
+        ),
     )
+    for cid, shown in json.loads(cfg.corp_display_names_json).items():
+        if not re.fullmatch(r"[0-9a-f]{64}", cid) or not 0 < len(str(shown)) <= 64:
+            raise ValueError("corpDisplayNames maps 64-hex corporation ids to names up to 64 characters")
     snowflakes = (
         cfg.discord_guild_id,
         cfg.link_approval_channel_id,
@@ -256,7 +263,11 @@ class HsHubStack(cdk.Stack):
 
         # ------------------------------------------------------------ functions
         code = lambda_.Code.from_asset(str(LAMBDA_BUILD))
-        common_env = {"TABLE_NAME": table.table_name, "LOG_LEVEL": "INFO"}
+        common_env = {
+            "TABLE_NAME": table.table_name,
+            "LOG_LEVEL": "INFO",
+            "CORP_DISPLAY_NAMES": cfg.corp_display_names_json,
+        }
 
         def fn(
             name: str, handler: str, *, timeout: int, memory: int = 256, env: dict[str, str] | None = None
