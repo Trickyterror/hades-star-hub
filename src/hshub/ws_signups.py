@@ -31,7 +31,6 @@ class CorpCfg:
     slots: tuple[str, str]  # names of WS1 and WS2, e.g. ("Kronos", "Gaia")
     hidden: tuple[bool, bool]  # hidden when first set up (officers change it afterwards)
     art: str = "titans"  # emblem web/assets/ws-<art>.png and accent colour
-    level: int | None = None  # corp level when the hub has no live one
 
 
 ART_COLORS = {"titans": 0xD62830, "kitties": 0x3BA7FF, "nebulae": 0xF0B232, "raptor": 0xF0386B}
@@ -54,7 +53,7 @@ AVAILABILITY_LEVELS = {
 }
 
 
-ART_VERSION = "5"  # bump when web/assets/ws-* change: Discord caches images by URL
+ART_VERSION = "6"  # bump when web/assets/ws-* change: Discord caches images by URL
 
 
 def asset_url(name: str) -> str | None:
@@ -75,7 +74,6 @@ def corps_config() -> list[CorpCfg]:
             (str(c.get("slots", ["WS1", "WS2"])[0]), str(c.get("slots", ["WS1", "WS2"])[1])),
             (bool(c.get("hidden", [False, False])[0]), bool(c.get("hidden", [False, False])[1])),
             str(c.get("art", "titans")),
-            int(c["level"]) if c.get("level") else None,
         )
         for c in raw
     ]
@@ -204,6 +202,8 @@ def roster_text(rows: list[dict[str, Any]]) -> str:
             if i < len(roster)
             else f"{KEYCAPS[i]} ▫️ *open*"
         )
+    if not bench:  # the bench appears once someone is on it (normally: the roster is full)
+        return "\n".join(out)
     out.append(f"**🛰️ Bench {len(bench)}/{BENCH_SIZE}**")
     for i in range(BENCH_SIZE):
         out.append(
@@ -222,7 +222,6 @@ def board_payload(
     corp_name: str,
     cfg: CorpCfg,
     slots: list[tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]],
-    level: int | None = None,
 ) -> dict[str, Any]:
     """One corp's board. slots: (state, next-cycle signups, running-cycle signups) for WS1, WS2."""
     fields = []
@@ -251,7 +250,7 @@ def board_payload(
     cid = cfg.corporation_id
     embed: dict[str, Any] = {
         "author": {"name": BRAND},
-        "title": (f"🪐 {corp_name}" + (f"  ·  Level {level}" if level else ""))[:256],
+        "title": f"🪐 {corp_name}"[:256],
         "description": "Tap **🚀 Sign up / change**: pick a White Star, availability and lead.",
         "color": color_of(cfg),
         "fields": fields + in_orbit,
