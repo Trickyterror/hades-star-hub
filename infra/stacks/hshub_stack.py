@@ -111,6 +111,9 @@ class Config:
     red_star_source: str  # "discord-channel" (default) or "webhook-relay"
     red_star_channel_ids: tuple[str, ...]
     featured_corp_ids: tuple[str, ...]  # shown first on the White Stars page, in this order
+    discord_guild_id: str = ""  # the corp's server: /link and its approvals work only there
+    link_approval_channel_id: str = ""  # where officers approve /link requests
+    officer_role_ids: tuple[str, ...] = ()  # roles allowed to approve links and link others
 
 
 RED_STAR_SOURCES = ("discord-channel", "webhook-relay")
@@ -132,7 +135,15 @@ def load_config(scope: Construct) -> Config:
         red_star_source=c.get("redStarSource", "discord-channel"),
         red_star_channel_ids=tuple(str(x) for x in c.get("redStarChannelIds", [])),
         featured_corp_ids=tuple(str(x) for x in c.get("featuredCorpIds", [])),
+        discord_guild_id=str(c.get("discordGuildId", "")),
+        link_approval_channel_id=str(c.get("linkApprovalChannelId", "")),
+        officer_role_ids=tuple(str(x) for x in c.get("officerRoleIds", [])),
     )
+    snowflakes = (cfg.discord_guild_id, cfg.link_approval_channel_id, *cfg.officer_role_ids)
+    if not all(x == "" or x.isdigit() for x in snowflakes):
+        raise ValueError(
+            "discordGuildId, linkApprovalChannelId and officerRoleIds must be numeric Discord IDs"
+        )
     if not all(len(x) == 64 and all(ch in "0123456789abcdef" for ch in x) for x in cfg.featured_corp_ids):
         raise ValueError("featuredCorpIds must be 64-character lowercase hex corporation IDs")
     if cfg.red_star_source not in RED_STAR_SOURCES:
@@ -473,9 +484,16 @@ class HsHubStack(cdk.Stack):
             env={
                 "DISCORD_PUBLIC_KEY": cfg.discord_public_key,
                 "SITE_URL": site_url,
+                "FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids),
+                "DISCORD_GUILD_ID": cfg.discord_guild_id,
+                "LINK_CHANNEL_ID": cfg.link_approval_channel_id,
+                "OFFICER_ROLE_IDS": ",".join(cfg.officer_role_ids),
+                "BOT_TOKEN_SECRET_ARN": bot_token.secret_arn,
             },
         )
-        table.grant_read_data(interactions_fn)
+        # Writes: Discord<->player links. Token: to post link requests for officers to approve.
+        table.grant_read_write_data(interactions_fn)
+        bot_token.grant_read(interactions_fn)
         http_api.add_routes(
             path="/discord/interactions",
             methods=[apigw.HttpMethod.POST],

@@ -213,8 +213,10 @@ def members(store: Any) -> dict[str, Any]:
         for ev in events
     ]
     records = store.players_white_star_records([p["player_id"] for p in players.values() if p["player_id"]])
+    linked = store.linked_player_ids()  # only whether a player is linked: never who they are on Discord
     for p in players.values():
         p["white_stars"] = records.get(p["player_id"] or "")
+        p["discord_linked"] = bool(p["player_id"]) and p["player_id"] in linked
     return {
         "corporations": [{"corporation_id": c, "name": names.get(c)} for c in ids if c in names],
         "seasons": seasons,

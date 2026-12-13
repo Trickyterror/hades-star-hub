@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import json
 import os
+import time
+from datetime import UTC, datetime
 from typing import Any
 
 from .. import discord, runtime
-from .api import active_white_stars_for
+from ..models import HEX64
+from ..store import name_key
+from .api import active_white_stars_for, featured_ids
 
 MAX_BODY = 64 * 1024
+API = "https://discord.com/api/v10"
+MEMBER_CACHE_S = 300  # player-name suggestions use a list of our corps' members this fresh
+_members: tuple[float, list[dict[str, Any]]] = (0.0, [])
 
 
 def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
@@ -27,24 +34,40 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
         return runtime.respond(401, {"message": "invalid request signature"})
 
     interaction = json.loads(body)
-    if interaction.get("type") == discord.PING:
+    kind = interaction.get("type")
+    if kind == discord.PING:
         return runtime.respond(200, {"type": discord.PONG})
-    if interaction.get("type") != discord.APPLICATION_COMMAND:
-        return runtime.respond(400)
-
-    name = interaction.get("data", {}).get("name")
-    runtime.log_event("command", name=name)
+    store = runtime.store()
     try:
-        reply = dispatch(name, discord.options(interaction), runtime.store(), os.environ.get("SITE_URL", ""))
+        if kind == discord.AUTOCOMPLETE:
+            return runtime.respond(200, suggest_players(store, interaction))
+        if kind == discord.MESSAGE_COMPONENT:
+            runtime.log_event("button", custom_id=str(interaction.get("data", {}).get("custom_id", ""))[:8])
+            return runtime.respond(200, press_link_button(store, interaction))
+        if kind != discord.APPLICATION_COMMAND:
+            return runtime.respond(400)
+        name = interaction.get("data", {}).get("name")
+        runtime.log_event("command", name=name)
+        reply = dispatch(
+            name, discord.options(interaction), store, os.environ.get("SITE_URL", ""), interaction
+        )
     except Exception:
-        runtime.log.exception("command failed")
+        runtime.log.exception("interaction failed")
         reply = discord.message("Something went wrong. Please try again later.", ephemeral=True)
     return runtime.respond(200, reply)
 
 
-def dispatch(name: str | None, opts: dict[str, Any], store: Any, site_url: str) -> dict[str, Any]:
+def dispatch(
+    name: str | None,
+    opts: dict[str, Any],
+    store: Any,
+    site_url: str,
+    interaction: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if name == "site":
         return discord.message(site_url or "The website isn't configured yet.", ephemeral=True)
+    if name in ("link", "unlink", "me", "stats"):
+        return link_command(name, opts, store, site_url, interaction or {})
     query = str(opts.get("name", ""))[:64]
     if name == "player":
         matches = store.find_player(query)
@@ -72,3 +95,203 @@ def dispatch(name: str | None, opts: dict[str, Any], store: Any, site_url: str) 
         live = active_white_stars_for(store, cid)
         return discord.message(discord.render_corp(corp, store.corp_white_stars(cid, 5), site_url, live))
     return discord.message("Unknown command.", ephemeral=True)
+
+
+# ---------------------------------------------------------------- linking
+
+
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _invoker(interaction: dict[str, Any]) -> tuple[str, str, list[str]]:
+    """(user id, display name, role ids) of whoever used the command or pressed the button."""
+    member = interaction.get("member") or {}
+    user = member.get("user") or interaction.get("user") or {}
+    name = member.get("nick") or user.get("global_name") or user.get("username") or "?"
+    return str(user.get("id", "")), str(name), [str(r) for r in member.get("roles") or []]
+
+
+def _in_our_server(interaction: dict[str, Any]) -> bool:
+    guild = os.environ.get("DISCORD_GUILD_ID", "")
+    return bool(guild) and str(interaction.get("guild_id", "")) == guild
+
+
+def _is_officer(roles: list[str]) -> bool:
+    officer_roles = {r.strip() for r in os.environ.get("OFFICER_ROLE_IDS", "").split(",") if r.strip()}
+    return bool(officer_roles & set(roles))
+
+
+def _resolved_member(interaction: dict[str, Any], user_id: str) -> str:
+    """A display name for a member picked in a user option."""
+    res = interaction.get("data", {}).get("resolved", {})
+    m = (res.get("members") or {}).get(user_id) or {}
+    u = (res.get("users") or {}).get(user_id) or {}
+    return str(m.get("nick") or u.get("global_name") or u.get("username") or user_id)
+
+
+def our_members(store: Any) -> list[dict[str, Any]]:
+    """Current members of our corps (cached briefly: autocomplete runs on every keystroke)."""
+    global _members
+    at, cached = _members
+    if time.monotonic() - at < MEMBER_CACHE_S and cached:
+        return cached
+    names = {c["corporation_id"]: c["name"] for c in store.list_corps()}
+    out = []
+    for cid in featured_ids() or list(names):
+        for m in store.corp_members(cid):
+            out.append({**m, "corporation_name": names.get(cid)})
+    _members = (time.monotonic(), out)
+    return out
+
+
+def suggest_players(store: Any, interaction: dict[str, Any]) -> dict[str, Any]:
+    typed = next(
+        (str(o.get("value", "")) for o in interaction.get("data", {}).get("options", []) if o.get("focused")),
+        "",
+    )
+    key = name_key(typed)
+    members = our_members(store)
+    hits = [m for m in members if key in name_key(m["name"])] if key else members
+    hits.sort(key=lambda m: (not name_key(m["name"]).startswith(key), -m.get("total_runs", 0)))
+    return discord.autocomplete(
+        [(f"{m['name']} · {m.get('corporation_name') or '?'}", m["player_id"]) for m in hits]
+    )
+
+
+def _player_from_option(store: Any, value: Any) -> dict[str, Any] | None:
+    """The player picked from the suggestions (their id), or typed by exact name."""
+    value = str(value or "").strip()
+    if not HEX64.match(value):
+        found = store.find_player(value[:64])
+        if len(found) != 1:
+            return None
+        value = found[0]["player_id"]
+    player: dict[str, Any] | None = store.get_player(value)
+    return player
+
+
+def post_approval_request(payload: dict[str, Any]) -> bool:
+    """Post the officers' approval message. False if it couldn't be posted."""
+    channel = os.environ.get("LINK_CHANNEL_ID", "")
+    token = runtime.secret("BOT_TOKEN_SECRET_ARN")
+    if not channel.isdigit() or token is None:
+        return False
+    status, _h, _b = runtime.http_request(
+        f"{API}/channels/{channel}/messages",
+        method="POST",
+        data=json.dumps(payload).encode(),
+        hdrs={"authorization": f"Bot {token}", "content-type": "application/json"},
+        timeout=2.0,  # Discord wants the interaction answered within 3 seconds
+    )
+    if status >= 300:
+        runtime.log_event("approval_post_failed", status=status)
+        return False
+    return True
+
+
+def link_command(
+    name: str, opts: dict[str, Any], store: Any, site_url: str, interaction: dict[str, Any]
+) -> dict[str, Any]:
+    if not _in_our_server(interaction):
+        return discord.message("Use this command in the corp's Discord server.", ephemeral=True)
+    uid, uname, roles = _invoker(interaction)
+    officer = _is_officer(roles)
+    target = str(opts.get("member") or "")
+
+    if name == "me" or name == "stats":
+        who = uid if name == "me" else target
+        link = store.get_link(who)
+        if not link or link["status"] != "approved":
+            if name == "me":
+                pending = " Your request is waiting for an officer." if link else ""
+                return discord.message(
+                    f"You haven't linked an in-game player yet.{pending} Use `/link` to link yours.",
+                    ephemeral=True,
+                )
+            return discord.message(f"<@{who}> hasn't linked an in-game player.", ephemeral=True)
+        p = store.get_player(link["player_id"]) or {"name": link["player_name"]}
+        url = f"\n<{site_url}/#/player/{link['player_id']}>" if site_url else ""
+        return discord.message(discord.render_player(p, None, True) + url)
+
+    if name == "unlink":
+        who = target or uid
+        if who != uid and not officer:
+            return discord.message("Only officers can unlink another member.", ephemeral=True)
+        gone = store.unlink(who)
+        runtime.log_event("unlink", by_officer=who != uid)
+        whose = "Your" if who == uid else f"<@{who}>'s"
+        return discord.message(
+            f"{whose} link was removed." if gone else "There was no link to remove.", ephemeral=True
+        )
+
+    # /link
+    player = _player_from_option(store, opts.get("player"))
+    if player is None:
+        return discord.message(
+            "I couldn't find that player. Pick your name from the list as you type.", ephemeral=True
+        )
+    pid, pname = player["player_id"], player["name"]
+    holder = store.player_link_holder(pid)
+    if target:
+        if not officer:
+            return discord.message("Only officers can link another member.", ephemeral=True)
+        if store.set_link(target, _resolved_member(interaction, target), pid, pname, uid, _now()) == "taken":
+            return discord.message(
+                f"**{discord.esc(pname)}** is already linked to <@{holder}>. Unlink them first.",
+                ephemeral=True,
+            )
+        runtime.log_event("link", direct=True)
+        return discord.message(f"Linked <@{target}> to **{discord.esc(pname)}**.", ephemeral=True)
+
+    if holder == uid:
+        return discord.message(f"You're already linked to **{discord.esc(pname)}**.", ephemeral=True)
+    if holder:
+        return discord.message(
+            f"**{discord.esc(pname)}** is already linked to another member. Ask an officer if that's wrong.",
+            ephemeral=True,
+        )
+    store.request_link(uid, uname, pid, pname, _now())
+    corp = store.get_corp(player.get("corporation_id") or "") if player.get("corporation_id") else None
+    posted = post_approval_request(
+        discord.link_request_message(uid, uname, player, corp["name"] if corp else None, site_url)
+    )
+    runtime.log_event("link_requested", posted=posted)
+    if not posted:
+        return discord.message(
+            f"Your request to link **{discord.esc(pname)}** is saved, but I couldn't notify the officers. "
+            "Please ask one to approve it with `/link member:@you`.",
+            ephemeral=True,
+        )
+    return discord.message(
+        f"Thanks! Your request to link **{discord.esc(pname)}** is waiting for an officer to approve it.",
+        ephemeral=True,
+    )
+
+
+def press_link_button(store: Any, interaction: dict[str, Any]) -> dict[str, Any]:
+    parsed = discord.parse_link_button(str(interaction.get("data", {}).get("custom_id", "")))
+    if parsed is None or not _in_our_server(interaction):
+        return discord.message("That button isn't recognised.", ephemeral=True)
+    action, member_id, pid = parsed
+    officer_id, _name, roles = _invoker(interaction)
+    if not _is_officer(roles):
+        return discord.message("Only officers can approve or reject link requests.", ephemeral=True)
+    link = store.get_link(member_id)
+    pname = link["player_name"] if link and link["player_id"] == pid else "that player"
+    result = store.decide_link(member_id, pid, action == "a", officer_id, _now())
+    runtime.log_event("link_decided", result=result)
+    if result == "approved":
+        return discord.update(
+            f"✅ <@{member_id}> is linked to **{discord.esc(pname)}**. Approved by <@{officer_id}>."
+        )
+    if result == "rejected":
+        return discord.update(
+            f"❌ <@{member_id}>'s request for **{discord.esc(pname)}** was rejected by <@{officer_id}>."
+        )
+    if result == "taken":
+        holder = store.player_link_holder(pid)
+        return discord.message(
+            f"**{discord.esc(pname)}** is already linked to <@{holder}>. Unlink them first.", ephemeral=True
+        )
+    return discord.update(f"ℹ️ This request for <@{member_id}> was already handled or replaced.")
