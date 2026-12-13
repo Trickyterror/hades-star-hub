@@ -677,9 +677,7 @@ def board_for(store: Any, cfg: ws.CorpCfg, now: datetime) -> dict[str, Any] | No
             else []
         )
         parts.append((st, nxt, running))
-    corp = store.get_corp(cfg.corporation_id) or {}
-    level = corp.get("level") or cfg.level  # the live feed's level when known
-    return ws.board_payload(corp_name(store, cfg.corporation_id), cfg, parts, int(level) if level else None)
+    return ws.board_payload(corp_name(store, cfg.corporation_id), cfg, parts)
 
 
 def sync_boards(store: Any, rest: Rest, channel: str, now: datetime) -> dict[str, int]:

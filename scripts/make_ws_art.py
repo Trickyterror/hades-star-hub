@@ -1,5 +1,5 @@
 """Draw the White Star signup art from the corp's own artwork: the banner, the brand icon,
-and each corp's emblem (cut from the Φ emblem) with its level badge.
+and each corp's emblem (cut from the Φ emblem) and name plate.
 
     python3 scripts/make_ws_art.py    # writes web/assets/ws-*.png (served by the website)
 
@@ -41,15 +41,10 @@ HEX_R = 172
 
 
 def ws_corps() -> list[dict]:
-    """The signup corps from the deployment config (wsCorps: art, name, level)."""
+    """The signup corps from the deployment config (wsCorps: art, name)."""
     import json
 
     return json.loads((ROOT / "infra" / "cdk.json").read_text("utf-8"))["context"]["hshub"].get("wsCorps", [])
-
-
-def corp_levels() -> dict[str, int]:
-    """Corp levels for the badges, from the deployment config (wsCorps[].level)."""
-    return {c["art"]: int(c["level"]) for c in ws_corps() if c.get("level")}
 
 
 # Name colours on the nameplates (match the boards' accent colours).
@@ -74,11 +69,11 @@ def soft_stars(w: int, h: int, seed: int) -> Image.Image:
     return img
 
 
-def nameplate(art: str, name: str, level: int | None) -> Image.Image:
+def nameplate(art: str, name: str) -> Image.Image:
     """The corp's name, large and in its colour, over faint stars, with its emblem."""
     w, h = 1000, 150
     img = soft_stars(w, h, sum(map(ord, art)))
-    emb = hex_emblem(art, None).resize((120, 120), Image.LANCZOS)
+    emb = hex_emblem(art).resize((120, 120), Image.LANCZOS)
     img.alpha_composite(emb, (24, 15))
     d = ImageDraw.Draw(img)
     color = NAME_COLORS.get(art, (240, 240, 250))
@@ -87,18 +82,15 @@ def nameplate(art: str, name: str, level: int | None) -> Image.Image:
     while d.textlength(name, font=font) > w - 200 and size > 40:
         size -= 4
         font = ImageFont.truetype(BOLD, size)
-    y = (h - size) / 2 - 12
+    y = (h - size) / 2 - 8
     for dx, dy in ((3, 3), (2, 2)):
         d.text((168 + dx, y + dy), name, font=font, fill=(0, 0, 0, 200))
     d.text((168, y), name, font=font, fill=(*color, 255))
-    if level:
-        small = ImageFont.truetype(COND, 26)
-        spaced(d, (172, y + size + 14), f"CORP LEVEL {level}", small, (210, 215, 235), 3)
     return img
 
 
-def hex_emblem(art: str, level: int | None) -> Image.Image:
-    """The corp's emblem cut from the Φ emblem, with the in-game level badge bottom-right."""
+def hex_emblem(art: str) -> Image.Image:
+    """The corp's emblem cut from the Φ emblem."""
     src = Image.open(ART / "titans-phi-emblem.png").convert("RGBA")
     cx, cy = CORP_HEXES[art]
     crop = src.crop((cx - HEX_R, cy - HEX_R, cx + HEX_R, cy + HEX_R))
@@ -112,19 +104,7 @@ def hex_emblem(art: str, level: int | None) -> Image.Image:
     ]
     ImageDraw.Draw(mask).polygon(pts, fill=255)
     crop.putalpha(mask)
-    img = crop.resize((256, 256), Image.LANCZOS)
-    if level:
-        d = ImageDraw.Draw(img)
-        font = ImageFont.truetype(BOLD, 44 if level < 10 else 40)
-        box = (170, 178, 246, 246)
-        d.rounded_rectangle(box, radius=14, fill=(12, 10, 14, 255))
-        d.rounded_rectangle(
-            (box[0] + 5, box[1] + 5, box[2] - 5, box[3] - 5), radius=10, fill=(232, 128, 40, 255)
-        )
-        text = str(level)
-        w = d.textlength(text, font=font)
-        d.text(((box[0] + box[2] - w) / 2, box[1] + 9), text, font=font, fill=(255, 245, 230, 255))
-    return img
+    return crop.resize((256, 256), Image.LANCZOS)
 
 
 def titans_banner() -> Image.Image:
@@ -156,11 +136,10 @@ def main() -> None:
     Image.open(ART / "titans-phi-emblem.png").convert("RGBA").resize((256, 256), Image.LANCZOS).save(
         OUT / "ws-brand.png"
     )
-    levels = corp_levels()
     for name in CORP_HEXES:
-        hex_emblem(name, levels.get(name)).save(OUT / f"ws-{name}.png")
+        hex_emblem(name).save(OUT / f"ws-{name}.png")
     for c in ws_corps():
-        nameplate(c["art"], c.get("name", c["art"]), c.get("level")).save(OUT / f"ws-name-{c['art']}.png")
+        nameplate(c["art"], c.get("name", c["art"])).save(OUT / f"ws-name-{c['art']}.png")
     for f in sorted(OUT.glob("ws-*.png")):
         print(f.name, f.stat().st_size // 1024, "KB")
 

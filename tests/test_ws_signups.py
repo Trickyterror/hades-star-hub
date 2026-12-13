@@ -29,7 +29,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "WS_CORPS",
         json.dumps(
             [
-                {"id": TITANS, "slots": ["Kronos", "Gaia"], "level": 18},
+                {"id": TITANS, "slots": ["Kronos", "Gaia"]},
                 {"id": KITTIES, "slots": ["WS1", "WS2"]},
                 {"id": NEBULAE, "slots": ["WS1", "WS2"]},
                 {"id": RAPTOR, "slots": ["WS1", "WS2"], "hidden": [True, True]},
@@ -321,8 +321,13 @@ def test_board_shows_every_place(store: Any) -> None:
     act(store, f"ws:pa:{TITANS}", values=["7"])
     board = h.board_for(store, h.corp_cfg(TITANS), h.now_utc())  # type: ignore[arg-type]
     kronos = board["embeds"][0]["fields"][0]["value"]  # type: ignore[index]
-    assert "1️⃣ user01 `▰▰▰▰▰▰▰▱▱▱`" in kronos and "🔟 ▫️ *open*" in kronos and "🅑5 ▫️ *open*" in kronos
-    assert kronos.count("*open*") == ws.ROSTER_SIZE + ws.BENCH_SIZE - 1
+    assert "1️⃣ user01 `▰▰▰▰▰▰▰▱▱▱`" in kronos and "🔟 ▫️ *open*" in kronos
+    assert kronos.count("*open*") == ws.ROSTER_SIZE - 1 and "Bench" not in kronos  # no bench until needed
+    for i in range(ws.ROSTER_SIZE):  # fill the roster: the 11th goes to the bench, which now shows
+        act(store, f"ws:pw:{TITANS}", f"6{i:017d}", values=["1"])
+    board = h.board_for(store, h.corp_cfg(TITANS), h.now_utc())  # type: ignore[arg-type]
+    kronos = board["embeds"][0]["fields"][0]["value"]  # type: ignore[index]
+    assert "**🛰️ Bench 1/5**" in kronos and "🅑5 ▫️ *open*" in kronos
     assert len(kronos) <= 1024
 
 
@@ -381,13 +386,6 @@ def test_dismiss_deletes_the_panel(monkeypatch: pytest.MonkeyPatch) -> None:
     ]
     h.tick({"dismiss": {"app_id": "x", "token": "../../evil"}}, None)
     assert len(calls) == 1  # malformed ids are ignored
-
-
-def test_board_title_shows_the_corp_level(store: Any) -> None:
-    board = h.board_for(store, h.corp_cfg(TITANS), h.now_utc())  # type: ignore[arg-type]
-    assert board["embeds"][0]["title"].endswith("·  Level 18")  # type: ignore[index]
-    kitties = h.board_for(store, h.corp_cfg(KITTIES), h.now_utc())  # type: ignore[arg-type]
-    assert "Level" not in kitties["embeds"][0]["title"]  # type: ignore[index]
 
 
 def test_nameplate_above_each_board(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
