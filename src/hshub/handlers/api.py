@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from datetime import date, timedelta
 from typing import Any
 
-from .. import corp_names, runtime
+from .. import corp_names, runtime, ws_teams
 from ..models import HEX64
 from ..store import rse_season
 
 CACHE_S = 60
 _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/corps$"), "corps"),
+    (re.compile(r"^/api/overview$"), "overview"),
     (re.compile(r"^/api/corps/([0-9a-f]{64})/whitestars$"), "corp_whitestars"),
     (re.compile(r"^/api/corps/([0-9a-f]{64})$"), "corp"),
     (re.compile(r"^/api/players/([0-9a-f]{64})$"), "player"),
@@ -146,6 +148,80 @@ def red_stars(store: Any) -> dict[str, Any]:
     }
 
 
+def _ws_art() -> dict[str, str]:
+    """corp id -> emblem name (assets/ws-<art>.png), from the signup config."""
+    try:
+        corps = json.loads(os.environ.get("WS_CORPS", "[]"))
+    except ValueError:
+        return {}
+    return {
+        str(c["id"]): str(c["art"]) for c in corps if isinstance(c, dict) and c.get("id") and c.get("art")
+    }
+
+
+def corp_white_stars_with_teams(store: Any, cid: str) -> list[dict[str, Any]]:
+    """Every White Star the corp has finished, newest first, each with its team (A/B or None)."""
+    return ws_teams.fill_teams(store.corp_white_stars(cid, 2000))
+
+
+def _ws_highlights(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    oldest_first = sorted(rows, key=lambda m: m.get("ended_at") or "")
+    wins = [m for m in rows if m["result"] == "win"]
+    biggest = max(
+        wins, key=lambda m: (m["score"] - m["opponent_score"], m.get("ended_at") or ""), default=None
+    )
+    rec = {r: sum(1 for m in rows if m["result"] == r) for r in ("win", "loss", "draw")}
+    return {
+        **rec,
+        "played": len(rows),
+        "best_streak": ws_teams.best_streak(oldest_first),
+        "biggest_win": biggest
+        and {k: biggest.get(k) for k in ("score", "opponent_score", "opponent_name", "ended_at")},
+    }
+
+
+def overview(store: Any) -> dict[str, Any]:
+    """The home page: our corps' White Star and Red Star headlines, teams and monthly Red Stars."""
+    art = _ws_art()
+    corps = []
+    for cid in featured_ids():
+        corp = store.get_corp(cid)
+        if corp is None:
+            continue
+        ws = corp_white_stars_with_teams(store, cid)
+        rs = store.corp_red_star_stats(cid) or {}
+        corps.append(
+            {
+                "corporation_id": cid,
+                "name": corp["name"],
+                "level": corp.get("level"),
+                "art": art.get(cid),
+                "white_stars": _ws_highlights(ws),
+                "teams": ws_teams.team_records(cid, ws),
+                "recent": [m["result"] for m in ws[:10]],
+                "red_stars": {k: rs.get(k) for k in ("runs", "dark", "event_points", "best", "by_month")},
+            }
+        )
+    names = _corp_names(store)
+    places = [
+        {
+            "season": ev["season"],
+            "event": ev["event"],
+            "corporation_id": r["corporation_id"],
+            "place": r["place"],
+        }
+        for ev in (_event_view(e, rows) for e, rows in _merged_events(store, names).items())
+        for r in ev["corps"]
+        if r.get("place") and r["corporation_id"] in featured_ids()
+    ]
+    best_place = min(places, key=lambda p: (p["place"], p["event"]), default=None)
+    return {
+        "corps": corps,
+        "best_event_place": best_place,
+        "top10_finishes": sum(1 for p in places if p["place"] <= 10),
+    }
+
+
 def red_star_event(store: Any, event: str) -> tuple[int, Any]:
     names = _corp_names(store)
     rows = _merged_events(store, names).get(event)
@@ -242,17 +318,22 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
         if name == "corps":
             return 200, {"corporations": corp_names.ordered(store.list_corps(), featured_ids())}
         if name == "corp_whitestars":
-            return 200, {"whitestars": store.corp_white_stars(m.group(1), _limit(qs, 1000, 2000))}
+            rows = corp_white_stars_with_teams(store, m.group(1))
+            return 200, {"whitestars": rows[: _limit(qs, 1000, 2000)]}
         if name == "corp":
             cid = m.group(1)
             corp = store.get_corp(cid)
             if corp is None:
                 return 404, {"message": "corporation not found"}
+            ws_rows = corp_white_stars_with_teams(store, cid)
             return 200, {
                 "corporation": corp,
+                "art": _ws_art().get(cid),
+                "red_stars": store.corp_red_star_stats(cid),
                 "members": store.corp_members(cid) if corp.get("tracked") else [],
                 "runs": store.corp_runs(cid, _limit(qs, 50, 200)),
-                "whitestars": store.corp_white_stars(cid, 25),
+                "whitestars": ws_rows[:25],
+                "teams": ws_teams.team_records(cid, ws_rows),
                 "live_whitestars": active_white_stars_for(store, cid),
                 "progression": store.corp_progression(cid, 30),
             }
@@ -285,6 +366,8 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return red_star_event(store, m.group(1))
         if name == "members":
             return 200, members(store)
+        if name == "overview":
+            return 200, overview(store)
     return 404, {"message": "not found"}
 
 

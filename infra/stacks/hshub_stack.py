@@ -267,6 +267,7 @@ class HsHubStack(cdk.Stack):
             "TABLE_NAME": table.table_name,
             "LOG_LEVEL": "INFO",
             "CORP_DISPLAY_NAMES": cfg.corp_display_names_json,
+            "WS_CORPS": cfg.ws_corps_json,  # team names (Kronos/Gaia) and emblems for the site
         }
 
         def fn(

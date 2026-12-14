@@ -1,4 +1,4 @@
-// Hades' Star Hub front end. No framework, no build step, no third-party code.
+// Titans Star Hub front end. No framework, no build step, no third-party code.
 // All game data is inserted with textContent (never innerHTML), so player-chosen
 // names cannot inject markup; the CSP also forbids inline script.
 "use strict";
@@ -104,14 +104,135 @@ function liveTable(rows, perspective) {
     "No White Stars in progress.");
 }
 
+// ---- SVG and charts -------------------------------------------------------------------
+const SVGNS = "http://www.w3.org/2000/svg";
+function svg(tag, attrs, ...children) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined) el.setAttribute(k, String(v));
+  for (const c of children.flat(Infinity)) if (c) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+const ARTS = ["titans", "kitties", "nebulae", "raptor"];
+const artClass = (art) => (ARTS.includes(art) ? art : "other");
+const emblem = (art, size) => (ARTS.includes(art) ? h("img", { src: `/assets/ws-${art}.png`, alt: "", width: size, height: size }) : null);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthName = (ym, long) => `${MONTHS[+ym.slice(5, 7) - 1]} ${long ? ym.slice(0, 4) : `'${ym.slice(2, 4)}`}`;
+function monthRange(first, last) {
+  const out = [];
+  let [y, m] = first.split("-").map(Number);
+  const [ly, lm] = last.split("-").map(Number);
+  while (y < ly || (y === ly && m <= lm)) {
+    out.push(`${y}-${String(m).padStart(2, "0")}`);
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+  }
+  return out;
+}
+function niceMax(v) {
+  if (v <= 0) return 10;
+  const p = 10 ** Math.floor(Math.log10(v));
+  return [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((x) => x * p).find((x) => x >= v);
+}
+
+// Line chart of Red Stars per month. series: [{ name, art, byMonth: {"YYYY-MM": n} }]
+function monthlyChart(series, caption) {
+  const keys = series.flatMap((s) => Object.keys(s.byMonth || {})).sort();
+  if (!keys.length) return h("p", { class: "muted" }, "No Red Stars counted yet.");
+  const months = monthRange(keys[0], keys[keys.length - 1]);
+  const rows = series.map((s) => ({ ...s, values: months.map((m) => (s.byMonth || {})[m] || 0) }));
+  const W = 960, H = 320, L = 48, R = rows.length > 1 ? 128 : 24, T = 14, B = 30;
+  const top = niceMax(Math.max(...rows.flatMap((r) => r.values)));
+  const x = (i) => L + (months.length === 1 ? 0 : (i * (W - L - R)) / (months.length - 1));
+  const y = (v) => T + (H - T - B) * (1 - v / top);
+  const grid = svg("g", { class: "grid" }, [0, 1, 2, 3, 4].map((k) => svg("line", { x1: L, x2: W - R, y1: y((top * k) / 4), y2: y((top * k) / 4) })));
+  const step = Math.max(1, Math.ceil(months.length / 12));
+  const axis = svg("g", { class: "axis" },
+    [0, 1, 2, 3, 4].map((k) => svg("text", { x: L - 8, y: y((top * k) / 4) + 4, "text-anchor": "end" }, fmtNum((top * k) / 4))),
+    months.map((m, i) => (i % step === 0 ? svg("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, monthName(m)) : null)));
+  const lines = rows.map((r) => svg("path", {
+    class: `series s-${artClass(r.art)}`,
+    d: r.values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(""),
+  }));
+  // Names at the line ends, nudged apart so they never overlap.
+  const ends = rows.map((r) => ({ r, y: y(r.values[r.values.length - 1]) })).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 14);
+  const labels = rows.length > 1
+    ? ends.map((e) => svg("text", { class: "endlabel", x: W - R + 8, y: e.y + 4 }, e.r.name))
+    : [];
+  const cross = svg("line", { class: "crosshair", y1: T, y2: H - B, visibility: "hidden" });
+  const dots = rows.map((r) => svg("circle", { class: `dot s-${artClass(r.art)}`, r: 4.5, visibility: "hidden" }));
+  const hit = svg("rect", { x: L - 10, y: 0, width: W - L - R + 20, height: H, fill: "transparent" });
+  const chartSvg = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": caption }, grid, axis, lines, labels, cross, dots, hit);
+  const tip = h("div", { class: "tip", hidden: true });
+  const box = h("div", { class: "chart" },
+    rows.length > 1
+      ? h("ul", { class: "legend" }, rows.map((r) => h("li", {}, h("span", { class: `swatch ${artClass(r.art)}` }), r.name)))
+      : null,
+    chartSvg, tip);
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  const show = (evt) => {
+    const rect = chartSvg.getBoundingClientRect();
+    const px = ((evt.clientX - rect.left) / rect.width) * W;
+    const i = Math.max(0, Math.min(months.length - 1, Math.round(((px - L) / (W - L - R)) * (months.length - 1))));
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+    dots.forEach((d, k) => { d.setAttribute("cx", x(i)); d.setAttribute("cy", y(rows[k].values[i])); d.setAttribute("visibility", "visible"); });
+    tip.replaceChildren(
+      h("div", { class: "t" }, monthName(months[i], true), months[i] === thisMonth ? h("span", { class: "muted" }, " (so far)") : null),
+      [...rows].sort((a, b) => b.values[i] - a.values[i]).map((r) =>
+        h("div", { class: "r" }, h("span", {}, h("span", { class: `swatch ${artClass(r.art)}` }), r.name), h("b", {}, fmtNum(r.values[i])))));
+    tip.hidden = false;
+    const bx = box.getBoundingClientRect();
+    const left = evt.clientX - bx.left + 16;
+    tip.style.left = `${Math.min(left, bx.width - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${Math.max(8, evt.clientY - bx.top - tip.offsetHeight - 12)}px`;
+  };
+  const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dots.forEach((d) => d.setAttribute("visibility", "hidden")); };
+  hit.addEventListener("pointermove", show);
+  hit.addEventListener("pointerdown", show);
+  hit.addEventListener("pointerleave", hide);
+  return [box,
+    h("details", { class: "data" }, h("summary", {}, "Show as a table"),
+      table(["Month", ...rows.map((r) => r.name)],
+        [...months].reverse().map((m, i) => [monthName(m, true), ...rows.map((r) => fmtNum(r.values[months.length - 1 - i]))]), ""))];
+}
+
+const fmtShort = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}K` : fmtNum(n));
+const pctNum = (r) => { const n = (r.win || 0) + (r.loss || 0) + (r.draw || 0); return n ? Math.round((100 * r.win) / n) : null; };
+const tile = (big, label, small, cls) => h("div", { class: cls || null },
+  h("span", { class: `big${cls === "feature" ? " gold" : ""}` }, big), h("span", {}, label), small ? h("span", { class: "small" }, small) : null);
+
+function winBar(r) {
+  const n = (r.win || 0) + (r.loss || 0) + (r.draw || 0);
+  if (!n) return null;
+  const bar = h("div", { class: "winbar", role: "img", "aria-label": `${r.win} won, ${r.loss} lost, ${r.draw} drawn` });
+  for (const [cls, v] of [["w", r.win], ["l", r.loss], ["d", r.draw]]) {
+    if (!v) continue;
+    const seg = h("span", { class: cls });
+    seg.style.flex = `${v} 1 0`;  // set through the CSSOM: the CSP allows this, not inline style attributes
+    bar.append(seg);
+  }
+  return bar;
+}
+
+function teamCards(teams) {
+  const played = (teams || []).filter((t) => t.played);
+  if (!played.length) return null;
+  return h("div", { class: "teams" }, played.map((t) => h("div", { class: "team" },
+    h("span", { class: "pct" }, `${pctNum(t)}%`),
+    h("span", { class: "name" }, t.name),
+    h("span", { class: "meta" }, `${t.win}–${t.loss}–${t.draw} · ${t.played} White Stars · best streak ${t.best_streak}`),
+    winBar(t))));
+}
+
 const corpLink = (id, name) => h("a", { href: `#/corp/${id}` }, name);
 const playerLink = (id, name) => h("a", { href: `#/player/${id}` }, name);
 const resultBadge = (r) => h("span", { class: `badge ${r}` }, r.toUpperCase());
 
 // The corp's recent White Stars, with a button that loads its whole history, by year.
-function wsHistory(id, recent, rec) {
+function wsHistory(id, recent, rec, teams) {
+  const names = Object.fromEntries((teams || []).map((t) => [t.team, t.name]));
   const total = (rec.win || 0) + (rec.loss || 0) + (rec.draw || 0);
-  const box = h("div", {}, wsTable(recent, true));
+  const box = h("div", {}, wsTable(recent, true, names));
   if (total <= recent.length) return box;
   const btn = h("button", { type: "button", class: "more" }, `Show all ${fmtNum(total)} White Stars`);
   btn.addEventListener("click", async () => {
@@ -129,16 +250,18 @@ function wsHistory(id, recent, rec) {
       const n = (r) => rows.filter((w) => w.result === r).length;
       return h("details", { class: "year", open: y === [...years.keys()][0] },
         h("summary", {}, h("b", {}, y), h("span", { class: "muted" }, `  ${rows.length} White Stars · ${n("win")}–${n("loss")}–${n("draw")}`)),
-        wsTable(rows, true));
+        wsTable(rows, true, names));
     }));
   });
   return [box, btn];
 }
 
-function wsTable(rows, perspective) {
+function wsTable(rows, perspective, teamNames) {
   // Results from the corp's own channel also carry XP gained and who played.
   const withXp = rows.some((w) => w.xp_gained !== null && w.xp_gained !== undefined);
+  const withTeam = perspective && teamNames && rows.some((w) => w.team);
   const head = perspective ? ["Ended", "Result", "Score", "Opponent"] : ["Ended", "Corporation", "Score", "Opponent"];
+  if (withTeam) head.splice(1, 0, "Team");
   return table(
     withXp ? [...head, "XP", "Players"] : head,
     rows.map((w) => {
@@ -148,6 +271,7 @@ function wsTable(rows, perspective) {
         `${w.score} – ${w.opponent_score}`,
         w.opponent_name,
       ];
+      if (withTeam) cells.splice(1, 0, w.team ? h("span", { class: "badge team" }, teamNames[w.team] || w.team) : "–");
       if (withXp) {
         const names = w.participants || [];
         cells.push(w.xp_gained ? `+${fmtNum(w.xp_gained)}` : "–",
@@ -159,13 +283,72 @@ function wsTable(rows, perspective) {
 }
 
 async function viewHome() {
-  const data = await api("/api/corps");
-  const corps = data ? data.corporations : [];
+  const [ov, all] = await Promise.all([api("/api/overview"), api("/api/corps")]);
+  const corps = ov ? ov.corps : [];
+  const titans = corps[0];
+  const kronos = titans && titans.teams.find((t) => t.team === "A" && t.played);
+  const ws = titans ? titans.white_stars : null;
+  const rsRuns = corps.reduce((t, c) => t + (c.red_stars.runs || 0), 0);
+  const rsDark = corps.reduce((t, c) => t + (c.red_stars.dark || 0), 0);
+  const bestRun = corps.map((c) => ({ c, b: c.red_stars.best })).filter((x) => x.b).sort((a, b) => b.b.points - a.b.points)[0];
+  const place = ov && ov.best_event_place;
+  const placeCorp = place && corps.find((c) => c.corporation_id === place.corporation_id);
+  const others = (all ? all.corporations : []).filter((c) => !corps.some((f) => f.corporation_id === c.corporation_id));
   return [
-    h("h1", {}, "Corporations"),
+    h("h1", { class: "sr-only" }, "Corporations"),
+    h("section", { class: "hero" },
+      h("div", { class: "hero-inner" },
+        h("img", { src: "/assets/ws-brand.png", alt: "", width: 120, height: 120 }),
+        h("div", {},
+          h("div", { class: "hero-h", "aria-hidden": "true" }, "Titans ", h("span", {}, "Star Hub")),
+          h("p", {}, "White Star & Red Star command"),
+          h("div", { class: "rule" }),
+          h("p", { class: "muted" }, "Titans o Terror · Three Kitties · Nebulae Traders · Raptor Armada")))),
+    titans
+      ? [h("h2", {}, "Highlights"),
+         h("div", { class: "stats" },
+           kronos ? tile(`${pctNum(kronos)}%`, "Kronos win rate", `${kronos.win}–${kronos.loss}–${kronos.draw} in ${kronos.played} White Stars`, "feature") : null,
+           ws && ws.played ? tile(`${ws.win}–${ws.loss}–${ws.draw}`, "Titans White Stars", `${pctNum(ws)}% won · ${ws.played} played`) : null,
+           ws && ws.best_streak ? tile(`${ws.best_streak}`, "Longest Titans win streak", "White Stars in a row") : null,
+           ws && ws.biggest_win ? tile(`${ws.biggest_win.score}–${ws.biggest_win.opponent_score}`, "Biggest White Star win", `vs ${ws.biggest_win.opponent_name}`) : null,
+           rsRuns ? tile(fmtNum(rsRuns), "Red Stars run", `${fmtNum(rsDark)} of them dark (${Math.round((100 * rsDark) / rsRuns)}%)`) : null,
+           titans.red_stars.event_points ? tile(fmtShort(titans.red_stars.event_points), "Titans RSE points", "all seasons") : null,
+           place ? tile(`#${place.place}`, "Best Red Star Event place", `${placeCorp ? placeCorp.name : ""}, season ${place.season}`) : null,
+           ov.top10_finishes ? tile(fmtNum(ov.top10_finishes), "Top-10 RSE finishes", "across our corps") : null,
+           bestRun ? tile(fmtNum(bestRun.b.points), "Best single run", `${bestRun.b.label} · ${bestRun.c.name}`) : null)]
+      : null,
     corps.length
-      ? h("ul", { class: "cards" }, corps.map((c) => h("li", {}, corpLink(c.corporation_id, c.name))))
-      : h("p", { class: "muted" }, "No corporations yet. Data appears within a minute of the first Red Star in the Discord channel."),
+      ? [h("h2", {}, "Our corporations"),
+         h("ul", { class: "corp-tiles" }, corps.map((c) => {
+           const r = c.white_stars;
+           return h("li", { class: `corp-tile ${artClass(c.art)}` },
+             h("div", { class: "corp-tile-head" }, emblem(c.art, 52),
+               h("div", {}, corpLink(c.corporation_id, c.name),
+                 c.level !== null && c.level !== undefined ? h("div", { class: "muted" }, `Level ${c.level}`) : null)),
+             h("div", { class: "corp-tile-row" }, h("span", {}, "White Stars"), h("b", {}, `${r.win}–${r.loss}–${r.draw}${r.played ? ` · ${pctNum(r)}%` : ""}`)),
+             winBar(r),
+             c.recent.length
+               ? h("div", { class: "form", title: "Last White Stars, newest first" }, c.recent.map((x) => h("span", { class: `badge ${x}` }, x[0].toUpperCase())))
+               : null,
+             c.teams.filter((t) => t.played).length
+               ? h("div", { class: "corp-tile-row" }, c.teams.filter((t) => t.played).map((t) => h("span", {}, `${t.name} `, h("b", {}, `${pctNum(t)}%`))))
+               : null,
+             h("div", { class: "corp-tile-row" }, h("span", {}, "Red Stars"), h("b", {}, fmtNum(c.red_stars.runs || 0))));
+         }))]
+      : h("p", { class: "muted" }, "No corporations yet."),
+    titans && titans.teams.some((t) => t.played)
+      ? [h("h2", {}, "Kronos & Gaia"), teamCards(titans.teams)]
+      : null,
+    corps.length
+      ? [h("h2", {}, "Red Stars per month"),
+         monthlyChart(corps.map((c) => ({ name: c.name, art: c.art, byMonth: c.red_stars.by_month })), "Red Stars run each month by corporation"),
+         h("p", { class: "muted chart-note" }, "Counted from our Discord webhook channel. The current month is still in progress.")]
+      : null,
+    others.length
+      ? [h("h2", {}, "Other corporations"),
+         h("details", {}, h("summary", { class: "muted" }, `${others.length} other corporations we've met`),
+           h("ul", { class: "cards" }, others.map((c) => h("li", {}, corpLink(c.corporation_id, c.name)))))]
+      : null,
   ];
 }
 
@@ -176,18 +359,28 @@ async function viewCorp(id) {
   const rec = c.white_star_record || {};
   const active = (data.live_whitestars || []).filter((w) => !w.ended);
   const progression = data.progression || [];
+  const rs = data.red_stars;
   return [
-    h("h1", {}, c.name),
+    h("div", { class: "page-head" }, emblem(data.art, 64), h("h1", {}, c.name)),
     h("div", { class: "stats" },
-      c.level !== null && c.level !== undefined
-        ? h("div", { title: `as of ${fmtDay(c.level_as_of)}` },
-            h("span", { class: "big" }, `L${c.level}`), h("span", {}, `${fmtNum(c.xp)} XP`))
-        : null,
-      h("div", { title: c.white_star_source === "channel" ? "From the corp's own Discord channel: every White Star" : "From the public match feed: about the last month" },
+      h("div", { title: c.white_star_source === "channel" ? "From the corp's own Discord channel and records: every White Star" : "From the public match feed: about the last month" },
         h("span", { class: "big" }, `${rec.win || 0}–${rec.loss || 0}–${rec.draw || 0}`),
-        h("span", {}, c.white_star_source === "channel" ? "White Star W–L–D (all time)" : "White Star W–L–D (last ~30 days)")),
-      c.white_star_xp ? h("div", {}, h("span", { class: "big" }, fmtNum(c.white_star_xp)), h("span", {}, "White Star XP gained")) : null,
+        h("span", {}, c.white_star_source === "channel" ? "White Stars W–L–D" : "White Stars W–L–D (last ~30 days)"),
+        pctNum(rec) !== null ? h("span", { class: "small" }, `${pctNum(rec)}% won`) : null),
+      c.white_star_xp ? tile(fmtNum(c.white_star_xp), "White Star XP gained") : null,
+      c.level !== null && c.level !== undefined ? h("div", { title: `as of ${fmtDay(c.level_as_of)}` },
+        h("span", { class: "big" }, `L${c.level}`), h("span", {}, `${fmtNum(c.xp)} XP`)) : null,
+      rs ? tile(fmtNum(rs.runs), "Red Stars run", `${fmtNum(rs.dark)} dark`) : null,
+      rs && rs.event_points ? tile(fmtShort(rs.event_points), "RSE points", "all seasons") : null,
       h("div", {}, h("span", { class: "big" }, data.members.length), h("span", {}, "Members tracked"))),
+    teamCards(data.teams) ? [h("h2", {}, "White Star teams"), teamCards(data.teams)] : null,
+    h("h2", {}, "White Stars in progress"),
+    liveTable(active, true),
+    h("h2", {}, "White Star results"),
+    wsHistory(id, data.whitestars, rec, data.teams),
+    rs && rs.by_month && Object.keys(rs.by_month).length
+      ? [h("h2", {}, "Red Stars per month"), monthlyChart([{ name: c.name, art: data.art, byMonth: rs.by_month }], `Red Stars run each month by ${c.name}`)]
+      : null,
     h("h2", {}, "Recent Red Stars"),
     table(["Started", "Star", "Players", "Duration", "Points"],
       data.runs.map((r) => [
@@ -197,10 +390,6 @@ async function viewCorp(id) {
         r.status === "running" ? h("span", { class: "badge running" }, "running") : fmtDur(r.duration_s),
         fmtNum(r.points),
       ]), "No Red Stars recorded yet."),
-    h("h2", {}, "White Stars in progress"),
-    liveTable(active, true),
-    h("h2", {}, "White Star results"),
-    wsHistory(id, data.whitestars, rec),
     progression.length > 1
       ? [h("h2", {}, "Level history"),
          table(["As of", "Level", "XP"], progression.map((p) => [fmtDay(p.as_of), `L${p.level}`, fmtNum(p.xp)]), "")]
@@ -219,7 +408,9 @@ async function viewPlayer(id) {
     (a[0] === "D") - (b[0] === "D") || parseInt(a.replace(/\D/g, ""), 10) - parseInt(b.replace(/\D/g, ""), 10));
   return [
     h("h1", {}, p.name),
-    h("p", {}, "Corporation: ", corpLink(p.corporation_id, p.corporation_name || "view"), ` · ${fmtNum(p.total_runs)} stars tracked`),
+    h("p", {}, "Corporation: ", corpLink(p.corporation_id, p.corporation_name || "view"), ` · ${fmtNum(p.total_runs)} Red Stars tracked`),
+    playerWhiteStars(data.white_stars),
+    h("h2", {}, "Red Stars"),
     table(["Star", "Runs", "Avg time", "Avg points", "Best"],
       levels.map(([label, s]) => [label, fmtNum(s.runs), fmtDur(s.avg_duration_s), fmtNum(s.avg_points), fmtNum(s.best_points)]),
       "No completed Red Stars yet."),
@@ -227,7 +418,6 @@ async function viewPlayer(id) {
     table(["Season", "Event", "Corporation", "Points", "Runs"],
       (data.red_star_events || []).map((e) => [playerSeasonText(e), eventLink({ event: e.event, ends: addDay(e.event) }), e.corporation_name || "–", h("b", {}, fmtNum(e.points)), fmtNum(e.runs)]),
       "No Red Star Event points recorded."),
-    playerWhiteStars(data.white_stars),
   ];
 }
 
@@ -464,12 +654,12 @@ async function viewMembers(seasonSel, corpSel) {
         { label: "Corporation", cell: (r) => r.p.corporation_name || "–", sort: (r) => corpRank(r.p.corporation_name) },
         { label: "Discord", cell: (r) => (r.p.discord_linked ? h("span", { title: "Linked with /link", "aria-label": "Linked" }, "✓") : ""),
           sort: (r) => (r.p.discord_linked ? 1 : null), desc: true },
-        { label: "Red Stars", cell: (r) => fmtNum(r.p.red_stars), sort: (r) => r.p.red_stars, desc: true },
-        { label: "Last Red Star", cell: (r) => (r.p.last_red_star ? h("span", { title: fmtDate(r.p.last_red_star) }, fmtDay(r.p.last_red_star)) : "–"),
-          sort: (r) => r.p.last_red_star, desc: true },
         { label: "White Stars", cell: (r) => fmtNum(r.ws), sort: (r) => r.ws || null, desc: true },
         { label: "W–L–D", cell: (r) => h("span", { title: r.p.white_stars ? `${winPct(r.p.white_stars)} won` : "" }, wldText(r.p.white_stars)),
           sort: (r) => (r.ws ? r.p.white_stars.win / r.ws : null), desc: true },
+        { label: "Red Stars", cell: (r) => fmtNum(r.p.red_stars), sort: (r) => r.p.red_stars, desc: true },
+        { label: "Last Red Star", cell: (r) => (r.p.last_red_star ? h("span", { title: fmtDate(r.p.last_red_star) }, fmtDay(r.p.last_red_star)) : "–"),
+          sort: (r) => r.p.last_red_star, desc: true },
         { label: "RSE points (all seasons)", cell: (r) => h("b", {}, fmtNum(r.total)), sort: (r) => r.total, desc: true },
         { label: "Seasons", cell: (r) => fmtNum(r.seasons), sort: (r) => r.seasons, desc: true },
         { label: "Best season", cell: (r) => bestCell(r.best), sort: (r) => (r.best ? r.best[1].points : null), desc: true },
@@ -518,7 +708,12 @@ async function render() {
     else nodes = await viewHome();
     app.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
     const title = nodes[0] && nodes[0].textContent;
-    document.title = title ? `${title} · Hades' Star Hub` : "Hades' Star Hub";
+    document.title = title && parts[0] ? `${title} · Titans Star Hub` : "Titans Star Hub";
+    document.querySelectorAll("[data-nav]").forEach((a) => {
+      const on = a.dataset.nav === (["whitestars", "redstars", "members"].includes(parts[0]) ? parts[0] : "");
+      a.classList.toggle("on", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
   } catch (err) {
     app.replaceChildren(h("p", { class: "error" }, "Couldn't load data. Please try again shortly."));
   }
