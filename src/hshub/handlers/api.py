@@ -24,6 +24,8 @@ _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/players/([0-9a-f]{64})$"), "player"),
     (re.compile(r"^/api/players$"), "player_search"),
     (re.compile(r"^/api/whitestars$"), "whitestars"),
+    (re.compile(r"^/api/whitestars/members$"), "ws_members"),
+    (re.compile(r"^/api/whitestars/activity$"), "ws_activity"),
     (re.compile(r"^/api/whitestars/active$"), "whitestars_active"),
     (re.compile(r"^/api/featured$"), "featured"),
     (re.compile(r"^/api/redstars$"), "redstars"),
@@ -275,6 +277,63 @@ def _member_highlights(store: Any, ws_rows: list[dict[str, Any]], events: list[s
     return {k: v and {f: v.get(f) for f in (*trim, *vals) if f in v} for k, v in out.items()}
 
 
+def ws_member_stats(store: Any) -> dict[str, Any]:
+    """Every member's White Stars across our corps (from each match's player list), plus counts
+    of the live posts that name them, by post type and the field that named them."""
+    names = _corp_names(store)
+    rows: list[dict[str, Any]] = []
+    team_names: dict[str, tuple[str, str]] = {}
+    for cid in featured_ids():
+        rows += corp_white_stars_with_teams(store, cid)
+        team_names[cid] = ws_teams.team_names(cid)
+    rows.sort(key=lambda r: (r.get("ended_at") or "", r["match_id"]))
+    players: dict[str, dict[str, Any]] = {}
+    for m in rows:
+        for pid, name in zip(m.get("participant_ids") or [], m.get("participants") or [], strict=False):
+            if not pid:
+                continue
+            p = players.setdefault(
+                pid,
+                {
+                    "player_id": pid,
+                    "played": 0,
+                    "win": 0,
+                    "loss": 0,
+                    "draw": 0,
+                    "best_streak": 0,
+                    "streak": 0,
+                    "teams": {},
+                },
+            )
+            cid = m["corporation_id"]
+            p.update(
+                name=name, corporation_id=cid, corporation_name=names.get(cid), last_played=m.get("ended_at")
+            )
+            p["played"] += 1
+            p[m["result"]] += 1
+            p["streak"] = p["streak"] + 1 if m["result"] == "win" else 0
+            p["best_streak"] = max(p["best_streak"], p["streak"])
+            if m.get("team") in ("A", "B"):
+                t = team_names[cid][0 if m["team"] == "A" else 1]
+                p["teams"][t] = p["teams"].get(t, 0) + 1
+    kinds: dict[str, int] = {}
+    for e in store.white_star_activity(5000):
+        for who in e.get("players") or []:
+            kind = f"{e['event_type']}:{who['role']}"
+            kinds[kind] = kinds.get(kind, 0) + 1
+            member = players.get(who["player_id"])
+            if member is not None:
+                counts = member.setdefault("activity", {})
+                counts[kind] = counts.get(kind, 0) + 1
+    return {
+        "players": sorted(players.values(), key=lambda p: (-p["played"], search.fold(p["name"]))),
+        "activity_kinds": sorted(kinds),
+        "team_names": list(
+            dict.fromkeys(n for pair in team_names.values() for n in pair if n not in ("WS1", "WS2"))
+        ),
+    }
+
+
 def quantum_stars(store: Any) -> dict[str, Any]:
     """Each corp's Quantum Star status (ours first, in order) and recent activity."""
     names, art = _corp_names(store), _ws_art()
@@ -498,6 +557,10 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return 200, overview(store)
         if name == "quantumstars":
             return 200, quantum_stars(store)
+        if name == "ws_members":
+            return 200, ws_member_stats(store)
+        if name == "ws_activity":
+            return 200, {"activity": store.white_star_activity(_limit(qs, 100, 500))}
     return 404, {"message": "not found"}
 
 

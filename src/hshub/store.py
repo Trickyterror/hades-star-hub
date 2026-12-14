@@ -182,6 +182,13 @@ class Store(Protocol):
     def quantum_star_states(self) -> list[dict[str, Any]]:
         """Each corp's latest Quantum Star status."""
 
+    def record_white_star_activity(self, ev: Any) -> bool:
+        """Store a live White Star post (and an index entry per player it names).
+        Returns False for a duplicate."""
+
+    def white_star_activity(self, limit: int) -> list[dict[str, Any]]:
+        """Live White Star posts across our corps, newest first."""
+
     def quantum_star_events(self, limit: int) -> list[dict[str, Any]]:
         """Quantum Star activity across corps, newest first."""
 
@@ -537,6 +544,7 @@ class MemoryStore:
         self.ws_board_state: dict[str, dict[str, Any]] = {}
         self.qs_events: dict[tuple[str, str], dict[str, Any]] = {}
         self.qs_states: dict[str, dict[str, Any]] = {}
+        self.ws_activity: dict[tuple[str, str], dict[str, Any]] = {}
         self.ws_history: dict[tuple[str, str], dict[str, Any]] = {}
 
     # -- writes ---------------------------------------------------------------
@@ -778,6 +786,17 @@ class MemoryStore:
         if updates_state(ev) and (cur is None or cur["updated"] < e["at"]):
             self.qs_states[e["corporation_id"]] = ev.state()
         return True
+
+    def record_white_star_activity(self, ev: Any) -> bool:
+        key = (ev.corporation.corporation_id, ev.sort_key)
+        if key in self.ws_activity:
+            return False
+        self.ws_activity[key] = json.loads(json.dumps(ev.entry()))
+        return True
+
+    def white_star_activity(self, limit: int) -> list[dict[str, Any]]:
+        rows = sorted(self.ws_activity.items(), key=lambda kv: (kv[0][1], kv[0][0]), reverse=True)
+        return [json.loads(json.dumps(v)) for _, v in rows[:limit]]
 
     def quantum_star_states(self) -> list[dict[str, Any]]:
         return [json.loads(json.dumps(v)) for _, v in sorted(self.qs_states.items())]
