@@ -736,13 +736,14 @@ async function render() {
       const cv = HEX64.test(parts[2] || "") ? parts[2] : null;
       nodes = await viewMembers(sv, cv);
     }
+    else if (parts[0] === "tools") nodes = viewTools(parts[1] || "");
     else if (parts[0] === "search" && parts[1]) nodes = await viewSearch(decodeURIComponent(parts[1]).slice(0, 64));
     else nodes = await viewHome();
     app.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
     const title = nodes[0] && nodes[0].textContent;
     document.title = title && parts[0] ? `${title} · Titans Star Hub` : "Titans Star Hub";
     document.querySelectorAll("[data-nav]").forEach((a) => {
-      const on = a.dataset.nav === (["whitestars", "redstars", "members"].includes(parts[0]) ? parts[0] : "");
+      const on = a.dataset.nav === (["whitestars", "redstars", "members", "tools"].includes(parts[0]) ? parts[0] : "");
       a.classList.toggle("on", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
