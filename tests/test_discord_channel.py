@@ -217,3 +217,30 @@ def test_stops_mid_page_and_resumes_exactly(
     assert first["messages"] + second["messages"] == len(redstar_events)  # nothing re-read, nothing skipped
     assert second["duplicate"] == 0
     assert store.get_state(f"discord_backfill_done#{CHANNEL}") == "1"
+
+
+def test_a_message_with_several_posts_archives_each(store: Any, discord: FakeDiscord) -> None:
+    corp = {"CorporationID": "c" * 64, "CorporationName": "Corp"}
+    mid = discord.post(None, body=b"{}")
+    msg = discord.messages[-1]
+    msg["attachments"] = []
+    for n in range(3):  # relics delivered close together: one message, three data.json files
+        data = json.dumps(
+            {
+                "EventType": "WhiteStarRelicsDelivered",
+                "Timestamp": "2026-12-14T18:00:00Z",
+                "Corporation": corp,
+                "WhiteStarID": "a" * 64,
+                "Player": {"PlayerID": f"{n + 1:064x}", "PlayerName": f"Pilot {n}"},
+                "OurScore": 10 + n,
+                "OpponentScore": 4,
+            }
+        ).encode()
+        url = f"https://cdn.discordapp.com/attachments/{CHANNEL}/{mid}/data{n}.json?ex=1"
+        discord.files[url] = data
+        msg["attachments"].append({"filename": "data.json", "size": len(data), "url": url})
+    archived: list[str] = []
+    stats = ChannelSync(store, api_for(discord), lambda e, t, k: archived.append(k)).run(CHANNEL, far())
+    assert stats["new"] == 3
+    assert len(set(archived)) == 3  # none overwrites another
+    assert archived[0].endswith(f"{mid}-WhiteStarRelicsDelivered.json")

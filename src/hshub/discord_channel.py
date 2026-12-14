@@ -133,10 +133,11 @@ class ChannelSync:
 
     def _process_message(self, channel_id: str, msg: dict[str, Any]) -> None:
         self.stats["messages"] += 1
-        for raw in events_in(msg, self.api):
+        for n, raw in enumerate(events_in(msg, self.api)):
             etype = event_type_of(raw) or "Unknown"
+            suffix = f"-{n}" if n else ""  # a message can carry several posts (relic deliveries)
             if self.archive:
-                self.archive(raw, etype, f"discord/{channel_id}/{msg['id']}-{etype}.json")
+                self.archive(raw, etype, f"discord/{channel_id}/{msg['id']}-{etype}{suffix}.json")
             # unsupported / unattributed events stay in the archive, replayable later.
             outcome = process(self.store, raw)
             self.stats[outcome] = self.stats.get(outcome, 0) + 1

@@ -500,16 +500,63 @@ function featuredCard(f) {
       : null);
 }
 
+const activityLabel = (kind) => {
+  const [type, role] = kind.split(":");
+  return `${splitWords(type.replace(/^WhiteStar/, ""))}${role && role !== "Player" ? ` (${splitWords(role)})` : ""}`;
+};
+
+function wsMembersTable(data) {
+  const players = data ? data.players : [];
+  const kinds = data ? data.activity_kinds : [];
+  const teams = data ? data.team_names : [];
+  const MIN_FOR_RATE = 10;
+  return [
+    h("p", { class: "muted" }, `${fmtNum(players.length)} members who have played a White Star for our corps. Click a heading to sort. Win % sorts members with ${MIN_FOR_RATE}+ White Stars.`),
+    sortableTable("ws-members", [
+      { label: "Player", cell: (p) => playerLink(p.player_id, p.name), sort: (p) => p.name },
+      { label: "Corporation", cell: (p) => p.corporation_name || "–", sort: (p) => corpRank(p.corporation_name) },
+      { label: "Played", cell: (p) => fmtNum(p.played), sort: (p) => p.played, desc: true },
+      { label: "W–L–D", cell: (p) => `${p.win}–${p.loss}–${p.draw}`, sort: (p) => p.win, desc: true },
+      { label: "Win %", cell: (p) => `${pctNum(p)}%`, sort: (p) => (p.played >= MIN_FOR_RATE ? p.win / p.played : null), desc: true },
+      { label: "Best streak", cell: (p) => fmtNum(p.best_streak), sort: (p) => p.best_streak, desc: true },
+      { label: "Current streak", cell: (p) => (p.streak ? h("span", { class: "badge win" }, `${p.streak}W`) : "–"), sort: (p) => p.streak || null, desc: true },
+      ...teams.map((t) => ({ label: t, cell: (p) => (p.teams[t] ? fmtNum(p.teams[t]) : "–"), sort: (p) => p.teams[t] || null, desc: true })),
+      ...kinds.map((k) => ({ label: activityLabel(k), cell: (p) => fmtNum((p.activity || {})[k] || 0), sort: (p) => (p.activity || {})[k] || null, desc: true })),
+      { label: "Last White Star", cell: (p) => (p.last_played ? fmtDay(p.last_played) : "–"), sort: (p) => p.last_played, desc: true },
+    ], players, "No member White Stars yet.", { col: 2, dir: -1 }),
+  ];
+}
+
+function wsActivityTable(rows) {
+  return table(["When", "Corporation", "Event", "Players", "Score", "Details"],
+    rows.map((e) => [
+      fmtDate(e.at),
+      e.corporation_name ? corpLink(e.corporation_id, e.corporation_name) : "–",
+      h("b", {}, splitWords(e.event_type.replace(/^WhiteStar/, ""))),
+      h("span", {}, (e.players || []).map((p, i) => [i ? ", " : "", playerLink(p.player_id, p.name),
+        p.role !== "Player" ? h("span", { class: "muted" }, ` (${splitWords(p.role).toLowerCase()})`) : null])),
+      e.our_score !== undefined && e.opponent_score !== undefined ? `${e.our_score} – ${e.opponent_score}` : "–",
+      h("span", { class: "qs-details" }, Object.entries(e.details || {})
+        .filter(([k]) => !["Corporation"].includes(k))
+        .map(([k, v]) => `${splitWords(k).toLowerCase()}: ${Array.isArray(v) ? v.join(", ") : v}`).join(" · ") || "–"),
+    ]), "");
+}
+
 async function viewWhiteStars() {
-  const [featured, active, done] = await Promise.all([
+  const [featured, active, done, members, activity] = await Promise.all([
     api("/api/featured"), api("/api/whitestars/active?limit=100"), api("/api/whitestars?limit=100"),
+    api("/api/whitestars/members"), api("/api/whitestars/activity?limit=50"),
   ]);
   const cards = featured ? featured.featured : [];
+  const feed = activity ? activity.activity : [];
   return [
     h("h1", {}, "White Stars"),
     cards.length ? [h("h2", {}, "Our corporations"), h("ul", { class: "cards corp-cards" }, cards.map(featuredCard))] : null,
     h("h2", {}, "In progress"),
     liveTable(active ? active.whitestars : [], false),
+    feed.length ? [h("h2", {}, "Live feed"), wsActivityTable(feed)] : null,
+    h("h2", {}, "Members"),
+    wsMembersTable(members),
     h("h2", {}, "Recent results"),
     wsTable(done ? done.whitestars : [], false),
   ];

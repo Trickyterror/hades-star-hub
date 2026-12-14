@@ -903,6 +903,44 @@ class DynamoStore:
                     raise
         return True
 
+    def record_white_star_activity(self, ev: Any) -> bool:
+        cid, sk = ev.corporation.corporation_id, ev.sort_key
+        e = ev.entry()
+        data = _av(json.dumps(e, ensure_ascii=False, separators=(",", ":")))
+        try:
+            self.db.put_item(
+                TableName=self.table,
+                Item={
+                    **_key(f"WSACT#{cid}", f"EV#{sk}"),
+                    "GSI1PK": _av("WSACT"),
+                    "GSI1SK": _av(f"{sk}#{cid}"),
+                    "data": data,
+                },
+                ConditionExpression="attribute_not_exists(PK)",
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            return False
+        for n, p in enumerate(ev.players):  # per-player index, for member stats
+            self.db.put_item(
+                TableName=self.table,
+                Item={
+                    **_key(f"WSACTP#{p['player_id']}", f"EV#{sk}#{cid}#{n}"),
+                    "GSI2PK": _av("WSACTP"),
+                    "GSI2SK": _av(f"{p['player_id']}#{sk}"),
+                    "role": _av(p["role"]),
+                    "event_type": _av(ev.event_type),
+                    "corporation_id": _av(cid),
+                    "white_star_id": _av(ev.white_star_id or ""),
+                    "at": _av(e["at"]),
+                },
+            )
+        return True
+
+    def white_star_activity(self, limit: int) -> list[dict[str, Any]]:
+        return [json.loads(r["data"]) for r in self._gsi("GSI1", "WSACT", limit=limit, newest_first=True)]
+
     def quantum_star_states(self) -> list[dict[str, Any]]:
         return [json.loads(r["data"]) for r in self._gsi("GSI1", "QSSTATES")]
 

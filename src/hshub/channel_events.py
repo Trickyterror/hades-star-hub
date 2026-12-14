@@ -23,6 +23,7 @@ from .models import (
     parse_webhook_white_star,
 )
 from .quantum import is_quantum_event, parse_quantum_star
+from .ws_activity import is_ws_activity, parse_ws_activity
 
 PLAYER_FIELDS = ("Players", "PlayersWhoContributed", "OurParticipants")
 
@@ -64,6 +65,11 @@ def process(store: Any, raw: dict[str, Any]) -> str:
     if is_quantum_event(etype):
         try:  # Quantum Star posts always name their corp
             return "new" if store.record_quantum_star_event(parse_quantum_star(raw)) else "duplicate"
+        except PayloadError:
+            return "unsupported"
+    if is_ws_activity(etype):
+        try:  # live White Star posts (ships destroyed, relics delivered) name their corp
+            return "new" if store.record_white_star_activity(parse_ws_activity(raw)) else "duplicate"
         except PayloadError:
             return "unsupported"
     if etype not in RED_STAR_EVENTS and etype not in WHITE_STAR_EVENTS:
