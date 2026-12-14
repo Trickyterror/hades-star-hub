@@ -215,7 +215,7 @@ def player_search(store: Any, q: str) -> list[dict[str, Any]]:
     names = _corp_names(store)
     out = [{**p, "corporation_name": names.get(p.get("corporation_id") or "")} for p in exact]
     out += [p for p in search.rank(searchable_players(store), q) if p["player_id"] not in seen]
-    return out[:25]
+    return [{**p, "aka": search.nicknames(p.get("player_id"))} for p in out[:25]]
 
 
 def _public_ws(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

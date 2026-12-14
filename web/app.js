@@ -715,6 +715,7 @@ async function viewSearch(q) {
     h("p", { class: "muted" }, `Players matching “${q}”. Plain letters find styled names too: “tricky” finds Ƭʀιƈӄʏ.`),
     players.length
       ? h("ul", { class: "cards" }, players.map((p) => h("li", {}, playerLink(p.player_id, p.name),
+          (p.aka || []).length ? h("span", { class: "muted" }, ` (${p.aka.join(", ")})`) : null,
           p.corporation_name ? h("div", { class: "muted" }, p.corporation_name) : null)))
       : h("p", { class: "muted" }, "No player found with that name."),
   ];
@@ -775,7 +776,8 @@ async function render() {
       if (mine !== seq) return;  // a newer query is on its way
       const found = (data ? data.players : []).slice(0, 8);
       items = found.map((p) => {
-        const li = h("li", { role: "option" }, h("span", {}, p.name), p.corporation_name ? h("span", { class: "muted" }, p.corporation_name) : null);
+        const aka = (p.aka || []).length ? h("span", { class: "muted" }, ` (${p.aka.join(", ")})`) : null;
+        const li = h("li", { role: "option" }, h("span", {}, p.name, aka), p.corporation_name ? h("span", { class: "muted" }, p.corporation_name) : null);
         li.addEventListener("mousedown", (e) => { e.preventDefault(); go(`#/player/${p.player_id}`); });
         li.dataset.id = p.player_id;
         return li;
