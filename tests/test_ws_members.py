@@ -106,8 +106,6 @@ def test_member_stats(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     assert (p1["played"], p1["win"], p1["loss"], p1["best_streak"], p1["streak"]) == (4, 3, 1, 2, 1)
     assert p1["teams"] == {"Kronos": 3, "Gaia": 1}
     assert p1["activity"] == {"WhiteStarShipDestroyed:Player": 1}
-    assert out["activity_kinds"] == ["WhiteStarShipDestroyed:Player"] and out["team_names"] == [
-        "Gaia",
-        "Kronos",
-    ]
+    assert out["activity_kinds"] == ["WhiteStarShipDestroyed:Player"]
+    assert out["team_names"] == ["Kronos", "Gaia"]
     assert out["players"][0]["player_id"] == P1  # most played first
