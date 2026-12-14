@@ -14,7 +14,7 @@
       "discordPublicKey": "9f403094f83741e3f28d02b94d94a078eb6d7946ea04d2c4619c80c44b1c3e8c",
       "whitestarBucket": "hades-star-public-xq8f-d4rg-v0d9",
       "whitestarPollMinutes": 30,
-      "whitestarLiveUrl": "",
+      "whitestarLiveUrl": "https://storage.googleapis.com/hades-star-public-xq8f-d4rg-v0d9/ongoing_white_stars.json",
       "redStarSource": "discord-channel",
       "featuredCorpIds": [
         "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",

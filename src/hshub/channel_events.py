@@ -22,6 +22,7 @@ from .models import (
     parse_red_star_event,
     parse_webhook_white_star,
 )
+from .quantum import is_quantum_event, parse_quantum_star
 
 PLAYER_FIELDS = ("Players", "PlayersWhoContributed", "OurParticipants")
 
@@ -60,6 +61,11 @@ def attribute(raw: dict[str, Any], store: Any) -> dict[str, Any] | None:
 def process(store: Any, raw: dict[str, Any]) -> str:
     """Store one event. Returns new, duplicate, unattributed or unsupported."""
     etype = event_type_of(raw)
+    if is_quantum_event(etype):
+        try:  # Quantum Star posts always name their corp
+            return "new" if store.record_quantum_star_event(parse_quantum_star(raw)) else "duplicate"
+        except PayloadError:
+            return "unsupported"
     if etype not in RED_STAR_EVENTS and etype not in WHITE_STAR_EVENTS:
         return "unsupported"
     full = attribute(raw, store)

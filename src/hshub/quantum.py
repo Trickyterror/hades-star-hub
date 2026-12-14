@@ -1,0 +1,178 @@
+"""Quantum Star posts from the game's webhook (flare-ups, artifacts, bases, shipments).
+
+The game started posting these in December 2026, without a published format. Flare-up
+schedule posts are read in full (each corp's Quantum Star status). Every Quantum Star post
+is also kept as an activity entry: its type, time and corp, plus its simple fields (numbers,
+yes/no, short text, and lists of names), so the other post types show up on the site before
+their formats are known. Anything else in a post stays in the raw archive only.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from .models import Corporation, PayloadError, Player, _corp, _int, _players, iso, parse_ts
+
+PREFIX = "QuantumStar"
+SCHEDULE = "QuantumStarFlareupSchedule"
+MAX_GATE_MEMBERS = 100
+MAX_DETAIL_FIELDS = 30
+MAX_LIST = 50
+MAX_TEXT = 200
+_TYPE = re.compile(r"^QuantumStar[A-Za-z0-9]{1,52}$")
+_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+# Fields read into their own places (not repeated in details).
+_KNOWN = {
+    "EventType", "Timestamp", "Corporation", "QuantumStarID", "InFlareup", "NextFlareupStart",
+    "CurrentFlareupEnd", "FlareupLengthSeconds", "HoursRushedThisRound", "GateMembers",
+}  # fmt: skip
+
+
+def is_quantum_event(etype: str | None) -> bool:
+    return bool(etype and _TYPE.match(etype))
+
+
+@dataclass(frozen=True)
+class QuantumStarEvent:
+    event_type: str
+    corporation: Corporation
+    timestamp: datetime
+    quantum_star_id: str | None = None
+    in_flareup: bool | None = None
+    next_flareup_start: datetime | None = None
+    current_flareup_end: datetime | None = None
+    flareup_length_s: int | None = None
+    hours_rushed: int | None = None
+    gate_members: tuple[Player, ...] | None = None
+    details: dict[str, Any] = field(default_factory=dict)
+
+    def state(self) -> dict[str, Any]:
+        """The corp's Quantum Star status this post shows (schedule posts)."""
+        return {
+            "corporation_id": self.corporation.corporation_id,
+            "quantum_star_id": self.quantum_star_id,
+            "in_flareup": self.in_flareup,
+            "next_flareup_start": self.next_flareup_start and iso(self.next_flareup_start),
+            "current_flareup_end": self.current_flareup_end and iso(self.current_flareup_end),
+            "flareup_length_s": self.flareup_length_s,
+            "hours_rushed": self.hours_rushed,
+            "gate_members": [{"player_id": p.player_id, "name": p.name} for p in self.gate_members or ()],
+            "updated": iso(self.timestamp),
+        }
+
+    def entry(self) -> dict[str, Any]:
+        """The activity-log entry for this post."""
+        return {
+            "event_type": self.event_type,
+            "corporation_id": self.corporation.corporation_id,
+            "corporation_name": self.corporation.name,
+            "at": iso(self.timestamp),
+            "quantum_star_id": self.quantum_star_id,
+            **({"hours_rushed": self.hours_rushed} if self.hours_rushed is not None else {}),
+            **({"in_flareup": self.in_flareup} if self.in_flareup is not None else {}),
+            **({"next_flareup_start": iso(self.next_flareup_start)} if self.next_flareup_start else {}),
+            **({"current_flareup_end": iso(self.current_flareup_end)} if self.current_flareup_end else {}),
+            **({"gate_members": len(self.gate_members)} if self.gate_members is not None else {}),
+            "details": self.details,
+        }
+
+
+def _opt_ts(v: Any) -> datetime | None:
+    return None if v is None else parse_ts(v)
+
+
+def _opt_bool(v: Any, name: str) -> bool | None:
+    if v is None:
+        return None
+    if not isinstance(v, bool):
+        raise PayloadError(f"bad {name}")
+    return v
+
+
+def _names(items: list[Any]) -> list[str] | None:
+    """A list of players/bases/objects as their names; None if it isn't one."""
+    out = []
+    for x in items[:MAX_LIST]:
+        if isinstance(x, dict):
+            n = next(
+                (
+                    x[k]
+                    for k in ("PlayerName", "Name", "BaseName", "DisplayName")
+                    if isinstance(x.get(k), str)
+                ),
+                None,
+            )
+            if n is None:
+                return None
+            out.append(n)
+        elif isinstance(x, str | int) and not isinstance(x, bool):
+            out.append(x)
+        else:
+            return None
+    return [(_clean(n) if isinstance(n, str) else n) for n in out]
+
+
+def _clean(s: str) -> str:
+    return "".join(ch for ch in s if ch.isprintable()).strip()[:MAX_TEXT]
+
+
+def details_of(raw: dict[str, Any]) -> dict[str, Any]:
+    """The simple fields of a post we don't read yet (see module docstring)."""
+    out: dict[str, Any] = {}
+    for k, v in raw.items():
+        if k in _KNOWN or not isinstance(k, str) or not _KEY.match(k) or len(out) >= MAX_DETAIL_FIELDS:
+            continue
+        if isinstance(v, bool) or (isinstance(v, int) and abs(v) < 10**15):
+            out[k] = v
+        elif isinstance(v, float) and math.isfinite(v):
+            out[k] = round(v, 4)
+        elif isinstance(v, str) and v.strip():
+            out[k] = _clean(v)
+        elif isinstance(v, list):
+            names = _names(v)
+            if names is not None:
+                out[k] = names
+                if len(v) > MAX_LIST:
+                    out[f"{k}Count"] = len(v)
+        elif isinstance(v, dict) and isinstance(v.get("CorporationName"), str):
+            out[k] = _clean(v["CorporationName"])
+    return out
+
+
+def parse_quantum_star(raw: Any) -> QuantumStarEvent:
+    if not isinstance(raw, dict):
+        raise PayloadError("payload must be an object")
+    etype = raw.get("EventType")
+    if not isinstance(etype, str) or not is_quantum_event(etype):
+        raise PayloadError("not a quantum star event")
+    qsid = raw.get("QuantumStarID")
+    if qsid is not None and not (isinstance(qsid, str) and _HEX64.match(qsid)):
+        raise PayloadError("bad QuantumStarID")
+    members = raw.get("GateMembers")
+    return QuantumStarEvent(
+        event_type=etype,
+        corporation=_corp(raw.get("Corporation")),
+        timestamp=parse_ts(raw.get("Timestamp")),
+        quantum_star_id=qsid,
+        in_flareup=_opt_bool(raw.get("InFlareup"), "InFlareup"),
+        next_flareup_start=_opt_ts(raw.get("NextFlareupStart")),
+        current_flareup_end=_opt_ts(raw.get("CurrentFlareupEnd")),
+        flareup_length_s=None
+        if raw.get("FlareupLengthSeconds") is None
+        else _int(raw.get("FlareupLengthSeconds"), "FlareupLengthSeconds", 0, 30 * 86400),
+        hours_rushed=None
+        if raw.get("HoursRushedThisRound") is None
+        else _int(raw.get("HoursRushedThisRound"), "HoursRushedThisRound", 0, 10_000),
+        gate_members=None if members is None else _players(members, "GateMembers", MAX_GATE_MEMBERS),
+        details=details_of(raw),
+    )
+
+
+def updates_state(ev: QuantumStarEvent) -> bool:
+    """Whether this post carries the corp's full Quantum Star status."""
+    return ev.event_type == SCHEDULE or (ev.next_flareup_start is not None and ev.gate_members is not None)

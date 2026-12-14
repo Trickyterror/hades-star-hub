@@ -175,6 +175,16 @@ class Store(Protocol):
 
     def ws_delete_signup(self, corp_id: str, slot: int, cycle: int, discord_id: str) -> bool: ...
 
+    def record_quantum_star_event(self, ev: Any) -> bool:
+        """Store a Quantum Star post in its corp's activity log and, for a schedule post newer
+        than the last, as the corp's Quantum Star status. Returns False for a duplicate."""
+
+    def quantum_star_states(self) -> list[dict[str, Any]]:
+        """Each corp's latest Quantum Star status."""
+
+    def quantum_star_events(self, limit: int) -> list[dict[str, Any]]:
+        """Quantum Star activity across corps, newest first."""
+
     def ws_boards(self, channel_id: str) -> dict[str, Any] | None:
         """Which messages in the signup channel are ours: header and one board per corp."""
 
@@ -525,6 +535,8 @@ class MemoryStore:
         self.ws_slots: dict[tuple[str, int], dict[str, Any]] = {}
         self.ws_rows: dict[tuple[str, int, int, str], dict[str, Any]] = {}
         self.ws_board_state: dict[str, dict[str, Any]] = {}
+        self.qs_events: dict[tuple[str, str], dict[str, Any]] = {}
+        self.qs_states: dict[str, dict[str, Any]] = {}
         self.ws_history: dict[tuple[str, str], dict[str, Any]] = {}
 
     # -- writes ---------------------------------------------------------------
@@ -702,6 +714,10 @@ class MemoryStore:
                     opponent_score=ev.opponent_score,
                     xp_gained=ev.xp_gained,
                 )
+                if ev.start_time:
+                    m.setdefault("started_at", iso(ev.start_time))
+            if ev.solar_system_id:
+                m["solar_system_id"] = ev.solar_system_id
         if m.get("ended_at") and not m.get("counted"):
             m["counted"] = True
             s = self.channel_ws_stats.setdefault(cid, {"win": 0, "loss": 0, "draw": 0, "xp": 0})
@@ -749,6 +765,26 @@ class MemoryStore:
 
     def ws_delete_signup(self, corp_id: str, slot: int, cycle: int, discord_id: str) -> bool:
         return self.ws_rows.pop((corp_id, slot, cycle, discord_id), None) is not None
+
+    def record_quantum_star_event(self, ev: Any) -> bool:
+        from .quantum import updates_state
+
+        e = ev.entry()
+        key = (e["corporation_id"], f"{e['at']}#{e['event_type']}")
+        if key in self.qs_events:
+            return False
+        self.qs_events[key] = json.loads(json.dumps(e))
+        cur = self.qs_states.get(e["corporation_id"])
+        if updates_state(ev) and (cur is None or cur["updated"] < e["at"]):
+            self.qs_states[e["corporation_id"]] = ev.state()
+        return True
+
+    def quantum_star_states(self) -> list[dict[str, Any]]:
+        return [json.loads(json.dumps(v)) for _, v in sorted(self.qs_states.items())]
+
+    def quantum_star_events(self, limit: int) -> list[dict[str, Any]]:
+        rows = sorted(self.qs_events.values(), key=lambda e: (e["at"], e["corporation_id"]), reverse=True)
+        return [json.loads(json.dumps(e)) for e in rows[:limit]]
 
     def ws_boards(self, channel_id: str) -> dict[str, Any] | None:
         b = self.ws_board_state.get(channel_id)

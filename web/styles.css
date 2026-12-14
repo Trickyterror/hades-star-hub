@@ -295,3 +295,11 @@ button.icon:focus-visible { outline: 2px solid var(--gold); }
 .tool-card a { font-weight: 800; font-size: 1.1rem; }
 .tool-card p { margin: .3rem 0 0; }
 .small { font-size: .82rem; }
+.qs-status { padding: .2rem 0 .4rem; }
+.qs-status .big { font-size: 1.6rem; font-weight: 800; color: var(--gold); font-variant-numeric: tabular-nums; }
+.corp-tile.flaring { box-shadow: 0 0 28px rgba(240, 178, 50, .25); border-color: rgba(240, 178, 50, .6); }
+.badge.flare { background: rgba(240, 178, 50, .18); color: var(--gold); }
+details.members summary { display: flex; justify-content: space-between; cursor: pointer; font-size: .9rem; }
+details.members ul { list-style: none; padding: .4rem 0 0; margin: 0; columns: 2; column-gap: 1rem; font-size: .85rem; }
+details.members li { break-inside: avoid; padding: .1rem 0; overflow-wrap: anywhere; }
+td .qs-details { white-space: normal; color: var(--muted); }

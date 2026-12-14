@@ -664,6 +664,12 @@ class DynamoStore:
                 "GSI1SK = if_not_exists(GSI1SK, :g1sk)"
             )
             vals.update(_vals(os=ev.our_score, ps=ev.opponent_score, xp=ev.xp_gained or 0))
+            if ev.start_time:  # end posts now say when the White Star started
+                expr += ", started_at = if_not_exists(started_at, :st)"
+                vals.update(_vals(st=iso(ev.start_time)))
+        if ev.solar_system_id:
+            expr += ", solar_system_id = :ssid"
+            vals.update(_vals(ssid=ev.solar_system_id))
         new = self._tx(
             [
                 {
@@ -857,6 +863,51 @@ class DynamoStore:
             ReturnValues="ALL_OLD",
         )
         return "Attributes" in res
+
+    def record_quantum_star_event(self, ev: Any) -> bool:
+        from .quantum import updates_state
+
+        e = ev.entry()
+        cid, at = e["corporation_id"], e["at"]
+        try:
+            self.db.put_item(
+                TableName=self.table,
+                Item={
+                    **_key(f"QSEV#{cid}", f"EV#{at}#{e['event_type']}"),
+                    "GSI1PK": _av("QSEVENTS"),
+                    "GSI1SK": _av(f"{at}#{cid}#{e['event_type']}"),
+                    "data": _av(json.dumps(e, ensure_ascii=False, separators=(",", ":"))),
+                },
+                ConditionExpression="attribute_not_exists(PK)",
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            return False
+        if updates_state(ev):
+            try:  # only a newer post replaces the status
+                self.db.put_item(
+                    TableName=self.table,
+                    Item={
+                        **_key(f"QSSTATE#{cid}", "STATE"),
+                        "GSI1PK": _av("QSSTATES"),
+                        "GSI1SK": _av(cid),
+                        "updated": _av(at),
+                        "data": _av(json.dumps(ev.state(), ensure_ascii=False, separators=(",", ":"))),
+                    },
+                    ConditionExpression="attribute_not_exists(PK) OR updated < :at",
+                    ExpressionAttributeValues={":at": _av(at)},
+                )
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                    raise
+        return True
+
+    def quantum_star_states(self) -> list[dict[str, Any]]:
+        return [json.loads(r["data"]) for r in self._gsi("GSI1", "QSSTATES")]
+
+    def quantum_star_events(self, limit: int) -> list[dict[str, Any]]:
+        return [json.loads(r["data"]) for r in self._gsi("GSI1", "QSEVENTS", limit=limit, newest_first=True)]
 
     def ws_boards(self, channel_id: str) -> dict[str, Any] | None:
         res = self.db.get_item(

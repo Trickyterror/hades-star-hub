@@ -284,18 +284,28 @@ def _live_side(raw: dict[str, Any], n: int) -> LiveSide:
     )
 
 
+def solar_system_id(v: Any) -> str | None:
+    """SolarSystemId as a string: posts may send it as text (it overflows JavaScript numbers)."""
+    if v is None:
+        return None
+    if isinstance(v, str) and v.isdigit() and len(v) <= 20:
+        v = int(v)
+    return str(_int(v, "SolarSystemId", 0, MAX_SOLAR_SYSTEM_ID))
+
+
 def parse_live_white_star(raw: Any) -> LiveWhiteStar:
     if not isinstance(raw, dict):
         raise PayloadError("match must be an object")
-    ssid = raw.get("SolarSystemId")
-    ssid = _int(ssid, "SolarSystemId", 0, MAX_SOLAR_SYSTEM_ID)
+    ssid = solar_system_id(raw.get("SolarSystemId"))
+    if ssid is None:
+        raise PayloadError("bad SolarSystemId")
     ended = raw.get("Ended")
     if not isinstance(ended, bool):
         raise PayloadError("bad Ended")
     start, end = parse_ts(raw.get("StartTime")), parse_ts(raw.get("ScheduledEndTime"))
     if end < start:
         raise PayloadError("end before start")
-    return LiveWhiteStar(str(ssid), _live_side(raw, 1), _live_side(raw, 2), start, end, ended)
+    return LiveWhiteStar(ssid, _live_side(raw, 1), _live_side(raw, 2), start, end, ended)
 
 
 def parse_live_feed(raw: Any) -> tuple[LiveFeed, int]:
@@ -338,6 +348,8 @@ class WebhookWhiteStar:
     xp_gained: int | None = None
     our_participants: tuple[Player, ...] = ()  # started only
     opponent_participants: tuple[Player, ...] = ()
+    start_time: datetime | None = None  # StartTime: on both posts since Dec 2026
+    solar_system_id: str | None = None  # same id as the public match files
 
     @property
     def started(self) -> bool:
@@ -391,4 +403,6 @@ def parse_webhook_white_star(raw: Any) -> WebhookWhiteStar:
         opponent_participants=_players(
             raw.get("OpponentParticipants"), "OpponentParticipants", MAX_WS_PARTICIPANTS
         ),
+        start_time=None if raw.get("StartTime") is None else parse_ts(raw.get("StartTime")),
+        solar_system_id=solar_system_id(raw.get("SolarSystemId")),
     )
