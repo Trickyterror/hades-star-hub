@@ -277,3 +277,21 @@ details.year > summary { cursor: pointer; padding: .3rem 0; font-size: 1.05rem; 
 .suggest li:hover, .suggest li[aria-selected="true"] { background: rgba(214, 40, 48, .22); }
 .suggest li.none { cursor: default; }
 @media (max-width: 640px) { .suggest { left: 0; right: 0; width: auto; } }
+.tool td select, .tool td input[type="text"], .tool-actions input, .filters input, details textarea {
+  background: var(--panel-solid); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: .35rem .5rem; font: inherit; max-width: 100%;
+}
+.tool td input[type="text"] { width: 12rem; }
+.tool td input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--red); }
+.tool th[scope="row"] { color: var(--gold); text-align: left; }
+.tool td { white-space: nowrap; }
+.filters input { width: 10rem; }
+details textarea { width: 100%; font-family: ui-monospace, monospace; font-size: .8rem; margin: .4rem 0; }
+.tool-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+button.more.ghost { background: transparent; border-color: var(--line); color: var(--muted); }
+button.icon { all: unset; cursor: pointer; color: var(--muted); padding: .2rem .45rem; border-radius: 4px; }
+button.icon:hover { color: var(--loss); background: rgba(248, 81, 73, .12); }
+button.icon:focus-visible { outline: 2px solid var(--gold); }
+.tool-card a { font-weight: 800; font-size: 1.1rem; }
+.tool-card p { margin: .3rem 0 0; }
+.small { font-size: .82rem; }
