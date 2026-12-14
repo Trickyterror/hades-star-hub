@@ -18,6 +18,7 @@ CACHE_S = 60
 _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/corps$"), "corps"),
     (re.compile(r"^/api/overview$"), "overview"),
+    (re.compile(r"^/api/quantumstars$"), "quantumstars"),
     (re.compile(r"^/api/corps/([0-9a-f]{64})/whitestars$"), "corp_whitestars"),
     (re.compile(r"^/api/corps/([0-9a-f]{64})$"), "corp"),
     (re.compile(r"^/api/players/([0-9a-f]{64})$"), "player"),
@@ -274,6 +275,31 @@ def _member_highlights(store: Any, ws_rows: list[dict[str, Any]], events: list[s
     return {k: v and {f: v.get(f) for f in (*trim, *vals) if f in v} for k, v in out.items()}
 
 
+def quantum_stars(store: Any) -> dict[str, Any]:
+    """Each corp's Quantum Star status (ours first, in order) and recent activity."""
+    names, art = _corp_names(store), _ws_art()
+    states = {s["corporation_id"]: s for s in store.quantum_star_states()}
+    known = {p["player_id"] for p in searchable_players(store)}
+    order = [c for c in featured_ids() if c in states] + sorted(c for c in states if c not in featured_ids())
+    corps = []
+    for cid in order:
+        s = states[cid]
+        members = sorted(s.get("gate_members") or [], key=lambda m: search.fold(m["name"]) or m["name"])
+        corps.append(
+            {
+                **s,
+                "name": names.get(cid) or cid[:8],
+                "art": art.get(cid),
+                "gate_members": [{**m, "known": m["player_id"] in known} for m in members],
+            }
+        )
+    events = [
+        {**e, "corporation_name": names.get(e["corporation_id"]) or e.get("corporation_name")}
+        for e in store.quantum_star_events(100)
+    ]
+    return {"corps": corps, "events": events}
+
+
 def overview(store: Any) -> dict[str, Any]:
     """The home page: our corps' White Star and Red Star headlines, teams and monthly Red Stars."""
     art = _ws_art()
@@ -470,6 +496,8 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return 200, members(store)
         if name == "overview":
             return 200, overview(store)
+        if name == "quantumstars":
+            return 200, quantum_stars(store)
     return 404, {"message": "not found"}
 
 

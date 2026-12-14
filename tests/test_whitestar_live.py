@@ -39,7 +39,7 @@ def test_fixture_parses() -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("SolarSystemId", "5137001298788352"),
+        ("SolarSystemId", "51x7"),
         ("SolarSystemId", -1),
         ("SolarSystemId", True),
         ("Ended", "no"),

@@ -550,6 +550,92 @@ function redStarCard(c) {
       : null);
 }
 
+// ---- Quantum Stars --------------------------------------------------------------------
+const QS_LABELS = {
+  QuantumStarFlareupSchedule: "Flare-up scheduled",
+  QuantumStarFlareupRushed: "Flare-up rushed",
+  QuantumStarFlareupEnded: "Flare-up ended",
+  QuantumStarArtifactBoosted: "Artifact boosted",
+  QuantumStarBaseDestroyed: "Base destroyed",
+  QuantumStarShipmentLoaded: "Shipment loaded",
+  QuantumStarArtifactDropped: "Artifact dropped at a gate",
+  QuantumStarArtifactPickedUp: "Artifact picked up at a gate",
+};
+const splitWords = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+const qsLabel = (t) => QS_LABELS[t] || splitWords(t.replace(/^QuantumStar/, "")).replace(/^./, (c) => c.toUpperCase());
+function fmtSpan(ms) {
+  const m = Math.max(0, Math.round(ms / 60000));
+  const d = Math.floor(m / 1440), hh = Math.floor((m % 1440) / 60), mm = m % 60;
+  return d ? `${d}d ${hh}h` : hh ? `${hh}h ${mm}m` : `${mm}m`;
+}
+// A countdown that keeps itself current while it's on the page.
+function countdown(iso, past) {
+  const el = h("span", { class: "countdown" });
+  el.dataset.until = iso;
+  el.dataset.past = past || "";
+  tickCountdown(el);
+  return el;
+}
+function tickCountdown(el) {
+  const left = new Date(el.dataset.until) - Date.now();
+  el.textContent = left > 0 ? `in ${fmtSpan(left)}` : el.dataset.past || `${fmtSpan(-left)} ago`;
+}
+setInterval(() => document.querySelectorAll(".countdown").forEach(tickCountdown), 30000);
+
+function qsDetails(e) {
+  const bits = [];
+  if (e.event_type === "QuantumStarFlareupSchedule") {
+    if (e.in_flareup && e.current_flareup_end) bits.push(`flare-up until ${fmtDate(e.current_flareup_end)}`);
+    else if (e.next_flareup_start) bits.push(`next flare-up ${fmtDate(e.next_flareup_start)}`);
+  }
+  if (e.hours_rushed) bits.push(`${e.hours_rushed}h rushed this round`);
+  if (e.gate_members) bits.push(`${e.gate_members} gate members`);
+  for (const [k, v] of Object.entries(e.details || {})) {
+    bits.push(`${splitWords(k).toLowerCase()}: ${Array.isArray(v) ? v.join(", ") : v === true ? "yes" : v === false ? "no" : v}`);
+  }
+  return bits.join(" · ");
+}
+
+async function viewQuantumStars() {
+  const data = await api("/api/quantumstars");
+  const corps = data ? data.corps : [];
+  const now = Date.now();
+  return [
+    h("h1", {}, "Quantum Stars"),
+    corps.length
+      ? h("ul", { class: "corp-tiles" }, corps.map((c) => {
+          const end = c.current_flareup_end && new Date(c.current_flareup_end);
+          const next = c.next_flareup_start && new Date(c.next_flareup_start);
+          const live = c.in_flareup && end && end > now;
+          const members = c.gate_members || [];
+          return h("li", { class: `corp-tile qs ${artClass(c.art)}${live ? " flaring" : ""}` },
+            h("div", { class: "corp-tile-head" }, emblem(c.art, 52), h("div", {}, corpLink(c.corporation_id, c.name))),
+            live
+              ? h("div", { class: "qs-status" }, h("span", { class: "badge flare" }, "Flare-up on now"), h("div", { class: "big" }, "ends ", countdown(c.current_flareup_end, "ended")),
+                  h("div", { class: "muted" }, fmtDate(c.current_flareup_end)))
+              : next
+                ? h("div", { class: "qs-status" }, h("span", {}, "Next flare-up"), h("div", { class: "big" }, countdown(c.next_flareup_start, "due now")),
+                    h("div", { class: "muted" }, fmtDate(c.next_flareup_start)))
+                : h("div", { class: "qs-status muted" }, "No flare-up scheduled"),
+            h("div", { class: "corp-tile-row" }, h("span", {}, "Flare-up length"), h("b", {}, c.flareup_length_s ? fmtSpan(c.flareup_length_s * 1000) : "–")),
+            h("div", { class: "corp-tile-row" }, h("span", {}, "Rushed this round"), h("b", {}, `${c.hours_rushed || 0}h`)),
+            h("details", { class: "members" },
+              h("summary", {}, h("span", {}, "Gate members"), h("b", {}, fmtNum(members.length))),
+              h("ul", {}, members.map((m) => h("li", {}, m.known ? playerLink(m.player_id, m.name) : m.name)))),
+            h("div", { class: "muted small" }, `Updated ${fmtDate(c.updated)}`));
+        }))
+      : h("p", { class: "muted" }, "No Quantum Star posts yet. They'll appear here as the game posts them in the webhook channel."),
+    h("h2", {}, "Recent activity"),
+    table(["When", "Corporation", "Event", "Details"],
+      (data ? data.events : []).map((e) => [
+        h("span", { title: fmtDate(e.at) }, fmtDate(e.at)),
+        e.corporation_name ? corpLink(e.corporation_id, e.corporation_name) : "–",
+        h("b", {}, qsLabel(e.event_type)),
+        h("span", { class: "qs-details" }, qsDetails(e) || "–"),
+      ]), "No Quantum Star activity yet."),
+  ];
+}
+
 async function viewRedStars() {
   const data = await api("/api/redstars");
   const corps = data ? data.corps : [];
@@ -731,6 +817,7 @@ async function render() {
     else if (parts[0] === "whitestars") nodes = await viewWhiteStars();
     else if (parts[0] === "redstars" && /^\d{4}-\d{2}-\d{2}$/.test(parts[1] || "")) nodes = await viewRedStarEvent(parts[1]);
     else if (parts[0] === "redstars") nodes = await viewRedStars();
+    else if (parts[0] === "quantumstars") nodes = await viewQuantumStars();
     else if (parts[0] === "members") {
       const sv = /^\d{4}-\d{2}-\d{2}$/.test(parts[1] || "") ? parts[1] : null;
       const cv = HEX64.test(parts[2] || "") ? parts[2] : null;
@@ -743,7 +830,7 @@ async function render() {
     const title = nodes[0] && nodes[0].textContent;
     document.title = title && parts[0] ? `${title} · Titans Star Hub` : "Titans Star Hub";
     document.querySelectorAll("[data-nav]").forEach((a) => {
-      const on = a.dataset.nav === (["whitestars", "redstars", "members", "tools"].includes(parts[0]) ? parts[0] : "");
+      const on = a.dataset.nav === (["whitestars", "redstars", "quantumstars", "members", "tools"].includes(parts[0]) ? parts[0] : "");
       a.classList.toggle("on", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
