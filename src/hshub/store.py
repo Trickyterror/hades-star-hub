@@ -267,6 +267,8 @@ def channel_ws_view(m: dict[str, Any]) -> dict[str, Any]:
         "result": result_for(int(m["our_score"]), int(m["opponent_score"])),
         "xp_gained": m.get("xp_gained"),
         "participants": [p["name"] for p in m.get("our_participants") or []],
+        # Internal (member highlights); the API drops it from responses.
+        "participant_ids": [p.get("player_id") for p in m.get("our_participants") or []],
         "source": m.get("source", "channel"),
         "team": m.get("team"),  # "A"/"B" when known (see ws_teams)
     }

@@ -8,7 +8,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .. import corp_names, discord, runtime
+from .. import corp_names, discord, runtime, search
 from ..models import HEX64
 from ..store import name_key
 from . import ws_signups
@@ -164,10 +164,12 @@ def suggest_players(store: Any, interaction: dict[str, Any]) -> dict[str, Any]:
         (str(o.get("value", "")) for o in interaction.get("data", {}).get("options", []) if o.get("focused")),
         "",
     )
-    key = name_key(typed)
     members = our_members(store)
-    hits = [m for m in members if key in name_key(m["name"])] if key else members
-    hits.sort(key=lambda m: (not name_key(m["name"]).startswith(key), -m.get("total_runs", 0)))
+    if search.fold(typed):  # "tricky" finds "Ƭʀιƈӄʏ Ф ᴛɛʀʀօƦ"
+        exact = [m for m in members if name_key(typed) in name_key(m["name"])]
+        hits = exact + [m for m in search.rank(members, typed, limit=50) if m not in exact]
+    else:
+        hits = sorted(members, key=lambda m: -m.get("total_runs", 0))
     return discord.autocomplete(
         [(f"{m['name']} · {m.get('corporation_name') or '?'}", m["player_id"]) for m in hits]
     )

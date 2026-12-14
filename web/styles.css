@@ -259,3 +259,21 @@ details.year > summary { cursor: pointer; padding: .3rem 0; font-size: 1.05rem; 
   .hero-h { font-size: 1.9rem; letter-spacing: .08em; }
   .hero p { letter-spacing: .08em; font-size: .74rem; }
 }
+.chart .bar { stroke: none; }
+.chart .hoverband { fill: rgba(255, 255, 255, .06); }
+.tip .total { border-top: 1px solid var(--line); margin-top: .25rem; padding-top: .25rem; }
+.stats > div.member .who { font-weight: 700; overflow-wrap: anywhere; }
+.stats > div.member::before { background: var(--gold); }
+.search { position: relative; }
+.suggest {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 20rem; max-width: 90vw;
+  list-style: none; margin: 0; padding: .3rem; border-radius: 10px;
+  background: rgba(7, 9, 15, .97); border: 1px solid var(--line-strong); box-shadow: 0 10px 30px rgba(0, 0, 0, .6);
+}
+.suggest[hidden] { display: none; }
+.suggest li { display: flex; justify-content: space-between; gap: .8rem; padding: .45rem .6rem; border-radius: 6px; cursor: pointer; }
+.suggest li span:first-child { overflow-wrap: anywhere; }
+.suggest li .muted { font-size: .8rem; white-space: nowrap; }
+.suggest li:hover, .suggest li[aria-selected="true"] { background: rgba(214, 40, 48, .22); }
+.suggest li.none { cursor: default; }
+@media (max-width: 640px) { .suggest { left: 0; right: 0; width: auto; } }
