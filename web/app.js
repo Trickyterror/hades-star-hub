@@ -134,35 +134,48 @@ function niceMax(v) {
   return [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((x) => x * p).find((x) => x >= v);
 }
 
-// Line chart of Red Stars per month. series: [{ name, art, byMonth: {"YYYY-MM": n} }]
+// Stacked bars of Red Stars per month, one segment per corp (bottom = first corp).
+// series: [{ name, art, byMonth: {"YYYY-MM": n} }]
 function monthlyChart(series, caption) {
   const keys = series.flatMap((s) => Object.keys(s.byMonth || {})).sort();
   if (!keys.length) return h("p", { class: "muted" }, "No Red Stars counted yet.");
   const months = monthRange(keys[0], keys[keys.length - 1]);
   const rows = series.map((s) => ({ ...s, values: months.map((m) => (s.byMonth || {})[m] || 0) }));
-  const W = 960, H = 320, L = 48, R = rows.length > 1 ? 128 : 24, T = 14, B = 30;
-  const top = niceMax(Math.max(...rows.flatMap((r) => r.values)));
-  const x = (i) => L + (months.length === 1 ? 0 : (i * (W - L - R)) / (months.length - 1));
+  const totals = months.map((_, i) => rows.reduce((t, r) => t + r.values[i], 0));
+  const W = 960, H = 320, L = 48, R = 12, T = 14, B = 30, GAP = 2;
+  const top = niceMax(Math.max(...totals));
+  const slot = (W - L - R) / months.length;
+  const bw = Math.max(4, Math.min(36, slot * 0.7));
+  const cx = (i) => L + slot * (i + 0.5);
   const y = (v) => T + (H - T - B) * (1 - v / top);
   const grid = svg("g", { class: "grid" }, [0, 1, 2, 3, 4].map((k) => svg("line", { x1: L, x2: W - R, y1: y((top * k) / 4), y2: y((top * k) / 4) })));
   const step = Math.max(1, Math.ceil(months.length / 12));
   const axis = svg("g", { class: "axis" },
     [0, 1, 2, 3, 4].map((k) => svg("text", { x: L - 8, y: y((top * k) / 4) + 4, "text-anchor": "end" }, fmtNum((top * k) / 4))),
-    months.map((m, i) => (i % step === 0 ? svg("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, monthName(m)) : null)));
-  const lines = rows.map((r) => svg("path", {
-    class: `series s-${artClass(r.art)}`,
-    d: r.values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(""),
-  }));
-  // Names at the line ends, nudged apart so they never overlap.
-  const ends = rows.map((r) => ({ r, y: y(r.values[r.values.length - 1]) })).sort((a, b) => a.y - b.y);
-  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 14);
-  const labels = rows.length > 1
-    ? ends.map((e) => svg("text", { class: "endlabel", x: W - R + 8, y: e.y + 4 }, e.r.name))
-    : [];
-  const cross = svg("line", { class: "crosshair", y1: T, y2: H - B, visibility: "hidden" });
-  const dots = rows.map((r) => svg("circle", { class: `dot s-${artClass(r.art)}`, r: 4.5, visibility: "hidden" }));
-  const hit = svg("rect", { x: L - 10, y: 0, width: W - L - R + 20, height: H, fill: "transparent" });
-  const chartSvg = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": caption }, grid, axis, lines, labels, cross, dots, hit);
+    months.map((m, i) => (i % step === 0 ? svg("text", { x: cx(i), y: H - 8, "text-anchor": "middle" }, monthName(m)) : null)));
+  // A segment; the top one of each bar gets 4px rounded data-end corners.
+  const seg = (x0, y0, w, hgt, rounded, cls) => {
+    if (hgt <= 0) return null;
+    const r = rounded ? Math.min(4, hgt, w / 2) : 0;
+    const d = `M${x0},${y0 + hgt}V${y0 + r}Q${x0},${y0} ${x0 + r},${y0}H${x0 + w - r}Q${x0 + w},${y0} ${x0 + w},${y0 + r}V${y0 + hgt}Z`;
+    return svg("path", { class: `bar s-${cls}`, d });
+  };
+  const columns = months.map((m, i) => {
+    let acc = 0;
+    const last = rows.map((r) => r.values[i] > 0).lastIndexOf(true);
+    const parts = rows.map((r, k) => {
+      const v = r.values[i];
+      if (!v) return null;
+      const y1 = y(acc + v), y0 = y(acc);
+      acc += v;
+      const gap = k === 0 ? 0 : GAP;  // a 2px seam of background between stacked segments
+      return seg(cx(i) - bw / 2, y1, bw, y0 - y1 - gap, k === last, artClass(r.art));
+    });
+    return svg("g", { class: "col" }, parts);
+  });
+  const band = svg("rect", { class: "hoverband", y: T, height: H - T - B, width: slot, visibility: "hidden" });
+  const hit = svg("rect", { x: L, y: 0, width: W - L - R, height: H, fill: "transparent" });
+  const chartSvg = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": caption }, grid, band, axis, columns, hit);
   const tip = h("div", { class: "tip", hidden: true });
   const box = h("div", { class: "chart" },
     rows.length > 1
@@ -173,27 +186,28 @@ function monthlyChart(series, caption) {
   const show = (evt) => {
     const rect = chartSvg.getBoundingClientRect();
     const px = ((evt.clientX - rect.left) / rect.width) * W;
-    const i = Math.max(0, Math.min(months.length - 1, Math.round(((px - L) / (W - L - R)) * (months.length - 1))));
-    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
-    dots.forEach((d, k) => { d.setAttribute("cx", x(i)); d.setAttribute("cy", y(rows[k].values[i])); d.setAttribute("visibility", "visible"); });
+    const i = Math.max(0, Math.min(months.length - 1, Math.floor((px - L) / slot)));
+    band.setAttribute("x", L + slot * i); band.setAttribute("visibility", "visible");
     tip.replaceChildren(
       h("div", { class: "t" }, monthName(months[i], true), months[i] === thisMonth ? h("span", { class: "muted" }, " (so far)") : null),
-      [...rows].sort((a, b) => b.values[i] - a.values[i]).map((r) =>
-        h("div", { class: "r" }, h("span", {}, h("span", { class: `swatch ${artClass(r.art)}` }), r.name), h("b", {}, fmtNum(r.values[i])))));
+      rows.map((r) => h("div", { class: "r" }, h("span", {}, h("span", { class: `swatch ${artClass(r.art)}` }), r.name), h("b", {}, fmtNum(r.values[i])))),
+      rows.length > 1 ? h("div", { class: "r total" }, h("span", {}, "Total"), h("b", {}, fmtNum(totals[i]))) : null);
     tip.hidden = false;
     const bx = box.getBoundingClientRect();
-    const left = evt.clientX - bx.left + 16;
-    tip.style.left = `${Math.min(left, bx.width - tip.offsetWidth - 8)}px`;
+    tip.style.left = `${Math.max(8, Math.min(evt.clientX - bx.left + 16, bx.width - tip.offsetWidth - 8))}px`;
     tip.style.top = `${Math.max(8, evt.clientY - bx.top - tip.offsetHeight - 12)}px`;
   };
-  const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dots.forEach((d) => d.setAttribute("visibility", "hidden")); };
+  const hide = () => { tip.hidden = true; band.setAttribute("visibility", "hidden"); };
   hit.addEventListener("pointermove", show);
   hit.addEventListener("pointerdown", show);
   hit.addEventListener("pointerleave", hide);
   return [box,
     h("details", { class: "data" }, h("summary", {}, "Show as a table"),
-      table(["Month", ...rows.map((r) => r.name)],
-        [...months].reverse().map((m, i) => [monthName(m, true), ...rows.map((r) => fmtNum(r.values[months.length - 1 - i]))]), ""))];
+      table(["Month", ...rows.map((r) => r.name), ...(rows.length > 1 ? ["Total"] : [])],
+        [...months].reverse().map((m, n) => {
+          const i = months.length - 1 - n;
+          return [monthName(m, true), ...rows.map((r) => fmtNum(r.values[i])), ...(rows.length > 1 ? [h("b", {}, fmtNum(totals[i]))] : [])];
+        }), ""))];
 }
 
 const fmtShort = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}K` : fmtNum(n));
@@ -212,6 +226,17 @@ function winBar(r) {
     bar.append(seg);
   }
   return bar;
+}
+
+// A highlight held by a member: the value, what it is, and who (linked to their page).
+function memberTile(p, value, label, detail) {
+  if (!p) return null;
+  return h("div", { class: "member" },
+    h("span", { class: "big" }, value(p)),
+    h("span", {}, label),
+    h("span", { class: "who" }, p.player_id ? playerLink(p.player_id, p.name) : p.name,
+      p.corporation_name ? h("span", { class: "muted" }, ` · ${p.corporation_name}`) : null),
+    h("span", { class: "small" }, detail(p)));
 }
 
 function teamCards(teams) {
@@ -293,6 +318,7 @@ async function viewHome() {
   const bestRun = corps.map((c) => ({ c, b: c.red_stars.best })).filter((x) => x.b).sort((a, b) => b.b.points - a.b.points)[0];
   const place = ov && ov.best_event_place;
   const placeCorp = place && corps.find((c) => c.corporation_id === place.corporation_id);
+  const mh = ov && ov.members;
   const others = (all ? all.corporations : []).filter((c) => !corps.some((f) => f.corporation_id === c.corporation_id));
   return [
     h("h1", { class: "sr-only" }, "Corporations"),
@@ -317,6 +343,15 @@ async function viewHome() {
            ov.top10_finishes ? tile(fmtNum(ov.top10_finishes), "Top-10 RSE finishes", "across our corps") : null,
            bestRun ? tile(fmtNum(bestRun.b.points), "Best single run", `${bestRun.b.label} · ${bestRun.c.name}`) : null)]
       : null,
+    mh && Object.values(mh).some(Boolean)
+      ? [h("h2", {}, "Member highlights"),
+         h("div", { class: "stats members" },
+           memberTile(mh.most_white_stars, (p) => fmtNum(p.played), "Most White Stars", (p) => `${p.win} won`),
+           memberTile(mh.longest_win_streak, (p) => fmtNum(p.best_streak), "Longest White Star win streak", () => "wins in a row"),
+           memberTile(mh.best_win_rate, (p) => `${p.pct}%`, "Best White Star win rate", (p) => `${p.win} of ${p.played} won (20+ played)`),
+           memberTile(mh.most_rse_points, (p) => fmtShort(p.points), "Most RSE points", () => "all seasons"),
+           memberTile(mh.most_red_stars, (p) => fmtNum(p.total_runs), "Most Red Stars run", () => "tracked runs"))]
+      : null,
     corps.length
       ? [h("h2", {}, "Our corporations"),
          h("ul", { class: "corp-tiles" }, corps.map((c) => {
@@ -330,15 +365,9 @@ async function viewHome() {
              c.recent.length
                ? h("div", { class: "form", title: "Last White Stars, newest first" }, c.recent.map((x) => h("span", { class: `badge ${x}` }, x[0].toUpperCase())))
                : null,
-             c.teams.filter((t) => t.played).length
-               ? h("div", { class: "corp-tile-row" }, c.teams.filter((t) => t.played).map((t) => h("span", {}, `${t.name} `, h("b", {}, `${pctNum(t)}%`))))
-               : null,
              h("div", { class: "corp-tile-row" }, h("span", {}, "Red Stars"), h("b", {}, fmtNum(c.red_stars.runs || 0))));
          }))]
       : h("p", { class: "muted" }, "No corporations yet."),
-    titans && titans.teams.some((t) => t.played)
-      ? [h("h2", {}, "Kronos & Gaia"), teamCards(titans.teams)]
-      : null,
     corps.length
       ? [h("h2", {}, "Red Stars per month"),
          monthlyChart(corps.map((c) => ({ name: c.name, art: c.art, byMonth: c.red_stars.by_month })), "Red Stars run each month by corporation"),
@@ -683,9 +712,11 @@ async function viewSearch(q) {
   const players = data ? data.players : [];
   return [
     h("h1", {}, "Search"),
+    h("p", { class: "muted" }, `Players matching “${q}”. Plain letters find styled names too: “tricky” finds Ƭʀιƈӄʏ.`),
     players.length
-      ? h("ul", { class: "cards" }, players.map((p) => h("li", {}, playerLink(p.player_id, p.name))))
-      : h("p", { class: "muted" }, "No player with that exact name has been seen yet."),
+      ? h("ul", { class: "cards" }, players.map((p) => h("li", {}, playerLink(p.player_id, p.name),
+          p.corporation_name ? h("div", { class: "muted" }, p.corporation_name) : null)))
+      : h("p", { class: "muted" }, "No player found with that name."),
   ];
 }
 
@@ -719,10 +750,57 @@ async function render() {
   }
 }
 
-document.getElementById("search").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const q = document.getElementById("q").value.trim();
-  if (q) location.hash = `#/search/${encodeURIComponent(q)}`;
-});
+// Search: suggestions as you type (styled names match plain letters), Enter for all results.
+(() => {
+  const form = document.getElementById("search");
+  const input = document.getElementById("q");
+  const list = h("ul", { class: "suggest", id: "q-suggest", role: "listbox", hidden: true });
+  form.append(list);
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-controls", "q-suggest");
+  input.setAttribute("aria-expanded", "false");
+  input.setAttribute("aria-autocomplete", "list");
+  let items = [], active = -1, timer = null, seq = 0;
+  const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); active = -1; };
+  const mark = () => items.forEach((li, i) => li.setAttribute("aria-selected", String(i === active)));
+  const go = (hash) => { close(); input.blur(); location.hash = hash; };
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 2) { close(); return; }
+    timer = setTimeout(async () => {
+      const mine = ++seq;
+      let data = null;
+      try { data = await api(`/api/players?name=${encodeURIComponent(q)}`); } catch (e) { return; }
+      if (mine !== seq) return;  // a newer query is on its way
+      const found = (data ? data.players : []).slice(0, 8);
+      items = found.map((p) => {
+        const li = h("li", { role: "option" }, h("span", {}, p.name), p.corporation_name ? h("span", { class: "muted" }, p.corporation_name) : null);
+        li.addEventListener("mousedown", (e) => { e.preventDefault(); go(`#/player/${p.player_id}`); });
+        li.dataset.id = p.player_id;
+        return li;
+      });
+      list.replaceChildren(...(items.length ? items : [h("li", { class: "muted none" }, "No players found")]));
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      active = -1;
+    }, 180);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (list.hidden || !items.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      mark();
+    } else if (e.key === "Escape") close();
+  });
+  input.addEventListener("blur", () => setTimeout(close, 100));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (active >= 0 && items[active]) { go(`#/player/${items[active].dataset.id}`); return; }
+    const q = input.value.trim();
+    if (q) go(`#/search/${encodeURIComponent(q)}`);
+  });
+})();
 window.addEventListener("hashchange", render);
 render();

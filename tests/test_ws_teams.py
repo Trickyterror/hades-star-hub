@@ -82,3 +82,29 @@ def test_overview_and_monthly_red_stars(store: Any, redstar_events: list[dict[st
     assert [t["name"] for t in titans["teams"]] == ["Kronos", "Gaia"]
     _, corp = route(f"/api/corps/{TITANS}", {}, store)
     assert corp["art"] == "titans" and [t["name"] for t in corp["teams"]] == ["Kronos", "Gaia"]
+
+
+def test_member_highlights(store: Any, redstar_events: list[dict[str, Any]]) -> None:
+    from hshub.handlers.api import _member_highlights
+
+    ingest(store, redstar_events)
+    rows = [
+        {
+            **_m(str(i), 1 + i, KRONOS[:2], result="win" if i != 2 else "loss"),
+            "corporation_id": TITANS,
+            "participant_ids": ["id-k0", "id-k1"],
+        }
+        for i in range(5)
+    ]
+    out = _member_highlights(store, rows, [])
+    assert out["most_white_stars"]["played"] == 5
+    assert out["longest_win_streak"]["best_streak"] == 2
+    assert out["best_win_rate"] is None  # nobody has played 20
+    _, body = route("/api/overview", {}, store)
+    assert "participant_ids" not in json.dumps(route(f"/api/corps/{TITANS}", {}, store)[1])
+    assert set(body["members"]) >= {
+        "most_white_stars",
+        "longest_win_streak",
+        "most_rse_points",
+        "most_red_stars",
+    }

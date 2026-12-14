@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from typing import Any
 
-from .. import corp_names, runtime, ws_teams
+from .. import corp_names, runtime, search, ws_teams
 from ..models import HEX64
 from ..store import rse_season
 
@@ -71,7 +73,7 @@ def featured(store: Any, ids: list[str]) -> list[dict[str, Any]]:
             {
                 "corporation": corp,
                 "active": active_white_stars_for(store, cid),
-                "recent": store.corp_white_stars(cid, 5),
+                "recent": _public_ws(store.corp_white_stars(cid, 5)),
             }
         )
     return out
@@ -180,15 +182,109 @@ def _ws_highlights(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+_SEARCH_CACHE: dict[str, Any] = {"at": 0.0, "players": []}
+SEARCH_TTL_S = 300
+
+
+def searchable_players(store: Any) -> list[dict[str, Any]]:
+    """Our corps' players (name, id, corp), kept for a few minutes per warm container."""
+    now = time.monotonic()
+    if now - _SEARCH_CACHE["at"] > SEARCH_TTL_S or not _SEARCH_CACHE["players"]:
+        names = _corp_names(store)
+        players: dict[str, dict[str, Any]] = {}
+        for cid in featured_ids():
+            for m in store.corp_members(cid):
+                players.setdefault(
+                    m["player_id"],
+                    {
+                        "player_id": m["player_id"],
+                        "name": m["name"],
+                        "corporation_id": cid,
+                        "corporation_name": names.get(cid),
+                    },
+                )
+        _SEARCH_CACHE.update(at=now, players=list(players.values()))
+    return list(_SEARCH_CACHE["players"])
+
+
+def player_search(store: Any, q: str) -> list[dict[str, Any]]:
+    """Exact name matches first, then our players whose names contain the query's letters
+    however they are styled ("tricky" finds "Ƭʀιƈӄʏ Ф ᴛɛʀʀօƦ")."""
+    exact = store.find_player(q)
+    seen = {p["player_id"] for p in exact}
+    names = _corp_names(store)
+    out = [{**p, "corporation_name": names.get(p.get("corporation_id") or "")} for p in exact]
+    out += [p for p in search.rank(searchable_players(store), q) if p["player_id"] not in seen]
+    return out[:25]
+
+
+def _public_ws(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in r.items() if k != "participant_ids"} for r in rows]
+
+
+def _member_highlights(store: Any, ws_rows: list[dict[str, Any]], events: list[str]) -> dict[str, Any]:
+    """Members' White Star counts and longest winning streaks (across our corps, in date order),
+    most RSE points (all seasons) and most Red Stars run."""
+    names = _corp_names(store)
+    ws: dict[str, dict[str, Any]] = {}
+    for m in sorted(ws_rows, key=lambda r: (r.get("ended_at") or "", r["match_id"])):
+        for pid, name in zip(m.get("participant_ids") or [], m.get("participants") or [], strict=False):
+            if not pid:
+                continue
+            p = ws.setdefault(pid, {"player_id": pid, "played": 0, "win": 0, "run": 0, "best_streak": 0})
+            p.update(name=name, corporation_id=m["corporation_id"])
+            p["played"] += 1
+            if m["result"] == "win":
+                p["win"] += 1
+                p["run"] += 1
+                p["best_streak"] = max(p["best_streak"], p["run"])
+            else:
+                p["run"] = 0
+
+    def pick(rows: list[dict[str, Any]], key: str) -> dict[str, Any] | None:
+        best = max(rows, key=lambda r: (r[key], r.get("name") or ""), default=None)
+        if not best or not best[key]:
+            return None
+        return {**best, "corporation_name": names.get(best.get("corporation_id") or "")}
+
+    with ThreadPoolExecutor(8) as ex:
+        per_event = list(ex.map(lambda ev: store.red_star_event_players(ev, 1000), events))
+    rse: dict[str, dict[str, Any]] = {}
+    for rows in per_event:
+        for p in rows:
+            if not p["player_id"]:
+                continue
+            t = rse.setdefault(p["player_id"], {"player_id": p["player_id"], "points": 0})
+            t["points"] += p["points"]
+            t.setdefault("name", p["name"])
+            t.setdefault("corporation_id", p["corporation_id"])
+    for t in rse.values():
+        t["points"] = int(t["points"])
+    members = [{**m, "corporation_id": cid} for cid in featured_ids() for m in store.corp_members(cid)]
+    regulars = [{**p, "pct": round(100 * p["win"] / p["played"])} for p in ws.values() if p["played"] >= 20]
+    trim = ("player_id", "name", "corporation_name")
+    out = {
+        "most_white_stars": pick(list(ws.values()), "played"),
+        "longest_win_streak": pick(list(ws.values()), "best_streak"),
+        "best_win_rate": pick(regulars, "pct"),
+        "most_rse_points": pick(list(rse.values()), "points"),
+        "most_red_stars": pick(members, "total_runs"),
+    }
+    vals = ("played", "win", "best_streak", "pct", "points", "total_runs")
+    return {k: v and {f: v.get(f) for f in (*trim, *vals) if f in v} for k, v in out.items()}
+
+
 def overview(store: Any) -> dict[str, Any]:
     """The home page: our corps' White Star and Red Star headlines, teams and monthly Red Stars."""
     art = _ws_art()
     corps = []
+    all_ws: list[dict[str, Any]] = []
     for cid in featured_ids():
         corp = store.get_corp(cid)
         if corp is None:
             continue
         ws = corp_white_stars_with_teams(store, cid)
+        all_ws += ws
         rs = store.corp_red_star_stats(cid) or {}
         corps.append(
             {
@@ -203,6 +299,7 @@ def overview(store: Any) -> dict[str, Any]:
             }
         )
     names = _corp_names(store)
+    merged = _merged_events(store, names)
     places = [
         {
             "season": ev["season"],
@@ -210,7 +307,7 @@ def overview(store: Any) -> dict[str, Any]:
             "corporation_id": r["corporation_id"],
             "place": r["place"],
         }
-        for ev in (_event_view(e, rows) for e, rows in _merged_events(store, names).items())
+        for ev in (_event_view(e, rows) for e, rows in merged.items())
         for r in ev["corps"]
         if r.get("place") and r["corporation_id"] in featured_ids()
     ]
@@ -219,6 +316,7 @@ def overview(store: Any) -> dict[str, Any]:
         "corps": corps,
         "best_event_place": best_place,
         "top10_finishes": sum(1 for p in places if p["place"] <= 10),
+        "members": _member_highlights(store, all_ws, sorted(merged)),
     }
 
 
@@ -319,7 +417,7 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return 200, {"corporations": corp_names.ordered(store.list_corps(), featured_ids())}
         if name == "corp_whitestars":
             rows = corp_white_stars_with_teams(store, m.group(1))
-            return 200, {"whitestars": rows[: _limit(qs, 1000, 2000)]}
+            return 200, {"whitestars": _public_ws(rows[: _limit(qs, 1000, 2000)])}
         if name == "corp":
             cid = m.group(1)
             corp = store.get_corp(cid)
@@ -332,7 +430,7 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
                 "red_stars": store.corp_red_star_stats(cid),
                 "members": store.corp_members(cid) if corp.get("tracked") else [],
                 "runs": store.corp_runs(cid, _limit(qs, 50, 200)),
-                "whitestars": ws_rows[:25],
+                "whitestars": _public_ws(ws_rows[:25]),
                 "teams": ws_teams.team_records(cid, ws_rows),
                 "live_whitestars": active_white_stars_for(store, cid),
                 "progression": store.corp_progression(cid, 30),
@@ -353,7 +451,11 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             }
         if name == "player_search":
             q = qs.get("name", "")[:64]
-            return (200, {"players": store.find_player(q)}) if q else (400, {"message": "name required"})
+            return (
+                (200, {"players": player_search(store, q)})
+                if q.strip()
+                else (400, {"message": "name required"})
+            )
         if name == "whitestars":
             return 200, {"whitestars": store.recent_white_stars(_limit(qs, 50, 200))}
         if name == "featured":
