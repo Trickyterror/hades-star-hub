@@ -3,22 +3,35 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hades' Star Hub</title>
-  <meta name="description" content="Red Star and White Star stats for Hades' Star corporations">
+  <title>Titans Star Hub</title>
+  <meta name="description" content="White Star and Red Star stats for Titans o Terror and its sister corps in Hades' Star">
+  <meta name="theme-color" content="#07090f">
   <link rel="stylesheet" href="/styles.css">
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="/assets/ws-brand.png">
   <script src="/app.js" defer></script>
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="#/">Hades' Star Hub</a>
-    <nav><a href="#/">Corporations</a><a href="#/redstars">Red Stars</a><a href="#/members">Members</a><a href="#/whitestars">White Stars</a></nav>
+    <a class="brand" href="#/">
+      <img src="/assets/ws-brand.png" alt="" width="40" height="40">
+      <span class="brand-text"><span class="brand-main">Titans</span> <span class="brand-sub">Star Hub</span></span>
+    </a>
+    <nav aria-label="Sections">
+      <a href="#/" data-nav="">Corporations</a>
+      <a href="#/whitestars" data-nav="whitestars">White Stars</a>
+      <a href="#/redstars" data-nav="redstars">Red Stars</a>
+      <a href="#/members" data-nav="members">Members</a>
+    </nav>
     <form id="search" class="search" role="search">
       <label for="q" class="sr-only">Find a player</label>
       <input id="q" name="q" type="search" placeholder="Find a player…" maxlength="64" autocomplete="off">
     </form>
   </header>
   <main id="app" aria-live="polite"><p class="muted">Loading…</p></main>
-  <footer class="muted">Red Star data from corporation webhooks · White Star data from the public Hades' Star API</footer>
+  <footer class="muted">
+    <img src="/assets/ws-brand.png" alt="" width="28" height="28">
+    <span>Titans Star Hub · Titans o Terror · Three Kitties · Nebulae Traders · Raptor Armada</span>
+    <span>Red Stars from our Discord webhook channel · White Stars from the Hades' Star API and our records</span>
+  </footer>
 </body>
 </html>

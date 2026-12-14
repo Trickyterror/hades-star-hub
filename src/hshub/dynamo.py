@@ -74,6 +74,7 @@ from .store import (
     duration_s,
     is_channel_active,
     live_view,
+    month_counter,
     name_key,
     player_event_view,
     player_share,
@@ -399,12 +400,12 @@ class DynamoStore:
         cid, ended, pts = run["corporation_id"], run["ended_at"], run.get("points")
         contributors: list[dict[str, str]] = run.get("contributors") or []
         stats_key = _key(f"CORP#{cid}", "RSSTATS")
-        adds = {"runs": 1, f"n_{label}": 1, "dark": 1 if run["dark"] else 0}
+        adds = {"runs": 1, f"n_{label}": 1, "dark": 1 if run["dark"] else 0, month_counter(ended): 1}
         items: list[dict[str, Any]] = [
             {
                 "Update": self._update(
                     _key(f"RUN#{sid}", "RUN"),
-                    "SET corp_counted = :t",
+                    "SET corp_counted = :t, month_counted = :t",
                     _vals(t=True),
                     cond="attribute_not_exists(corp_counted)",
                 )

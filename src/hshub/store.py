@@ -268,6 +268,7 @@ def channel_ws_view(m: dict[str, Any]) -> dict[str, Any]:
         "xp_gained": m.get("xp_gained"),
         "participants": [p["name"] for p in m.get("our_participants") or []],
         "source": m.get("source", "channel"),
+        "team": m.get("team"),  # "A"/"B" when known (see ws_teams)
     }
 
 
@@ -431,6 +432,11 @@ def red_star_event_id(ended_at: str) -> str:
     return (d - timedelta(days=(d.weekday() - 5) % 7)).isoformat()
 
 
+def month_counter(ended_at: str) -> str:
+    """The corp Red Star counter for a run's month (UTC): m_YYYYMM."""
+    return f"m_{ended_at[:4]}{ended_at[5:7]}"
+
+
 def rs_stats_view(raw: dict[str, Any]) -> dict[str, Any]:
     """Shape a corp's Red Star counters (levels are stored as flat n_<label> counters)."""
     levels = {k[2:]: int(v) for k, v in raw.items() if k.startswith("n_") and int(v)}
@@ -442,6 +448,10 @@ def rs_stats_view(raw: dict[str, Any]) -> dict[str, Any]:
         "levels": {lb: levels[lb] for lb in order},
         "event_points": int(raw.get("event_points", 0)),
         "event_runs": int(raw.get("event_runs", 0)),
+        # m_YYYYMM counters -> {"YYYY-MM": runs}, oldest first
+        "by_month": {
+            f"{k[2:6]}-{k[6:8]}": int(v) for k, v in sorted(raw.items()) if k.startswith("m_") and len(k) == 8
+        },
         "best": None
         if best is None
         else {"points": int(best), "label": raw.get("best_label"), "ended_at": raw.get("best_at")},
@@ -586,7 +596,10 @@ class MemoryStore:
     def _count_corp_run(self, run: _Run, label: str) -> None:
         cid, pts, ended = run.corporation_id, run.points, run.ended_at or ""
         s = self.rs_stats.setdefault(cid, {})
-        for k, v in {"runs": 1, f"n_{label}": 1, "dark": int(run.dark)}.items():
+        adds = {"runs": 1, f"n_{label}": 1, "dark": int(run.dark)}
+        if ended:
+            adds[month_counter(ended)] = 1
+        for k, v in adds.items():
             s[k] = s.get(k, 0) + v
         if not pts:
             return

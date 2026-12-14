@@ -1,4 +1,4 @@
-# Hades' Star Hub
+# Titans Star Hub
 
 Red Star and White Star stats for Hades' Star corporations: a public website, a
 read-only JSON API and Discord slash commands, running serverless on AWS for a few
