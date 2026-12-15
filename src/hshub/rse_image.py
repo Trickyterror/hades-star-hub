@@ -18,6 +18,8 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
+# Bump when the drawing changes, so boards are redrawn even if no score has.
+RENDER_VERSION = "1"
 HERE = Path(__file__).parent
 FONT_DIRS = [
     HERE / "fonts",

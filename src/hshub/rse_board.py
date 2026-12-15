@@ -124,6 +124,16 @@ def payloads(
     return out
 
 
+def data_hash(season: int, rows: list[dict[str, Any]], corp_labels: dict[str, str], *, final: bool) -> str:
+    """Everything a board is drawn from: when this is unchanged, nothing is drawn or sent."""
+    from .rse_image import RENDER_VERSION
+
+    fields = ("player_id", "name", "points", "runs", "main_corporation_id", "main_level")
+    used = [[str(r.get(f)) for f in fields] for r in rows if r["points"] > 0]
+    key = [RENDER_VERSION, season, final, used, sorted(corp_labels.items()), sorted(corp_art().items())]
+    return hashlib.sha256(json.dumps(key, ensure_ascii=False, default=str).encode()).hexdigest()[:20]
+
+
 def payload_hash(msg: dict[str, Any]) -> str:
     """Changes when the message or any of its images would change."""
     h = hashlib.sha256(json.dumps(msg["payload"], sort_keys=True, ensure_ascii=False).encode())
