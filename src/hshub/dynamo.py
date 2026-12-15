@@ -436,7 +436,7 @@ class DynamoStore:
                         "Update": self._update(
                             _key(f"RSEVENT#{ev}", f"PLAYER#{p['player_id']}"),
                             "SET #n = :n, player_id = :pid, corporation_id = :cid, #ev = :ev, "
-                            "GSI2PK = :g2pk, GSI2SK = :ev ADD #r :one, #p :pts, #rc :one",
+                            "GSI2PK = :g2pk, GSI2SK = :ev ADD #r :one, #p :pts, #rc :one, #rl :one",
                             _vals(
                                 n=p["name"],
                                 pid=p["player_id"],
@@ -452,6 +452,7 @@ class DynamoStore:
                                 "#p": "points",
                                 "#ev": "event",
                                 "#rc": f"rc_{cid}",
+                                "#rl": f"rl_{label}",
                             },
                         )
                     }
