@@ -116,6 +116,7 @@ class Config:
     link_approval_channel_id: str = ""  # where officers approve /link requests
     officer_role_ids: tuple[str, ...] = ()  # roles allowed to approve links and link others
     ws_signup_channel_id: str = ""  # White Star signup boards live here
+    rse_board_channel_id: str = ""  # the Red Star Event leaderboard lives here
     ws_officer_role_ids: tuple[str, ...] = ()  # roles that manage signups (server admins can too)
     ws_corps_json: str = "[]"  # corps with signups, in board order: id, slot names, hidden at first
     ws_utc_offset: str = "-07:00"  # the clock officers type start dates in
@@ -146,6 +147,7 @@ def load_config(scope: Construct) -> Config:
         link_approval_channel_id=str(c.get("linkApprovalChannelId", "")),
         officer_role_ids=tuple(str(x) for x in c.get("officerRoleIds", [])),
         ws_signup_channel_id=str(c.get("wsSignupChannelId", "")),
+        rse_board_channel_id=str(c.get("rseBoardChannelId", "")),
         ws_officer_role_ids=tuple(str(x) for x in c.get("wsOfficerRoleIds", [])),
         ws_corps_json=json.dumps(c.get("wsCorps", []), separators=(",", ":"), ensure_ascii=False),
         ws_utc_offset=str(c.get("wsUtcOffset", "-07:00")),
@@ -162,6 +164,7 @@ def load_config(scope: Construct) -> Config:
         cfg.link_approval_channel_id,
         *cfg.officer_role_ids,
         cfg.ws_signup_channel_id,
+        cfg.rse_board_channel_id,
         *cfg.ws_officer_role_ids,
     )
     if not re.fullmatch(r"[+-]\d{2}:\d{2}", cfg.ws_utc_offset):
@@ -558,6 +561,27 @@ class HsHubStack(cdk.Stack):
                 "WsBoardsSchedule",
                 schedule=events.Schedule.rate(Duration.minutes(1)),
                 targets=[targets.LambdaFunction(ws_fn, retry_attempts=0)],
+            )
+        # Red Star Event leaderboard: members ranked by event points, a live tally for the
+        # current season and the final standings of each season before it.
+        rse_fn = fn(
+            "RseBoard",
+            "rse_board.tick",
+            timeout=120,
+            env={
+                **ws_env,
+                "RSE_CHANNEL_ID": cfg.rse_board_channel_id,
+                "BOT_TOKEN_SECRET_ARN": bot_token.secret_arn,
+            },
+        )
+        table.grant_read_write_data(rse_fn)
+        bot_token.grant_read(rse_fn)
+        if cfg.rse_board_channel_id:
+            events.Rule(
+                self,
+                "RseBoardSchedule",
+                schedule=events.Schedule.rate(Duration.minutes(3)),
+                targets=[targets.LambdaFunction(rse_fn, retry_attempts=0)],
             )
         for k, v in {
             **ws_env,

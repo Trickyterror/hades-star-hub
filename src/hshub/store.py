@@ -430,6 +430,7 @@ def rank_view(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def player_event_view(raw: dict[str, Any]) -> dict[str, Any]:
+    corp_runs = {k[3:]: int(v) for k, v in raw.items() if k.startswith("rc_") and len(k) == 67 and int(v) > 0}
     return {
         "event": raw["event"],
         "season": rse_season(raw["event"]),
@@ -439,6 +440,11 @@ def player_event_view(raw: dict[str, Any]) -> dict[str, Any]:
         "runs": int(raw.get("runs", 0)),
         "points": round(float(raw.get("points", 0))),
         "source": raw.get("source", "channel"),
+        # Runs per corp this event (rc_<corpId> counters); the main corp is where they ran most.
+        "corp_runs": corp_runs,
+        "main_corporation_id": max(corp_runs, key=lambda c: (corp_runs[c], c == raw.get("corporation_id")))
+        if corp_runs
+        else raw.get("corporation_id"),
         # Set when an imported row covers several seasons at once (it ends at this event's).
         "covers_from": int(raw["covers_from"]) if raw.get("covers_from") is not None else None,
     }
@@ -644,7 +650,8 @@ class MemoryStore:
                 "points": Decimal(0),
             }
             ep = self.rs_event_players.setdefault((ev, p["player_id"]), blank)
-            ep.update(name=p["name"], runs=ep["runs"] + 1, points=ep["points"] + share)
+            ep.update(name=p["name"], runs=ep["runs"] + 1, points=ep["points"] + share, corporation_id=cid)
+            ep[f"rc_{cid}"] = ep.get(f"rc_{cid}", 0) + 1
 
     def record_white_star_match(self, m: WhiteStarMatch) -> bool:
         if m.object_key in self.matches:
