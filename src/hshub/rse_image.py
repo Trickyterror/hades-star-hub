@@ -123,7 +123,7 @@ def _background(h: int) -> Image.Image:
                 if x + k < W:
                     px[x + k, y] = c
     d = ImageDraw.Draw(img)
-    rnd = random.Random(h)  # noqa: S311 - star positions, not security
+    rnd = random.Random(h)  # noqa: S311  # nosec B311 - star positions, not security
     for _ in range(W * h // 2200):
         x, y, a = rnd.randrange(W), rnd.randrange(h), rnd.choice((70, 110, 150, 200))
         d.point((x, y), fill=(a, a, min(255, a + 30)))
