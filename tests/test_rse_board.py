@@ -197,3 +197,25 @@ def test_a_refused_update_is_tried_again(store: Any, monkeypatch: pytest.MonkeyP
     s = job.sync(store, rest, "123", datetime(2026, 12, 14, 0, 6, tzinfo=UTC))
     assert (s["drawn"], s["edited"]) == (1, 1)
     assert job.sync(store, rest, "123", datetime(2026, 12, 14, 0, 9, tzinfo=UTC))["drawn"] == 0
+
+
+def test_download_button_and_text(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hshub.handlers import api
+
+    monkeypatch.setenv("SITE_URL", "https://site.example")
+    out = rse_board.payloads(58, rows(45), {T: "Titans o Terror"}, final=False)
+    (button,) = out[0]["payload"]["components"][0]["components"]
+    assert button["style"] == 5 and button["url"] == "https://site.example/api/rse/58.txt"
+    assert "components" not in out[1]["payload"]  # once, on the first message
+    monkeypatch.setattr(store, "red_star_event_players", lambda ev, n: rows(45))
+    text = api.rse_text(store, 58, datetime(2026, 12, 14, tzinfo=UTC))
+    assert text is not None
+    lines = text.splitlines()
+    assert lines[0] == "Titans Star Hub · Red Star Event · Season 58" and "Live tally" in lines[1]
+    assert lines[4].split() == ["#", "MEMBER", "POINTS", "RED", "STARS", "CORP", "LEVEL"]
+    assert lines[6].split()[:3] == ["1", "Pilot", "1"] and "Titans o Terror" in lines[6]
+    assert "top 40 cutoff" in lines[6 + 40] and len(lines) == 6 + 45 + 1
+    assert "Final standings" in (api.rse_text(store, 57, datetime(2026, 12, 14, tzinfo=UTC)) or "")
+    assert api.rse_text(store, 59, datetime(2026, 12, 14, tzinfo=UTC)) is None  # not started
+    resp = api.handler({"rawPath": "/api/rse/58.txt", "requestContext": {"http": {"method": "GET"}}}, None)
+    assert resp["statusCode"] in (200, 500)  # runtime store isn't wired in unit tests

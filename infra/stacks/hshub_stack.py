@@ -572,6 +572,7 @@ class HsHubStack(cdk.Stack):
             env={
                 **ws_env,
                 "RSE_CHANNEL_ID": cfg.rse_board_channel_id,
+                "SITE_URL": site_url,  # the download-as-text button links here
                 "BOT_TOKEN_SECRET_ARN": bot_token.secret_arn,
             },
         )

@@ -7,12 +7,12 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .. import corp_names, runtime, search, ws_teams
+from .. import corp_names, rse_board, runtime, search, ws_teams
 from ..models import HEX64
-from ..store import rse_season
+from ..store import rse_event_for_season, rse_season
 
 CACHE_S = 60
 _ROUTES: list[tuple[re.Pattern[str], str]] = [
@@ -564,6 +564,20 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
     return 404, {"message": "not found"}
 
 
+RSE_TEXT = re.compile(r"^/api/rse/(\d{1,3})\.txt$")
+
+
+def rse_text(store: Any, season: int, now: datetime) -> str | None:
+    """A season's Red Star Event standings as text (the Discord scoreboard's download)."""
+    current = rse_board.season_on(now.date())
+    if not 28 <= season <= current:
+        return None
+    labels = {c["corporation_id"]: c["name"] for c in store.list_corps()}
+    labels.update(corp_names.display_names())
+    rows = store.red_star_event_players(rse_event_for_season(season), 2000)
+    return rse_board.text_table(season, rows, labels, final=season < current, now=now)
+
+
 def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
     if method != "GET":
@@ -571,6 +585,24 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
     path = event.get("rawPath", "")
     if len(path) > 200:
         return runtime.respond(414, {"message": "uri too long"})
+    text = RSE_TEXT.match(path)
+    if text:
+        try:
+            body_text = rse_text(runtime.store(), int(text.group(1)), datetime.now(UTC))
+        except Exception:
+            runtime.log.exception("api failed")
+            return runtime.respond(500, {"message": "internal error"})
+        if body_text is None:
+            return runtime.respond(404, {"message": "no such season"})
+        resp = runtime.respond(200, None, cache_s=60)
+        resp["headers"].update(
+            {
+                "content-type": "text/plain; charset=utf-8",
+                "content-disposition": f'inline; filename="rse-season-{text.group(1)}.txt"',
+            }
+        )
+        resp["body"] = body_text
+        return resp
     try:
         status, body = route(path, event.get("queryStringParameters") or {}, runtime.store())
     except Exception:

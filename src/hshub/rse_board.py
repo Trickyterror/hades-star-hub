@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from .store import RSE_SEASON_28, rse_event_for_season
@@ -117,11 +117,75 @@ def payloads(
             {"image": {"url": f"attachment://{name}"}, "color": GOLD if final else TITANS_RED}
             for name, _ in files
         ]
+        payload: dict[str, Any] = {"embeds": embeds, "allowed_mentions": {"parse": []}}
         if g == 0:
             embeds[0]["description"] = status
             embeds[-1]["footer"] = {"text": footer or "Titans Star Hub"}
-        out.append({"payload": {"embeds": embeds, "allowed_mentions": {"parse": []}}, "files": files})
+            url = text_url(season)
+            if url:  # a link button: the standings as a text file, from the site
+                payload["components"] = [
+                    {
+                        "type": 1,
+                        "components": [
+                            {
+                                "type": 2,
+                                "style": 5,
+                                "label": "Download as text",
+                                "emoji": {"name": "📄"},
+                                "url": url,
+                            }
+                        ],
+                    }
+                ]
+        out.append({"payload": payload, "files": files})
     return out
+
+
+def text_table(
+    season: int, rows: list[dict[str, Any]], corp_labels: dict[str, str], *, final: bool, now: datetime
+) -> str:
+    """The standings as plain text (the scoreboard's download button)."""
+    rows = [r for r in rows if r["points"] > 0]
+    sat, sun, _next = season_dates(season)
+    head = ("#", "MEMBER", "POINTS", "RED STARS", "CORP", "LEVEL")
+    table = [head] + [
+        (
+            str(i),
+            "".join(c for c in (r["name"] or "(no name)") if c.isprintable()),
+            f"{int(r['points']):,}",
+            str(int(r.get("runs") or 0)),
+            corp_labels.get(r.get("main_corporation_id") or "", "–"),
+            r.get("main_level") or "–",
+        )
+        for i, r in enumerate(rows, 1)
+    ]
+    widths = [max(len(row[c]) for row in table) for c in range(len(head))]
+    right = {0, 2, 3}
+
+    def fmt(row: tuple[str, ...]) -> str:
+        return "  ".join(
+            v.rjust(widths[c]) if c in right else v.ljust(widths[c]) for c, v in enumerate(row)
+        ).rstrip()
+
+    lines = [
+        f"Titans Star Hub · Red Star Event · Season {season}",
+        f"Event {_day(sat)} – {_day(sun)}, {sun.year} · "
+        + ("Final standings" if final else f"Live tally as of {now:%Y-%m-%d %H:%M} UTC"),
+        f"{len(rows)} pilots · {sum(int(r.get('runs') or 0) for r in rows):,} Red Stars · "
+        f"{sum(int(r['points']) for r in rows):,} points",
+        "",
+        fmt(table[0]),
+        "-" * len(fmt(table[0])),
+        *(fmt(row) for row in table[1:]),
+    ]
+    if len(rows) > TOP:
+        lines.insert(6 + TOP, "-" * 12 + " top 40 cutoff " + "-" * 12)
+    return "\n".join(lines) + "\n"
+
+
+def text_url(season: int) -> str | None:
+    site = os.environ.get("SITE_URL", "").rstrip("/")
+    return f"{site}/api/rse/{season}.txt" if site.startswith("https://") else None
 
 
 def data_hash(season: int, rows: list[dict[str, Any]], corp_labels: dict[str, str], *, final: bool) -> str:
