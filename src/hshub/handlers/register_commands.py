@@ -110,6 +110,10 @@ def diagnose_server(guild_id: str, channel_id: str, token: str) -> dict[str, Any
     return out
 
 
+def cut(s: Any, n: int = 2500) -> Any:
+    return s[:n] if isinstance(s, str) else s
+
+
 def peek_layout(channel_id: str, token: str, limit: int) -> dict[str, Any]:
     """How a channel's latest messages are laid out (to match another bot's look): text, embed
     titles, descriptions, fields and whether they have images; no authors' ids.
@@ -119,7 +123,6 @@ def peek_layout(channel_id: str, token: str, limit: int) -> dict[str, Any]:
     msgs = _get(f"/channels/{channel_id}/messages?limit={max(1, min(limit, 5))}", token)
     if not isinstance(msgs, list):
         return {"error": msgs}
-    cut = lambda s, n=2500: s[:n] if isinstance(s, str) else s  # noqa: E731
     return {
         "messages": [
             {
