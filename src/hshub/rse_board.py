@@ -56,7 +56,7 @@ def corp_art() -> dict[str, str]:
 
 
 CORP_SHORT = {"titans": "Titans", "kitties": "Kitties", "nebulae": "Nebulae", "raptor": "Raptor"}
-NAME_W, POINTS_W, CORP_W, LEVEL_W = 16, 9, 7, 5
+NAME_W, POINTS_W, RUNS_W, CORP_W, LEVEL_W = 16, 9, 3, 7, 5
 
 
 def width(text: str) -> int:
@@ -82,17 +82,19 @@ def fit(text: str, cols: int) -> str:
 
 
 def table(rows: list[tuple[int, dict[str, Any]]], corp_short: dict[str, str]) -> str:
-    """Ranks as an aligned table: # · member · points · corp · level."""
+    """Ranks as an aligned table: # · member · points · Red Stars run · corp · level."""
     rank_w = len(str(rows[-1][0])) if rows else 2
     head = (
-        f"{'#'.rjust(rank_w)} {fit('MEMBER', NAME_W)} {'POINTS'.rjust(POINTS_W)} {fit('CORP', CORP_W)} LEVEL"
+        f"{'#'.rjust(rank_w)} {fit('MEMBER', NAME_W)} {'POINTS'.rjust(POINTS_W)} {'RS'.rjust(RUNS_W)} "
+        f"{fit('CORP', CORP_W)} LEVEL"
     )
     lines = [head, "─" * width(head)]
     for rank, r in rows:
         corp = corp_short.get(r.get("main_corporation_id") or "", "–")
         lines.append(
             f"{str(rank).rjust(rank_w)} {fit(r['name'] or '(no name)', NAME_W)} "
-            f"{f'{int(r["points"]):,}'.rjust(POINTS_W)} {fit(corp, CORP_W)} {r.get('main_level') or '–'}"
+            f"{f'{int(r["points"]):,}'.rjust(POINTS_W)} {str(int(r.get('runs') or 0)).rjust(RUNS_W)} "
+            f"{fit(corp, CORP_W)} {r.get('main_level') or '–'}"
         )
     return "```\n" + "\n".join(lines) + "\n```"
 
@@ -124,7 +126,8 @@ def payloads(
     header: dict[str, Any] = {
         "title": f"RED STAR EVENT · SEASON {season}",
         "description": f"{status}\nMembers ranked by their Red Star Event points: each run's points are "
-        "shared by the players who ran it. Corp and level: where and what they ran most this event.",
+        "shared by the players who ran it. RS: event Red Stars they ran. Corp and level: where and what "
+        "they ran most this event.",
         "color": GOLD if final else TITANS_RED,
         "fields": [
             {"name": "Event", "value": f"{_day(sat)} – {_day(sun)}, {sun.year}", "inline": True},

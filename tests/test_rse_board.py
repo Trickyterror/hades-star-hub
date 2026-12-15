@@ -64,9 +64,9 @@ def test_layout_top_40_then_divider_then_the_rest() -> None:
     text = top["description"]
     assert text.startswith("🥇 **Pilot 1**  🥈 **Pilot 2**  🥉 **Pilot 3**")
     block = text.split("```")[1].strip("\n").split("\n")
-    assert block[0].split() == ["#", "MEMBER", "POINTS", "CORP", "LEVEL"]
+    assert block[0].split() == ["#", "MEMBER", "POINTS", "RS", "CORP", "LEVEL"]
     body = block[2:]
-    assert len(body) == 40 and body[0].split() == ["1", "Pilot", "1", "9,999", "Titans", "DRS12"]
+    assert len(body) == 40 and body[0].split() == ["1", "Pilot", "1", "9,999", "3", "Titans", "DRS12"]
     assert len({len(x) for x in body}) == 1  # every row the same width: even columns
     assert "TOP 40 CUTOFF" in text.split("```")[-1]
     rest = [e for p in out[1:] for e in p["embeds"]]
