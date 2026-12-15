@@ -1,5 +1,5 @@
 # CDK app dependencies (deploy-time only; not shipped to Lambda). Dependabot keeps these current.
 # aws-cdk-lib and the CLI (CDK_CLI_VERSION in the workflows) are pinned together.
 aws-cdk-lib==2.253.0
-constructs>=10.5.0,<11
+constructs>=10.8.1,<11
 cdk-nag>=2.35.0,<3
