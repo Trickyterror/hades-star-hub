@@ -107,7 +107,9 @@ def hex_emblem(art: str) -> Image.Image:
     return crop.resize((256, 256), Image.LANCZOS)
 
 
-def titans_banner() -> Image.Image:
+def titans_banner(
+    title: str = "WHITE STAR COMMAND", tagline: str = "SIGN UPS  ·  ROSTERS  ·  KRONOS & GAIA"
+) -> Image.Image:
     """The corp's fleet-command art (ships, planet and battle map; no faces) with the title."""
     w, h = 1200, 300
     src = Image.open(ART / "titans-fleet-command.png").convert("RGB")
@@ -124,15 +126,19 @@ def titans_banner() -> Image.Image:
     for dx, dy in ((3, 3), (0, 0)):  # drop shadow, then the text
         col = BLACK if dx else None
         spaced(d, (268 + dx, 64 + dy), "TITANS OF TERROR", big, col or (245, 245, 250), 3)
-        spaced(d, (270 + dx, 140 + dy), "WHITE STAR COMMAND", sub, col or GOLD, 4)
+        spaced(d, (270 + dx, 140 + dy), title, sub, col or GOLD, 4)
     d.rectangle([270, 206, 860, 210], fill=RED)
-    spaced(d, (270, 222), "SIGN UPS  ·  ROSTERS  ·  KRONOS & GAIA", small, (225, 225, 235), 3)
+    spaced(d, (270, 222), tagline, small, (225, 225, 235), 3)
     return img
 
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     titans_banner().save(OUT / "ws-banner.png", optimize=False)
+    # The Red Star Event scoreboard's banner (handlers/rse_board.py).
+    titans_banner("RED STAR EVENT SCOREBOARD", "SEASON STANDINGS  ·  LIVE TALLY  ·  TOP 40").save(
+        OUT / "rse-banner.png", optimize=False
+    )
     Image.open(ART / "titans-phi-emblem.png").convert("RGBA").resize((256, 256), Image.LANCZOS).save(
         OUT / "ws-brand.png"
     )

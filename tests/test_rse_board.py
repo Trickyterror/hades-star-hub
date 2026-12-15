@@ -34,6 +34,8 @@ def rows(n: int) -> list[dict[str, Any]]:
                 "corporation_id": K,
                 f"rc_{T}": 2,
                 f"rc_{K}": 1,
+                "rl_DRS12": 2,
+                "rl_RS11": 1,
             }
         )
         for i in range(1, n + 1)
@@ -58,27 +60,40 @@ def test_layout_top_40_then_divider_then_the_rest() -> None:
     out = rse_board.payloads(58, rows(130), {T: "Titans o Terror", K: "Three Kitties"}, final=False)
     header, top = out[0]["embeds"]
     assert header["title"] == "RED STAR EVENT · SEASON 58" and "Live tally" in header["description"]
-    assert header["image"]["url"].startswith("https://site.example/assets/ws-banner.png")
-    lines = top["description"].split("\n")
-    assert lines[0].startswith("🥇 **Pilot 1**") and "🟥 Titans o Terror" in lines[0]
-    assert lines[3].startswith("`# 4`")
-    assert "TOP 40 CUTOFF" in lines[-1] and sum(1 for x in lines if "**Pilot" in x) == 40
+    assert header["image"]["url"].startswith("https://site.example/assets/rse-banner.png")
+    text = top["description"]
+    assert text.startswith("🥇 **Pilot 1**  🥈 **Pilot 2**  🥉 **Pilot 3**")
+    block = text.split("```")[1].strip("\n").split("\n")
+    assert block[0].split() == ["#", "MEMBER", "POINTS", "CORP", "LEVEL"]
+    body = block[2:]
+    assert len(body) == 40 and body[0].split() == ["1", "Pilot", "1", "9,999", "Titans", "DRS12"]
+    assert len({len(x) for x in body}) == 1  # every row the same width: even columns
+    assert "TOP 40 CUTOFF" in text.split("```")[-1]
     rest = [e for p in out[1:] for e in p["embeds"]]
     assert rest[0]["title"].startswith("RANKS 41–")
-    assert sum(e["description"].count("**Pilot") for e in rest) == 90
+    assert sum(len(e["description"].split("```")[1].strip("\n").split("\n")) - 2 for e in rest) == 90
     for p in out:  # within Discord's limits, and never pings anyone
         assert all(len(e.get("description", "")) <= 4096 for e in p["embeds"])
         assert sum(len(e.get("description", "")) + len(e.get("title", "")) for e in p["embeds"]) <= 6000
         assert p["allowed_mentions"] == {"parse": []}
 
 
-def test_long_names_never_push_out_a_rank() -> None:
-    long = [{**r, "name": "Ƭʀιƈӄʏ " * 20} for r in rows(40)]
-    (first,) = rse_board.payloads(58, long, {}, final=True)
-    assert (
-        first["embeds"][1]["description"].count("**") == 160
-        and len(first["embeds"][1]["description"]) <= 4096
+def test_columns_stay_even_for_wide_and_long_names() -> None:
+    names = ["Ƭʀιƈӄʏ Ф ᴛɛʀʀօƦ", "三 kitty 三三三三三三三三三", "x" * 40, "back`tick`s", "Zoë"]
+    out = rse_board.payloads(
+        58, [{**r, "name": n} for r, n in zip(rows(5), names, strict=True)], {}, final=True
     )
+    block = out[0]["embeds"][1]["description"].split("```")[1].strip("\n").split("\n")[2:]
+    assert len({rse_board.width(x) for x in block}) == 1
+    assert "`" not in "".join(block)
+
+
+def test_main_level_is_the_level_run_most() -> None:
+    r = player_event_view(
+        {"event": "2026-12-05", "name": "x", "points": 1, "rl_RS10": 2, "rl_DRS10": 2, "rl_RS9": 1}
+    )
+    assert r["main_level"] == "DRS10"  # ties go to the higher level
+    assert player_event_view({"event": "2026-12-05", "name": "x", "points": 1})["main_level"] is None
 
 
 def test_empty_and_final() -> None:

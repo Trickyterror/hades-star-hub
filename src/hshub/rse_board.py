@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import unicodedata
 from datetime import date, timedelta
 from typing import Any
 
@@ -21,8 +22,6 @@ TOP = 40
 TITANS_RED = 0xD62830
 GOLD = 0xF0B232
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
-CORP_MARKS = {"titans": "🟥", "kitties": "🟦", "nebulae": "🟨", "raptor": "🟪"}
-MAX_NAME = 28
 MAX_EMBED_TEXT = 3900  # Discord allows 4096 per embed description
 MAX_MESSAGE_TEXT = 5800  # and 6000 across a message's embeds
 ART_VERSION = "7"
@@ -56,40 +55,65 @@ def corp_art() -> dict[str, str]:
     return {str(c["id"]): str(c.get("art", "")) for c in corps if isinstance(c, dict) and c.get("id")}
 
 
-def line(rank: int, row: dict[str, Any], corp_label: str, art: str | None, max_name: int = MAX_NAME) -> str:
-    mark = MEDALS.get(rank, f"`#{rank:>2}`" if rank < 100 else f"`#{rank}`")
-    name = row["name"] or "(no name)"
-    name = name if len(name) <= max_name else name[: max_name - 1] + "…"
-    corp = f"{CORP_MARKS.get(art or '', '⬛')} {esc(corp_label)}"
-    return f"{mark} **{esc(name)}** — **{row['points']:,}** · {corp}"
+CORP_SHORT = {"titans": "Titans", "kitties": "Kitties", "nebulae": "Nebulae", "raptor": "Raptor"}
+NAME_W, POINTS_W, CORP_W, LEVEL_W = 16, 9, 7, 5
+
+
+def width(text: str) -> int:
+    """Columns a string takes in Discord's monospace font (wide characters take two)."""
+    return sum(
+        0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in ("W", "F") else 1
+        for c in text
+    )
+
+
+def fit(text: str, cols: int) -> str:
+    """Cut and pad to exactly `cols` columns. Backticks would end the code block."""
+    text = "".join(c for c in text if c.isprintable()).replace("`", "'")
+    out, used = "", 0
+    for c in text:
+        w = width(c)
+        if used + w > cols - (1 if width(text) > cols else 0):
+            out += "…"
+            used += 1
+            break
+        out, used = out + c, used + w
+    return out + " " * (cols - used)
+
+
+def table(rows: list[tuple[int, dict[str, Any]]], corp_short: dict[str, str]) -> str:
+    """Ranks as an aligned table: # · member · points · corp · level."""
+    rank_w = len(str(rows[-1][0])) if rows else 2
+    head = (
+        f"{'#'.rjust(rank_w)} {fit('MEMBER', NAME_W)} {'POINTS'.rjust(POINTS_W)} {fit('CORP', CORP_W)} LEVEL"
+    )
+    lines = [head, "─" * width(head)]
+    for rank, r in rows:
+        corp = corp_short.get(r.get("main_corporation_id") or "", "–")
+        lines.append(
+            f"{str(rank).rjust(rank_w)} {fit(r['name'] or '(no name)', NAME_W)} "
+            f"{f'{int(r["points"]):,}'.rjust(POINTS_W)} {fit(corp, CORP_W)} {r.get('main_level') or '–'}"
+        )
+    return "```\n" + "\n".join(lines) + "\n```"
+
+
+def short_names(corp_labels: dict[str, str]) -> dict[str, str]:
+    art = corp_art()
+    return {
+        cid: CORP_SHORT.get(art.get(cid, ""), (label.split() or ["–"])[0])
+        for cid, label in corp_labels.items()
+    }
 
 
 def payloads(
     season: int, rows: list[dict[str, Any]], corp_labels: dict[str, str], *, final: bool
 ) -> list[dict[str, Any]]:
     """The board's messages: header + top 40 in the first, the rest after the divider."""
-    art = corp_art()
     rows = [r for r in rows if r["points"] > 0]
     sat, sun, next_start = season_dates(season)
 
-    def render(max_name: int) -> list[str]:
-        return [
-            line(
-                i,
-                r,
-                corp_labels.get(r["main_corporation_id"] or "", "–"),
-                art.get(r["main_corporation_id"] or ""),
-                max_name,
-            )
-            for i, r in enumerate(rows, 1)
-        ]
-
-    lines = render(MAX_NAME)
-    # The top 40 share one embed: shorten names rather than drop a rank if they don't fit.
-    for max_name in (20, 14, 10):
-        if len("\n".join(lines[:TOP])) <= MAX_EMBED_TEXT - 60:
-            break
-        lines = render(max_name)
+    short = short_names(corp_labels)
+    ranked = list(enumerate(rows, 1))
     total = sum(r["points"] for r in rows)
     status = (
         f"🏁 **Final standings** for season {season}."
@@ -100,7 +124,7 @@ def payloads(
     header: dict[str, Any] = {
         "title": f"RED STAR EVENT · SEASON {season}",
         "description": f"{status}\nMembers ranked by their Red Star Event points: each run's points are "
-        "shared by the players who ran it. Corp is where they ran the most event Red Stars.",
+        "shared by the players who ran it. Corp and level: where and what they ran most this event.",
         "color": GOLD if final else TITANS_RED,
         "fields": [
             {"name": "Event", "value": f"{_day(sat)} – {_day(sun)}, {sun.year}", "inline": True},
@@ -109,33 +133,37 @@ def payloads(
         ],
         "footer": {"text": "Titans Star Hub · Titans o Terror"},
     }
-    banner = asset("ws-banner.png")
+    banner = asset("rse-banner.png")
     if banner:
         header["image"] = {"url": banner}
-    top = lines[:TOP]
+    medals = "  ".join(f"{MEDALS[i]} **{esc(r['name'] or '(no name)')}**" for i, r in ranked[:3])
     text = (
-        "\n".join(top) if top else f"No event points yet. The Red Star Event runs {_day(sat)} – {_day(sun)}."
+        f"{medals}\n{table(ranked[:TOP], short)}"
+        if ranked
+        else f"No event points yet. The Red Star Event runs {_day(sat)} – {_day(sun)}."
     )
-    if len(lines) > TOP:
-        text += "\n\n━━━━━━━━━━ ✦ TOP 40 CUTOFF ✦ ━━━━━━━━━━"
+    if len(ranked) > TOP:
+        text += "\n━━━━━━━━━━ ✦ TOP 40 CUTOFF ✦ ━━━━━━━━━━"
     top_embed = {"title": "🏆 TOP 40", "description": text, "color": GOLD if final else TITANS_RED}
     out: list[dict[str, Any]] = [{"embeds": [header, top_embed]}]
-    rest, start = lines[TOP:], TOP + 1
+    rest = ranked[TOP:]
     while rest:
-        chunk: list[str] = []
-        while rest and len("\n".join([*chunk, rest[0]])) <= MAX_EMBED_TEXT:
+        chunk: list[tuple[int, dict[str, Any]]] = []
+        while rest and len(table([*chunk, rest[0]], short)) <= MAX_EMBED_TEXT:
             chunk.append(rest.pop(0))
-        if not chunk:  # a single over-long line: never stall
-            chunk.append(rest.pop(0)[:MAX_EMBED_TEXT])
-        end = start + len(chunk) - 1
+        if not chunk:  # can't happen with fitted names; never stall
+            chunk.append(rest.pop(0))
         out.append(
             {
                 "embeds": [
-                    {"title": f"RANKS {start}–{end}", "description": "\n".join(chunk), "color": 0x2B2F3A}
+                    {
+                        "title": f"RANKS {chunk[0][0]}–{chunk[-1][0]}",
+                        "description": table(chunk, short),
+                        "color": 0x2B2F3A,
+                    }
                 ]
             }
         )
-        start = end + 1
     for p in out:
         p["allowed_mentions"] = {"parse": []}
     return out
