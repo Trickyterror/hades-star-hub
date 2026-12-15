@@ -13,5 +13,13 @@ python3 -m pip install --quiet --no-compile --only-binary=:all: \
   --target "$OUT" -r requirements-lambda.txt
 
 cp -r src/hshub "$OUT/"
+# Fonts for the scoreboard images, from Ubuntu's packages (fonts-dejavu-core, fonts-unifont):
+# not kept in the repository. Unifont is GPL-2+ with the font embedding exception.
+mkdir -p "$OUT/hshub/fonts"
+for f in /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf \
+         /usr/share/fonts/opentype/unifont/unifont.otf; do
+  [ -f "$f" ] || { echo "missing font $f: apt-get install fonts-dejavu-core fonts-unifont" >&2; exit 1; }
+  cp "$f" "$OUT/hshub/fonts/"
+done
 find "$OUT" -name '__pycache__' -prune -exec rm -rf {} +
 echo "Lambda bundle ready in $OUT ($(du -sh "$OUT" | cut -f1))"

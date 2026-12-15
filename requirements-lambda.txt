@@ -1,3 +1,5 @@
 # Shipped inside the Lambda bundle. Keep this list minimal: every entry is attack surface.
 # boto3 is provided by the Lambda Python runtime.
 cryptography==50.0.1
+# Draws the Red Star Event scoreboard images (hshub/rse_image.py).
+pillow==13.0.0
