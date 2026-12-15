@@ -144,8 +144,9 @@ def test_job_posts_updates_and_rolls_over_seasons(store: Any, monkeypatch: pytes
     monkeypatch.setattr(store, "red_star_event_players", lambda ev, n: data.get(ev, []))
     rest = FakeRest()
     s = job.sync(store, rest, "123", datetime(2026, 12, 14, tzinfo=UTC))
-    assert s == {"posted": 2, "edited": 0, "deleted": 0}
-    assert job.sync(store, rest, "123", datetime(2026, 12, 14, 0, 3, tzinfo=UTC))["edited"] == 0  # unchanged
+    assert s == {"posted": 2, "edited": 0, "deleted": 0, "drawn": 1, "unchanged": 0}
+    unchanged = job.sync(store, rest, "123", datetime(2026, 12, 14, 0, 3, tzinfo=UTC))
+    assert (unchanged["drawn"], unchanged["edited"], unchanged["unchanged"]) == (0, 0, 1)  # nothing drawn
     data["2026-12-05"] = rows(61)
     assert job.sync(store, rest, "123", datetime(2026, 12, 14, 0, 6, tzinfo=UTC))["edited"] >= 1
     # A new season: last season's board becomes final and stays; the new one goes below it.
@@ -167,3 +168,32 @@ def test_job_reposts_a_deleted_board(store: Any, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(store, "red_star_event_players", lambda ev, n: rows(4))
     job.sync(store, rest, "123", datetime(2026, 12, 14, 0, 3, tzinfo=UTC))
     assert len(rest.messages) == 1 and rest.calls.count("POST") == 2  # posted again in full
+
+
+def test_nothing_is_drawn_until_a_score_changes(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    data = rows(30)
+    monkeypatch.setattr(store, "red_star_event_players", lambda ev, n: data)
+    drawn: list[int] = []
+    real = rse_board.payloads
+    monkeypatch.setattr(rse_board, "payloads", lambda *a, **k: drawn.append(1) or real(*a, **k))
+    rest = FakeRest()
+    for minute in range(0, 30, 3):
+        job.sync(store, rest, "123", datetime(2026, 12, 14, 0, minute, tzinfo=UTC))
+    assert len(drawn) == 1
+    data[5] = {**data[5], "points": data[5]["points"] + 500}  # a run finishes
+    job.sync(store, rest, "123", datetime(2026, 12, 14, 1, tzinfo=UTC))
+    assert len(drawn) == 2
+
+
+def test_a_refused_update_is_tried_again(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store, "red_star_event_players", lambda ev, n: rows(5))
+    rest = FakeRest()
+    job.sync(store, rest, "123", datetime(2026, 12, 14, tzinfo=UTC))
+    monkeypatch.setattr(store, "red_star_event_players", lambda ev, n: rows(6))
+    real_call = rest.call
+    monkeypatch.setattr(rest, "call", lambda m, *a, **k: (403, {}) if m == "PATCH" else real_call(m, *a, **k))
+    assert job.sync(store, rest, "123", datetime(2026, 12, 14, 0, 3, tzinfo=UTC))["drawn"] == 1
+    monkeypatch.setattr(rest, "call", real_call)  # permission granted
+    s = job.sync(store, rest, "123", datetime(2026, 12, 14, 0, 6, tzinfo=UTC))
+    assert (s["drawn"], s["edited"]) == (1, 1)
+    assert job.sync(store, rest, "123", datetime(2026, 12, 14, 0, 9, tzinfo=UTC))["drawn"] == 0

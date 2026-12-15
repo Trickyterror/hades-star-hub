@@ -30,18 +30,47 @@ def corp_labels(store: Any) -> dict[str, str]:
     return out
 
 
-def season_payloads(store: Any, season: int, *, final: bool) -> list[dict[str, Any]]:
+def update_season(
+    store: Any,
+    rest: Rest,
+    channel: str,
+    season: int,
+    board: dict[str, Any],
+    stats: dict[str, int],
+    *,
+    final: bool,
+) -> None:
+    """Draw and send one season's board, only if its scores (or the design) changed since the
+    last complete update. A failed update is retried next time."""
     rows = store.red_star_event_players(rse_event_for_season(season), 2000)
-    return rse_board.payloads(season, rows, corp_labels(store), final=final)
+    labels = corp_labels(store)
+    key = rse_board.data_hash(season, rows, labels, final=final)
+    if board.get("drawn") == key and board.get("messages"):
+        stats["unchanged"] += 1
+        return
+    want = rse_board.payloads(season, rows, labels, final=final)
+    stats["drawn"] += 1
+    result = sync_season(rest, channel, board, want, stats)
+    if result == "deleted" and not final:
+        # Someone deleted part of the live board: post it again in full, at the bottom.
+        base = f"/channels/{channel}/messages"
+        for m in board["messages"]:
+            rest.call("DELETE", f"{base}/{m['id']}")
+        board["messages"] = []
+        result = sync_season(rest, channel, board, want, stats)
+    if result == "ok":
+        board["drawn"] = key
 
 
 def sync_season(
     rest: Rest, channel: str, board: dict[str, Any], want: list[dict[str, Any]], stats: dict[str, int]
-) -> bool:
+) -> str:
     """Make one season's messages match `want`: edit what changed, post or delete the difference.
-    Returns False if a message had been deleted by someone (the caller re-posts the season)."""
+    Returns "ok", "deleted" (someone deleted a message: the caller re-posts the season) or
+    "failed" (Discord refused a change: tried again next time)."""
     base = f"/channels/{channel}/messages"
     msgs: list[dict[str, Any]] = board.setdefault("messages", [])
+    failed = False
     for i, msg in enumerate(want):
         h = rse_board.payload_hash(msg)
         payload, files = msg["payload"], msg.get("files")
@@ -51,9 +80,10 @@ def sync_season(
             status, body = rest.call("PATCH", f"{base}/{msgs[i]['id']}", payload, files)
             stats["edited"] += 1
             if status == 404:
-                return False
+                return "deleted"
             if status >= 300:
                 runtime.log_event("rse_edit_failed", status=status, error=json.dumps(body)[:800])
+                failed = True
                 continue
             msgs[i]["hash"] = h
         else:
@@ -61,16 +91,16 @@ def sync_season(
             stats["posted"] += 1
             if status >= 300 or "id" not in body:
                 runtime.log_event("rse_post_failed", status=status, error=json.dumps(body)[:800])
-                return True  # try again next time
+                return "failed"
             msgs.append({"id": str(body["id"]), "hash": h})
     while len(msgs) > len(want):  # fewer ranks pages than before
         rest.call("DELETE", f"{base}/{msgs.pop()['id']}")
         stats["deleted"] += 1
-    return True
+    return "failed" if failed else "ok"
 
 
 def sync(store: Any, rest: Rest, channel: str, now: datetime) -> dict[str, int]:
-    stats = {"posted": 0, "edited": 0, "deleted": 0}
+    stats = {"posted": 0, "edited": 0, "deleted": 0, "drawn": 0, "unchanged": 0}
     key = f"{STATE_PREFIX}{channel}"
     state = store.ws_boards(key) or {"current": None, "seasons": {}}
     season = rse_board.season_on(now.date())
@@ -78,18 +108,11 @@ def sync(store: Any, rest: Rest, channel: str, now: datetime) -> dict[str, int]:
     if current is not None and current < season:  # the season ended: freeze its final standings
         old = state["seasons"].get(str(current))
         if old:
-            sync_season(rest, channel, old, season_payloads(store, current, final=True), stats)
+            update_season(store, rest, channel, current, old, stats, final=True)
             old["final"] = True
     board = state["seasons"].setdefault(str(season), {"messages": [], "final": False})
     state["current"] = season
-    want = season_payloads(store, season, final=False)
-    if not sync_season(rest, channel, board, want, stats):
-        # Someone deleted part of the live board: post it again in full, at the bottom.
-        base = f"/channels/{channel}/messages"
-        for m in board["messages"]:
-            rest.call("DELETE", f"{base}/{m['id']}")
-        board["messages"] = []
-        sync_season(rest, channel, board, want, stats)
+    update_season(store, rest, channel, season, board, stats, final=False)
     store.ws_save_boards(key, state)
     return stats
 
