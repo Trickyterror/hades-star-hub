@@ -54,6 +54,8 @@ jobs:
         with:
           node-version: "22"
       - run: pip install -r infra/requirements.txt
+      - name: Fonts for the scoreboard images
+        run: sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-unifont
       - run: scripts/build_lambda.sh
       - name: Read region
         id: cfg

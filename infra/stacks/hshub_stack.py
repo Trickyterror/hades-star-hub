@@ -568,6 +568,7 @@ class HsHubStack(cdk.Stack):
             "RseBoard",
             "rse_board.tick",
             timeout=120,
+            memory=1024,  # drawing the scoreboard images wants CPU
             env={
                 **ws_env,
                 "RSE_CHANNEL_ID": cfg.rse_board_channel_id,

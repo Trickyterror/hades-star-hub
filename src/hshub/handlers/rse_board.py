@@ -42,12 +42,13 @@ def sync_season(
     Returns False if a message had been deleted by someone (the caller re-posts the season)."""
     base = f"/channels/{channel}/messages"
     msgs: list[dict[str, Any]] = board.setdefault("messages", [])
-    for i, payload in enumerate(want):
-        h = rse_board.payload_hash(payload)
+    for i, msg in enumerate(want):
+        h = rse_board.payload_hash(msg)
+        payload, files = msg["payload"], msg.get("files")
         if i < len(msgs):
             if msgs[i]["hash"] == h:
                 continue
-            status, body = rest.call("PATCH", f"{base}/{msgs[i]['id']}", payload)
+            status, body = rest.call("PATCH", f"{base}/{msgs[i]['id']}", payload, files)
             stats["edited"] += 1
             if status == 404:
                 return False
@@ -56,7 +57,7 @@ def sync_season(
                 continue
             msgs[i]["hash"] = h
         else:
-            status, body = rest.call("POST", base, payload)
+            status, body = rest.call("POST", base, payload, files)
             stats["posted"] += 1
             if status >= 300 or "id" not in body:
                 runtime.log_event("rse_post_failed", status=status, error=json.dumps(body)[:800])

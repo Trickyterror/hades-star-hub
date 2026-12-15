@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -643,15 +644,26 @@ class Rest:
         self.token = token
 
     def call(
-        self, method: str, path: str, payload: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        files: list[tuple[str, bytes]] | None = None,
     ) -> tuple[int, dict[str, Any]]:
+        """A Discord REST call; with files, a multipart upload (they replace the message's)."""
+        data: bytes | None
+        if files:
+            data, ctype = multipart(payload or {}, files)
+        else:
+            data = json.dumps(payload).encode() if payload is not None else None
+            ctype = "application/json"
         for _attempt in range(3):
             status, _h, body = runtime.http_request(
                 f"{API}{path}",
                 method=method,
-                data=json.dumps(payload).encode() if payload is not None else None,
-                hdrs={"authorization": f"Bot {self.token}", "content-type": "application/json"},
-                timeout=8.0,
+                data=data,
+                hdrs={"authorization": f"Bot {self.token}", "content-type": ctype},
+                timeout=20.0 if files else 8.0,
             )
             if status == 429:  # rate limited: wait as asked, then retry
                 try:
@@ -664,6 +676,27 @@ class Rest:
             except ValueError:
                 return status, {}
         return 429, {}
+
+
+def multipart(payload: dict[str, Any], files: list[tuple[str, bytes]]) -> tuple[bytes, str]:
+    """A Discord message with files: payload_json plus files[n], each attachment declared."""
+    boundary = f"hshub{secrets.token_hex(12)}"
+    body = {**payload, "attachments": [{"id": i, "filename": name} for i, (name, _) in enumerate(files)]}
+    parts = [
+        f'--{boundary}\r\nContent-Disposition: form-data; name="payload_json"\r\n'
+        f"Content-Type: application/json\r\n\r\n".encode()
+        + json.dumps(body).encode()
+        + b"\r\n"
+    ]
+    for i, (name, data) in enumerate(files):
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="files[{i}]"; filename="{name}"\r\n'
+            f"Content-Type: image/png\r\n\r\n".encode()
+            + data
+            + b"\r\n"
+        )
+    parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
 def board_for(store: Any, cfg: ws.CorpCfg, now: datetime) -> dict[str, Any] | None:
