@@ -110,7 +110,57 @@ def diagnose_server(guild_id: str, channel_id: str, token: str) -> dict[str, Any
     return out
 
 
+def cut(s: Any, n: int = 2500) -> Any:
+    return s[:n] if isinstance(s, str) else s
+
+
+def peek_layout(channel_id: str, token: str, limit: int) -> dict[str, Any]:
+    """How a channel's latest messages are laid out (to match another bot's look): text, embed
+    titles, descriptions, fields and whether they have images; no authors' ids.
+    Invoke with {"peek": true, "channel_id": "...", "limit": 3}."""
+    if not channel_id.isdigit():
+        return {"error": "channel_id must be numeric"}
+    msgs = _get(f"/channels/{channel_id}/messages?limit={max(1, min(limit, 5))}", token)
+    if not isinstance(msgs, list):
+        return {"error": msgs}
+    return {
+        "messages": [
+            {
+                "bot": bool(m.get("author", {}).get("bot")),
+                "content": cut(m.get("content")),
+                "embeds": [
+                    {
+                        "title": cut(e.get("title"), 200),
+                        "description": cut(e.get("description")),
+                        "fields": [
+                            {
+                                "name": cut(f.get("name"), 200),
+                                "value": cut(f.get("value"), 1100),
+                                "inline": f.get("inline"),
+                            }
+                            for f in e.get("fields", [])
+                        ],
+                        "image": bool(e.get("image")),
+                        "thumbnail": bool(e.get("thumbnail")),
+                        "footer": cut((e.get("footer") or {}).get("text"), 200),
+                        "color": e.get("color"),
+                    }
+                    for e in m.get("embeds", [])
+                ],
+                "attachments": [a.get("filename") for a in m.get("attachments", [])],
+                "components": len(m.get("components", [])),
+            }
+            for m in msgs
+        ]
+    }
+
+
 def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
+    if event.get("peek"):
+        token = runtime.secret("BOT_TOKEN_SECRET_ARN")
+        if token is None:
+            return {"error": "bot token not set"}
+        return peek_layout(str(event.get("channel_id", "")), token, int(event.get("limit", 3)))
     if event.get("diagnose"):
         token = runtime.secret("BOT_TOKEN_SECRET_ARN")
         if token is None:
