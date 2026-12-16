@@ -468,6 +468,9 @@ def overview(store: Any) -> dict[str, Any]:
                 "teams": ws_teams.team_records(cid, ws),
                 "recent": [m["result"] for m in ws[:10]],
                 "red_stars": {k: rs.get(k) for k in ("runs", "dark", "event_points", "best", "by_month")},
+                # What's happening now: White Stars in progress, and the Quantum Star's flare-up.
+                "live_whitestars": _public_ws(active_white_stars_for(store, cid)),
+                "quantum_star": (corp_quantum_star(store, cid) or {}).get("status"),
             }
         )
     names = _corp_names(store)
