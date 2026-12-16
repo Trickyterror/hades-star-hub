@@ -80,6 +80,8 @@ def test_overview_and_monthly_red_stars(store: Any, redstar_events: list[dict[st
     assert by_month and sum(by_month.values()) == titans["red_stars"]["runs"]
     assert all(len(k) == 7 and k[4] == "-" for k in by_month)
     assert [t["name"] for t in titans["teams"]] == ["Kronos", "Gaia"]
+    assert titans["live_whitestars"] == [] and titans["quantum_star"] is None  # nothing running
+    assert all("participant_ids" not in w for c in body["corps"] for w in c["live_whitestars"])
     _, corp = route(f"/api/corps/{TITANS}", {}, store)
     assert corp["art"] == "titans" and [t["name"] for t in corp["teams"]] == ["Kronos", "Gaia"]
 

@@ -315,6 +315,32 @@ function wsTable(rows, perspective, teamNames) {
     "No White Stars recorded yet.");
 }
 
+// The home page's "now" lines for a corp: White Stars in progress, then its Quantum Star
+// (a flare-up on now, or when the next one is due).
+function homeNow(c) {
+  const live = [...(c.live_whitestars || [])].sort((a, b) => String(a.scheduled_end).localeCompare(String(b.scheduled_end)));
+  const q = c.quantum_star;
+  const now = Date.now();
+  const flaring = q && q.in_flareup && q.current_flareup_end && new Date(q.current_flareup_end) > now;
+  return h("div", { class: "corp-now" },
+    live.length
+      ? live.map((w) => h("div", { class: "corp-now-row" },
+          h("span", { class: "badge running" }, ((c.teams || []).find((t) => t.team === w.team) || {}).name || "White Star"),
+          h("span", {}, ` vs ${w.opponent.name}`),
+          h("span", { class: "muted", title: fmtDate(w.scheduled_end) }, ` · ends ${fmtRelative(w.scheduled_end)}`)))
+      : h("div", { class: "corp-now-row muted" }, "No White Star running"),
+    q
+      ? flaring
+        ? h("div", { class: "corp-now-row" }, h("span", { class: "badge flare" }, "Quantum Star"),
+            h("span", {}, " flare-up on, ends "), countdown(q.current_flareup_end, "now"))
+        : q.next_flareup_start
+          ? h("div", { class: "corp-now-row" }, h("span", { class: "badge qs" }, "Quantum Star"),
+              h("span", {}, " next flare-up "), countdown(q.next_flareup_start, "due now"),
+              h("span", { class: "muted" }, ` · ${fmtDate(q.next_flareup_start)}`))
+          : h("div", { class: "corp-now-row muted" }, "Quantum Star: no flare-up scheduled")
+      : null);
+}
+
 async function viewHome() {
   const [ov, all] = await Promise.all([api("/api/overview"), api("/api/corps")]);
   const corps = ov ? ov.corps : [];
@@ -338,6 +364,23 @@ async function viewHome() {
           h("p", {}, "White Star & Red Star command"),
           h("div", { class: "rule" }),
           h("p", { class: "muted" }, "Titans o Terror · Three Kitties · Nebulae Traders · Raptor Armada")))),
+    corps.length
+      ? [h("h2", {}, "Our corporations"),
+         h("ul", { class: "corp-tiles" }, corps.map((c) => {
+           const r = c.white_stars;
+           return h("li", { class: `corp-tile ${artClass(c.art)}` },
+             h("div", { class: "corp-tile-head" }, emblem(c.art, 52),
+               h("div", {}, corpLink(c.corporation_id, c.name),
+                 c.level !== null && c.level !== undefined ? h("div", { class: "muted" }, `Level ${c.level}`) : null)),
+             h("div", { class: "corp-tile-row" }, h("span", {}, "White Stars"), h("b", {}, `${r.win}–${r.loss}–${r.draw}${r.played ? ` · ${pctNum(r)}%` : ""}`)),
+             winBar(r),
+             c.recent.length
+               ? h("div", { class: "form", title: "Last White Stars, newest first" }, c.recent.map((x) => h("span", { class: `badge ${x}` }, x[0].toUpperCase())))
+               : null,
+             h("div", { class: "corp-tile-row" }, h("span", {}, "Red Stars"), h("b", {}, fmtNum(c.red_stars.runs || 0))),
+             homeNow(c));
+         }))]
+      : h("p", { class: "muted" }, "No corporations yet."),
     titans
       ? [h("h2", {}, "Highlights"),
          h("div", { class: "stats" },
@@ -360,22 +403,7 @@ async function viewHome() {
            memberTile(mh.most_rse_points, (p) => fmtShort(p.points), "Most RSE points", () => "all seasons"),
            memberTile(mh.most_red_stars, (p) => fmtNum(p.total_runs), "Most Red Stars run", () => "tracked runs"))]
       : null,
-    corps.length
-      ? [h("h2", {}, "Our corporations"),
-         h("ul", { class: "corp-tiles" }, corps.map((c) => {
-           const r = c.white_stars;
-           return h("li", { class: `corp-tile ${artClass(c.art)}` },
-             h("div", { class: "corp-tile-head" }, emblem(c.art, 52),
-               h("div", {}, corpLink(c.corporation_id, c.name),
-                 c.level !== null && c.level !== undefined ? h("div", { class: "muted" }, `Level ${c.level}`) : null)),
-             h("div", { class: "corp-tile-row" }, h("span", {}, "White Stars"), h("b", {}, `${r.win}–${r.loss}–${r.draw}${r.played ? ` · ${pctNum(r)}%` : ""}`)),
-             winBar(r),
-             c.recent.length
-               ? h("div", { class: "form", title: "Last White Stars, newest first" }, c.recent.map((x) => h("span", { class: `badge ${x}` }, x[0].toUpperCase())))
-               : null,
-             h("div", { class: "corp-tile-row" }, h("span", {}, "Red Stars"), h("b", {}, fmtNum(c.red_stars.runs || 0))));
-         }))]
-      : h("p", { class: "muted" }, "No corporations yet."),
+
     corps.length
       ? [h("h2", {}, "Red Stars per month"),
          monthlyChart(corps.map((c) => ({ name: c.name, art: c.art, byMonth: c.red_stars.by_month })), "Red Stars run each month by corporation"),

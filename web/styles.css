@@ -306,3 +306,8 @@ td .qs-details { white-space: normal; color: var(--muted); }
 ul.rushes { columns: 1 !important; }
 ul.rushes li { display: flex; justify-content: space-between; gap: .6rem; }
 h3.sub { color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .1em; margin: 1rem 0 .5rem; }
+
+.corp-now { display: grid; gap: .3rem; margin-top: .4rem; padding-top: .45rem; border-top: 1px solid var(--line); font-size: .88rem; }
+.corp-now-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem; }
+.corp-now-row .badge { margin-right: .3rem; }
+.badge.qs { background: rgba(120, 160, 255, .18); color: #a9c4ff; }
