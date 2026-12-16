@@ -149,6 +149,11 @@ def pick_corp(cfg: dict[str, Any], uid: str) -> dict[str, Any]:
     }
 
 
+def change_row(uid: str) -> dict[str, Any]:
+    """Back to the first question, from any answer."""
+    return _row(_button("Change my answer", f"wel:b:{uid}", SECONDARY, "↩️"))
+
+
 def back(cfg: dict[str, Any], uid: str) -> dict[str, Any]:
     p = welcome(cfg, uid)
     p.pop("content", None)
@@ -189,7 +194,7 @@ def member_welcome(cfg: dict[str, Any], uid: str, key: str, site_url: str = "") 
             _embed(f"🛡️ Welcome to {c['name']}!", "\n".join(lines) + "\n\n" + chart + page, RED, banner=True),
             {"title": "🧭 Your first steps", "description": steps, "color": GOLD},
         ],
-        "components": drs_menu(cfg, uid),
+        "components": [*drs_menu(cfg, uid), change_row(uid)],
         "allowed_mentions": {"parse": []},
     }
 
@@ -208,7 +213,7 @@ def guest_welcome(cfg: dict[str, Any], uid: str, role_ok: bool) -> dict[str, Any
     )
     return {
         "embeds": [_embed("🛸 Welcome, visitor!", body, BLUE, banner=True)],
-        "components": drs_menu(cfg, uid),
+        "components": [*drs_menu(cfg, uid), change_row(uid)],
         "allowed_mentions": {"parse": []},
     }
 
@@ -223,7 +228,7 @@ def other_welcome(uid: str) -> dict[str, Any]:
                 banner=True,
             )
         ],
-        "components": [],
+        "components": [change_row(uid)],
         "allowed_mentions": {"parse": []},
     }
 

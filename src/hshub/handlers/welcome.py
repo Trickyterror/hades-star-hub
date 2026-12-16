@@ -145,7 +145,9 @@ def handle(store: Any, interaction: dict[str, Any], site_url: str = "") -> dict[
 
     if action == "m":
         return _update(welcome.pick_corp(cfg, uid))
-    if action == "b":
+    if action == "b":  # change their answer: a visitor going back gives up the Guest role
+        if who != uid or cfg["guest_role"] in roles:
+            _quick("DELETE", f"/guilds/{guild}/members/{uid}/roles/{cfg['guest_role']}")
         return _update(welcome.back(cfg, uid))
     if action == "c":
         if welcome.corp(cfg, key) is None:

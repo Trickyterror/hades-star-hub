@@ -175,3 +175,18 @@ def test_red_star_roles_set_exactly_what_was_picked(env: list[Any]) -> None:
     env.clear()
     wh.handle(MemoryStore(), press(f"wel:d:{NEWBIE}", OFFICER, [OFFICER_ROLE], []))  # officer clears them
     assert env[0][0] == "GET" and env[1][2] == {"roles": ["99999"]}
+
+
+def test_every_answer_can_be_changed_and_going_back_drops_guest(env: list[Any]) -> None:
+    for action in ("v", "o"):
+        r = wh.handle(MemoryStore(), press(f"wel:{action}:{NEWBIE}", NEWBIE))
+        assert r["data"]["components"][-1]["components"][0]["custom_id"] == f"wel:b:{NEWBIE}"
+    member = welcome.member_welcome(CFG, NEWBIE, "ToT")
+    assert member["components"][-1]["components"][0]["label"] == "Change my answer"
+    env.clear()
+    r = wh.handle(MemoryStore(), press(f"wel:b:{NEWBIE}", NEWBIE, [GUEST]))
+    assert env == [("DELETE", f"/guilds/{GUILD}/members/{NEWBIE}/roles/{GUEST}", None)]
+    assert r["data"]["components"][0]["components"][0]["custom_id"] == f"wel:m:{NEWBIE}"
+    env.clear()
+    wh.handle(MemoryStore(), press(f"wel:b:{NEWBIE}", NEWBIE, []))  # never a guest: nothing to remove
+    assert env == []
