@@ -11,6 +11,7 @@ from typing import Any
 from .. import corp_names, discord, runtime, search
 from ..models import HEX64
 from ..store import name_key
+from . import welcome as welcome_handler
 from . import ws_signups
 from .api import active_white_stars_for, featured_ids
 
@@ -46,6 +47,10 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
         if kind in (discord.MESSAGE_COMPONENT, ws_signups.MODAL_SUBMIT) and custom_id.startswith("ws:"):
             runtime.log_event("ws", action=custom_id[:5])
             return runtime.respond(200, ws_signups.handle(store, interaction))
+        if kind == discord.MESSAGE_COMPONENT and custom_id.startswith("wel:"):
+            return runtime.respond(
+                200, welcome_handler.handle(store, interaction, os.environ.get("SITE_URL", ""))
+            )
         if kind == discord.MESSAGE_COMPONENT:
             runtime.log_event("button", custom_id=custom_id[:8])
             return runtime.respond(200, press_link_button(store, interaction))

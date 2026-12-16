@@ -78,7 +78,13 @@ def diagnose_server(guild_id: str, channel_id: str, token: str) -> dict[str, Any
     member = _get(f"/guilds/{guild_id}/members/{me.get('id')}", token) if "id" in me else me
     channel = _get(f"/channels/{channel_id}", token)
     out: dict[str, Any] = {
-        "roles": [{"id": r["id"], "name": r["name"]} for r in roles] if isinstance(roles, list) else roles,
+        "roles": [
+            {"id": r["id"], "name": r["name"], "position": r.get("position"), "managed": r.get("managed")}
+            for r in roles
+        ]
+        if isinstance(roles, list)
+        else roles,
+        "bot_roles": member.get("roles", []) if isinstance(member, dict) else [],
         "channel": {k: channel.get(k) for k in ("id", "name", "guild_id")} if "id" in channel else channel,
     }
     if isinstance(roles, list) and "roles" in member and "id" in channel:
@@ -107,6 +113,7 @@ def diagnose_server(guild_id: str, channel_id: str, token: str) -> dict[str, Any
             "view": bool(perms & ((1 << 10) | (1 << 3))),
             "send": bool(perms & ((1 << 11) | (1 << 3))),
             "embed_links": bool(perms & ((1 << 14) | (1 << 3))),
+            "manage_roles": bool(perms & ((1 << 28) | (1 << 3))),
         }
     return out
 

@@ -139,6 +139,10 @@ def main() -> None:
     titans_banner("RED STAR EVENT SCOREBOARD", "SEASON STANDINGS  ·  LIVE TALLY  ·  TOP 40").save(
         OUT / "rse-banner.png", optimize=False
     )
+    # The new-member welcome's banner (hshub/welcome.py).
+    titans_banner("WELCOME, COMMANDER", "TOT  ·  3K  ·  NT  ·  RA   —   JOIN THE FLEET").save(
+        OUT / "welcome-banner.png", optimize=False
+    )
     Image.open(ART / "titans-phi-emblem.png").convert("RGBA").resize((256, 256), Image.LANCZOS).save(
         OUT / "ws-brand.png"
     )
