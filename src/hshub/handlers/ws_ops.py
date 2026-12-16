@@ -12,7 +12,8 @@ import urllib.parse
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .. import runtime, ws_ops
+from .. import runtime, welcome, ws_ops
+from . import welcome as welcome_handler
 from .ws_signups import Rest
 
 TSL_TECH_URL = "https://api.tsl.rocks/tech"
@@ -161,14 +162,22 @@ def run_due(store: Any, sender: Sender, now: datetime) -> dict[str, int]:
 def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
     token = runtime.secret("BOT_TOKEN_SECRET_ARN")
     guild = os.environ.get("DISCORD_GUILD_ID", "")
-    if token is None or not guild.isdigit() or not ws_ops.configs():
+    if token is None or not guild.isdigit():
         return {"skipped": "not configured"}
     store = runtime.store()
     owner = f"ws-ops-{time.time_ns()}"
     if not store.acquire_lease("ws-ops", owner, 110):
         return {"skipped": "busy"}
     try:
-        stats = run_due(store, Sender(store, Rest(token), guild), datetime.now(UTC))
+        stats: dict[str, int] = {}
+        cfg = welcome.config()
+        if cfg:  # new members in the recruitment channel
+            try:
+                stats["welcomed"] = welcome_handler.poll(store, Rest(token), cfg)
+            except Exception:
+                runtime.log.exception("welcome poll failed")
+        if ws_ops.configs():
+            stats.update(run_due(store, Sender(store, Rest(token), guild), datetime.now(UTC)))
         if any(stats.values()):
             runtime.log_event("ws_ops", **stats)
         return stats

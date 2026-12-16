@@ -123,6 +123,7 @@ class Config:
     ws_tz_label: str = "Arizona time"
     corp_display_names_json: str = "{}"  # corp id -> the name the hub shows (Titans o Terror)
     ws_threads_json: str = "[]"  # White Star match threads: corp, slot, team name, role, channel
+    welcome_json: str = "{}"  # new-member welcome: channels, roles, corps (hshub/welcome.py)
 
 
 RED_STAR_SOURCES = ("discord-channel", "webhook-relay")
@@ -157,7 +158,26 @@ def load_config(scope: Construct) -> Config:
             c.get("corpDisplayNames", {}), separators=(",", ":"), ensure_ascii=False
         ),
         ws_threads_json=json.dumps(c.get("wsThreads", []), separators=(",", ":"), ensure_ascii=False),
+        welcome_json=json.dumps(c.get("welcome", {}), separators=(",", ":"), ensure_ascii=False),
     )
+    w = json.loads(cfg.welcome_json)
+    if w:
+        flat = [
+            w.get(k, "") for k in ("channel", "approval_channel", "guest_role", "member_role", "helper_role")
+        ]
+        flat += [
+            *w.get("approver_roles", []),
+            *w.get("drs_roles", {}).values(),
+            *w.get("channels", {}).values(),
+        ]
+        flat += [x.get("role", "") for x in w.get("corps", [])]
+        corps_ok = all(
+            re.fullmatch(r"[A-Za-z0-9]{1,8}", str(x.get("key", "")))
+            and re.fullmatch(r"[0-9a-f]{64}", str(x.get("id", "")))
+            for x in w.get("corps", [])
+        )
+        if not (w.get("corps") and corps_ok and all(str(x).isdigit() for x in flat)):
+            raise ValueError("welcome needs numeric channel and role ids and corps with key and 64-hex id")
     for t in json.loads(cfg.ws_threads_json):
         ok = (
             re.fullmatch(r"[0-9a-f]{64}", str(t.get("corp", "")))
@@ -284,6 +304,7 @@ class HsHubStack(cdk.Stack):
             "CORP_DISPLAY_NAMES": cfg.corp_display_names_json,
             "WS_CORPS": cfg.ws_corps_json,  # team names (Kronos/Gaia) and emblems for the site
             "WS_THREADS": cfg.ws_threads_json,  # the channel reader queues match-thread work
+            "WELCOME": cfg.welcome_json,  # new members: the welcome job and its buttons
         }
 
         def fn(
@@ -638,12 +659,13 @@ class HsHubStack(cdk.Stack):
                 "BOT_TOKEN_SECRET_ARN": bot_token.secret_arn,
                 "TSL_TOKEN_SECRET_ARN": tsl_token.secret_arn,
                 "DISCORD_GUILD_ID": cfg.discord_guild_id,
+                "WS_ASSET_URL": f"{site_url}/assets",  # the welcome's banner and emblem
             },
         )
         table.grant_read_write_data(ws_ops_fn)
         bot_token.grant_read(ws_ops_fn)
         tsl_token.grant_read(ws_ops_fn)
-        if json.loads(cfg.ws_threads_json):
+        if json.loads(cfg.ws_threads_json) or json.loads(cfg.welcome_json):
             events.Rule(
                 self,
                 "WsOpsSchedule",
