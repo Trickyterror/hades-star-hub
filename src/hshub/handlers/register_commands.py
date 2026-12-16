@@ -7,6 +7,7 @@ If the token hasn't been set yet, it logs and succeeds so the first deploy works
 from __future__ import annotations
 
 import json
+import os
 import urllib.parse
 from typing import Any
 
@@ -190,7 +191,59 @@ def peek_tech() -> dict[str, Any]:
     return {"status": status, "bytes": len(body), "shape": shape(data)}
 
 
+def welcome_test(event: dict[str, Any], token: str) -> dict[str, Any]:
+    """Admin-only: {"welcome_test": "<discord user id>", "asset_url": "https://site/assets"} posts
+    the new-member welcome for that member in the recruitment channel (as if they had joined).
+    {"welcome_cleanup": "<user id>", "after": "<message id>"} deletes the bot's own welcome
+    messages about that member, posted after that message, in the recruitment and approval
+    channels."""
+    from .. import welcome
+
+    cfg = welcome.config()
+    if not cfg:
+        return {"error": "welcome not configured"}
+    hdrs = {"authorization": f"Bot {token}", "content-type": "application/json"}
+    if event.get("welcome_test"):
+        uid = str(event["welcome_test"])
+        base = str(event.get("asset_url", ""))
+        if not uid.isdigit():
+            return {"error": "welcome_test must be a numeric user id"}
+        if base.startswith("https://"):
+            os.environ["WS_ASSET_URL"] = base
+        status, _h, body = runtime.http_request(
+            f"{API}/channels/{cfg['channel']}/messages",
+            method="POST",
+            data=json.dumps(welcome.welcome(cfg, uid)).encode(),
+            hdrs=hdrs,
+        )
+        msg = json.loads(body) if status < 300 else {}
+        return {
+            "status": status,
+            "message_id": msg.get("id"),
+            "error": None if status < 300 else body[:300].decode(),
+        }
+    uid, after = str(event.get("welcome_cleanup", "")), str(event.get("after", ""))
+    if not (uid.isdigit() and after.isdigit()):
+        return {"error": "welcome_cleanup needs a user id and after (a message id)"}
+    me = _get("/users/@me", token).get("id")
+    deleted = 0
+    for channel in (cfg["channel"], cfg["approval_channel"]):
+        msgs = _get(f"/channels/{channel}/messages?limit=50&after={int(after) - 1}", token)
+        for m in msgs if isinstance(msgs, list) else []:
+            if m.get("author", {}).get("id") == me and uid in json.dumps(m):
+                status, _h, _b = runtime.http_request(
+                    f"{API}/channels/{channel}/messages/{m['id']}", method="DELETE", hdrs=hdrs
+                )
+                deleted += status < 300
+    return {"deleted": deleted}
+
+
 def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
+    if event.get("welcome_test") or event.get("welcome_cleanup"):
+        token = runtime.secret("BOT_TOKEN_SECRET_ARN")
+        if token is None:
+            return {"error": "bot token not set"}
+        return welcome_test(event, token)
     if event.get("peek_tech"):
         return peek_tech()
     if event.get("peek"):
