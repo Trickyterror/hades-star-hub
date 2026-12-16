@@ -67,7 +67,12 @@ def active_white_stars_for(store: Any, corp_id: str) -> list[dict[str, Any]]:
     """In-progress White Stars: the live feed when it has any (it has levels), else the
     corp's own channel (start messages without an end)."""
     live = [w for w in store.corp_live_white_stars(corp_id, 5) if still_running(w)]
-    return live or [w for w in store.corp_channel_active_white_stars(corp_id) if still_running(w)]
+    channel = [w for w in store.corp_channel_active_white_stars(corp_id) if still_running(w)]
+    if not live:
+        return channel
+    # The feed doesn't say which slot (Kronos/Gaia); the corp's start post does.
+    team = {w["opponent"]["corporation_id"]: w.get("team") for w in channel}
+    return [{**w, "team": w.get("team") or team.get(w["opponent"]["corporation_id"])} for w in live]
 
 
 def all_active_white_stars(store: Any, limit: int) -> list[dict[str, Any]]:
