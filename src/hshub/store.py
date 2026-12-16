@@ -22,6 +22,7 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Protocol
 
 from .models import (
+    SLOT_TEAMS,
     Badge,
     Corporation,
     LiveSide,
@@ -782,6 +783,10 @@ class MemoryStore:
                     m.setdefault("started_at", iso(ev.start_time))
             if ev.solar_system_id:
                 m["solar_system_id"] = ev.solar_system_id
+            if ev.slot is not None:  # the game's own Kronos/Gaia (WS1/WS2)
+                m.update(team=SLOT_TEAMS[ev.slot], slot=ev.slot)
+            if ev.is_underdog is not None:
+                m["is_underdog"] = ev.is_underdog
         if m.get("ended_at") and not m.get("counted"):
             m["counted"] = True
             s = self.channel_ws_stats.setdefault(cid, {"win": 0, "loss": 0, "draw": 0, "xp": 0})

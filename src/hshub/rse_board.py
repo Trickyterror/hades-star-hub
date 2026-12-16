@@ -92,13 +92,13 @@ def payloads(
         )
         for n, p in enumerate(pages)
     ]
-    # Each corp's points (members counted under the corp they ran the most in), as the footer.
+    # Each corp's points (members counted under the corp they ran the most in), at the top.
     totals: dict[str, int] = {}
     for r in rows:
         cid = r.get("main_corporation_id") or ""
         totals[cid] = totals.get(cid, 0) + int(r["points"])
-    footer = " · ".join(
-        f"{corp_labels.get(cid, 'Other')}: {pts:,}"
+    corp_totals = " · ".join(
+        f"**{corp_labels.get(cid, 'Other')}**: {pts:,}"
         for cid, pts in sorted(totals.items(), key=lambda kv: -kv[1])
     )
     status = (
@@ -119,8 +119,8 @@ def payloads(
         ]
         payload: dict[str, Any] = {"embeds": embeds, "allowed_mentions": {"parse": []}}
         if g == 0:
-            embeds[0]["description"] = status
-            embeds[-1]["footer"] = {"text": footer or "Titans Star Hub"}
+            embeds[0]["description"] = f"{status}\n{corp_totals}" if corp_totals else status
+            embeds[-1]["footer"] = {"text": "Titans Star Hub"}
             url = text_url(season)
             if url:  # a link button: the standings as a text file, from the site
                 payload["components"] = [

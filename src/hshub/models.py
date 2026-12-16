@@ -284,6 +284,9 @@ def _live_side(raw: dict[str, Any], n: int) -> LiveSide:
     )
 
 
+SLOT_TEAMS = {0: "A", 1: "B"}  # the game's slot -> our team key (A = WS1/Kronos, B = WS2/Gaia)
+
+
 def solar_system_id(v: Any) -> str | None:
     """SolarSystemId as a string: posts may send it as text (it overflows JavaScript numbers)."""
     if v is None:
@@ -350,6 +353,8 @@ class WebhookWhiteStar:
     opponent_participants: tuple[Player, ...] = ()
     start_time: datetime | None = None  # StartTime: on both posts since Dec 2026
     solar_system_id: str | None = None  # same id as the public match files
+    slot: int | None = None  # started: 0 = the corp's first White Star (Titans: Kronos), 1 = second
+    is_underdog: bool | None = None  # started
 
     @property
     def started(self) -> bool:
@@ -405,4 +410,6 @@ def parse_webhook_white_star(raw: Any) -> WebhookWhiteStar:
         ),
         start_time=None if raw.get("StartTime") is None else parse_ts(raw.get("StartTime")),
         solar_system_id=solar_system_id(raw.get("SolarSystemId")),
+        slot=raw["Slot"] if raw.get("Slot") in (0, 1) and not isinstance(raw.get("Slot"), bool) else None,
+        is_underdog=raw["IsUnderdog"] if isinstance(raw.get("IsUnderdog"), bool) else None,
     )

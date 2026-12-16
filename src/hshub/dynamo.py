@@ -59,6 +59,7 @@ from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.exceptions import ClientError
 
 from .models import (
+    SLOT_TEAMS,
     Corporation,
     LiveWhiteStar,
     RedStarEvent,
@@ -679,6 +680,12 @@ class DynamoStore:
         if ev.solar_system_id:
             expr += ", solar_system_id = :ssid"
             vals.update(_vals(ssid=ev.solar_system_id))
+        if ev.slot is not None:  # the game's own Kronos/Gaia (WS1/WS2)
+            expr += ", team = :team, slot = :slot"
+            vals.update(_vals(team=SLOT_TEAMS[ev.slot], slot=ev.slot))
+        if ev.is_underdog is not None:
+            expr += ", is_underdog = :und"
+            vals.update(_vals(und=ev.is_underdog))
         new = self._tx(
             [
                 {
