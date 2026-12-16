@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -147,7 +148,8 @@ def test_poll_live_http_error_raises(store: Any) -> None:
 
 
 # ---------------------------------------------------------------------- API + Discord
-def test_api_and_discord_show_live(store: Any) -> None:
+def test_api_and_discord_show_live(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hshub.handlers.api.now_utc", lambda: datetime(2026, 12, 12, tzinfo=UTC))
     record_all(store, FEED)
     status, body = route("/api/whitestars/active", {"limit": "1"}, store)
     assert status == 200 and len(body["whitestars"]) == 1
@@ -155,3 +157,11 @@ def test_api_and_discord_show_live(store: Any) -> None:
     assert status == 200 and len(body["live_whitestars"]) == 1 and body["progression"]  # in progress only
     text = render_corp(store.get_corp(WARRIORS), [], "", store.corp_live_white_stars(WARRIORS, 5))
     assert "level 8" in text and "In progress vs acorp (L16), ends <t:1797362073:R>" in text
+
+
+def test_a_white_star_past_its_end_is_not_in_progress(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The live file can drop a finished match without marking it ended.
+    record_all(store, FEED)
+    monkeypatch.setattr("hshub.handlers.api.now_utc", lambda: datetime(2026, 12, 16, tzinfo=UTC))
+    status, body = route("/api/whitestars/active", {}, store)
+    assert status == 200 and body["whitestars"] == []
