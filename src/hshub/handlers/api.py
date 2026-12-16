@@ -12,7 +12,7 @@ from typing import Any
 
 from .. import corp_names, rse_board, runtime, search, ws_teams
 from ..models import HEX64
-from ..store import rse_event_for_season, rse_season
+from ..store import name_key, rse_event_for_season, rse_season
 
 CACHE_S = 60
 _ROUTES: list[tuple[re.Pattern[str], str]] = [
@@ -350,29 +350,100 @@ def ws_member_stats(store: Any) -> dict[str, Any]:
     }
 
 
+def round_rushes(events: list[dict[str, Any]], cid: str) -> list[dict[str, Any]]:
+    """Who rushed the corp's flare-up this round (since its last flare-up ended), by how much:
+    hours and crystals per member, most hours first. `events` newest first."""
+    out: dict[str, dict[str, Any]] = {}
+    for e in events:
+        if e["corporation_id"] != cid:
+            continue
+        if e["event_type"] == "QuantumStarFlareupEnded":
+            break  # the round started after this
+        if e["event_type"] != "QuantumStarFlareupRushed":
+            continue
+        who = next((p for p in e.get("players") or [] if p.get("role") == "Player"), None)
+        key = who["player_id"] if who else "?"
+        blank = {"player_id": who and who["player_id"], "name": who["name"] if who else "Someone"}
+        r = out.setdefault(key, {**blank, "hours": 0, "crystals": 0, "times": 0})
+        d = e.get("details") or {}
+        r["hours"] += int(d.get("Hours") or 0)
+        r["crystals"] += int(d.get("CrystalsSpent") or 0)
+        r["times"] += 1
+    return sorted(out.values(), key=lambda r: (-r["hours"], -r["crystals"], r["name"]))
+
+
+def _qs_corp(
+    s: dict[str, Any],
+    names: dict[str, str],
+    art: dict[str, str],
+    known: set[str],
+    events: list[dict[str, Any]],
+) -> dict[str, Any]:
+    cid = s["corporation_id"]
+    members = sorted(s.get("gate_members") or [], key=lambda m: search.fold(m["name"]) or m["name"])
+    return {
+        **s,
+        "name": names.get(cid) or cid[:8],
+        "art": art.get(cid),
+        "gate_members": [{**m, "known": m["player_id"] in known} for m in members],
+        "rushes": round_rushes(events, cid),
+    }
+
+
 def quantum_stars(store: Any) -> dict[str, Any]:
     """Each corp's Quantum Star status (ours first, in order) and recent activity."""
     names, art = _corp_names(store), _ws_art()
     states = {s["corporation_id"]: s for s in store.quantum_star_states()}
     known = {p["player_id"] for p in searchable_players(store)}
     order = [c for c in featured_ids() if c in states] + sorted(c for c in states if c not in featured_ids())
-    corps = []
-    for cid in order:
-        s = states[cid]
-        members = sorted(s.get("gate_members") or [], key=lambda m: search.fold(m["name"]) or m["name"])
-        corps.append(
-            {
-                **s,
-                "name": names.get(cid) or cid[:8],
-                "art": art.get(cid),
-                "gate_members": [{**m, "known": m["player_id"] in known} for m in members],
-            }
-        )
     events = [
         {**e, "corporation_name": names.get(e["corporation_id"]) or e.get("corporation_name")}
-        for e in store.quantum_star_events(100)
+        for e in store.quantum_star_events(500)
     ]
-    return {"corps": corps, "events": events}
+    corps = [_qs_corp(states[cid], names, art, known, events) for cid in order]
+    return {"corps": corps, "events": events[:100]}
+
+
+def corp_quantum_star(store: Any, cid: str) -> dict[str, Any] | None:
+    """The corp page's Quantum Star section: its status, this round's rushes, its activity."""
+    state = next((s for s in store.quantum_star_states() if s["corporation_id"] == cid), None)
+    names = _corp_names(store)
+    events = [
+        {**e, "corporation_name": names.get(cid) or e.get("corporation_name")}
+        for e in store.quantum_star_events(500)
+        if e["corporation_id"] == cid
+    ]
+    if state is None and not events:
+        return None
+    known = {p["player_id"] for p in searchable_players(store)}
+    status = _qs_corp(state, names, _ws_art(), known, events) if state else None
+    return {"status": status, "events": events[:30]}
+
+
+def with_opponent_records(
+    store: Any, live: list[dict[str, Any]], ws_rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """In-progress White Stars with the opponent's record and ours against them."""
+    out = []
+    for w in live:
+        opp = w.get("opponent") or {}
+        oid, oname = opp.get("corporation_id"), name_key(opp.get("name") or "")
+        theirs = store.get_corp(oid) if oid else None
+        met = [
+            r
+            for r in ws_rows
+            if (oid and r.get("opponent_id") == oid) or name_key(r.get("opponent_name") or "") == oname
+        ]
+        h2h = {k: sum(1 for r in met if r["result"] == k) for k in ("win", "loss", "draw")}
+        out.append(
+            {
+                **w,
+                "opponent_record": (theirs or {}).get("white_star_record"),
+                "opponent_record_source": (theirs or {}).get("white_star_source"),
+                "head_to_head": h2h,
+            }
+        )
+    return out
 
 
 def overview(store: Any) -> dict[str, Any]:
@@ -533,8 +604,9 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
                 "runs": store.corp_runs(cid, _limit(qs, 50, 200)),
                 "whitestars": _public_ws(ws_rows[:25]),
                 "teams": ws_teams.team_records(cid, ws_rows),
-                "live_whitestars": active_white_stars_for(store, cid),
+                "live_whitestars": with_opponent_records(store, active_white_stars_for(store, cid), ws_rows),
                 "progression": store.corp_progression(cid, 30),
+                "quantum_star": corp_quantum_star(store, cid),
             }
         if name == "player":
             p = store.get_player(m.group(1))

@@ -121,3 +121,57 @@ def test_white_star_end_posts_read_the_new_fields() -> None:
     )
     assert ev.start_time is not None and ev.start_time.day == 10
     assert ev.solar_system_id == "18446744073709551"
+
+
+def test_rushes_and_artifacts_keep_who(store: Any) -> None:
+    corp = {"CorporationID": TITANS, "CorporationName": "Ƭιтαηѕ"}
+    heiping = {"PlayerID": "a" * 64, "PlayerName": "Heiping"}
+    for ts, hours, crystals in (("2026-12-14T21:00:00Z", 24, 1334), ("2026-12-15T01:00:00Z", 8, 223)):
+        process(store, {"EventType": "QuantumStarFlareupRushed", "Timestamp": ts, "Corporation": corp,
+                        "QuantumStarID": QS_ID, "Player": heiping, "Hours": hours, "CrystalsSpent": crystals,
+                        "HoursRushedThisRound": 96, "NextFlareupStart": "2026-12-19T17:22:51Z"})  # fmt: skip
+    pickup = {
+        "EventType": "QuantumStarArtifactPickedUp",
+        "Timestamp": "2026-12-15T02:00:00Z",
+        "Corporation": corp,
+        "QuantumStarID": QS_ID,
+        "ArtifactType": "Weapon",
+        "ArtifactLevel": 10,
+        "Player": {"PlayerID": "b" * 64, "PlayerName": "ElGabe"},
+        "GateOwner": {"PlayerID": "c" * 64, "PlayerName": "Wags"},
+    }
+    process(store, pickup)
+    pick = store.quantum_star_events(1)[0]
+    assert [(p["role"], p["name"]) for p in pick["players"]] == [("Player", "ElGabe"), ("GateOwner", "Wags")]
+    assert pick["details"] == {"ArtifactType": "Weapon", "ArtifactLevel": 10}
+    process(store, schedule("2026-12-15T03:00:00Z", "2026-12-19T17:22:51Z", rushed=96))
+    _, body = route("/api/quantumstars", {}, store)
+    (rush,) = body["corps"][0]["rushes"]
+    assert (rush["name"], rush["hours"], rush["crystals"], rush["times"]) == ("Heiping", 32, 1557, 2)
+    from hshub.handlers.api import corp_quantum_star
+
+    section = corp_quantum_star(store, TITANS)
+    assert (
+        section is not None and section["status"]["rushes"][0]["hours"] == 32 and len(section["events"]) == 4
+    )
+
+
+def test_rushes_count_only_this_round(store: Any) -> None:
+    from hshub.handlers.api import round_rushes
+
+    def ev(t: str, at: str, name: str = "", hours: int = 0) -> dict[str, Any]:
+        players = [{"role": "Player", "player_id": name * 64 if name else "", "name": name}] if name else []
+        return {
+            "corporation_id": TITANS,
+            "event_type": t,
+            "at": at,
+            "players": players,
+            "details": {"Hours": hours},
+        }
+
+    events = [  # newest first
+        ev("QuantumStarFlareupRushed", "3", "a", 8),
+        ev("QuantumStarFlareupEnded", "2"),
+        ev("QuantumStarFlareupRushed", "1", "b", 24),
+    ]
+    assert [r["name"] for r in round_rushes(events, TITANS)] == ["a"]

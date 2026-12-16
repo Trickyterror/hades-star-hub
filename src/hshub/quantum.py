@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .models import Corporation, PayloadError, Player, _corp, _int, _players, iso, parse_ts
+from .models import Corporation, PayloadError, Player, _corp, _int, _player_name, _players, iso, parse_ts
 
 PREFIX = "QuantumStar"
 SCHEDULE = "QuantumStarFlareupSchedule"
@@ -31,6 +31,26 @@ _KNOWN = {
     "EventType", "Timestamp", "Corporation", "QuantumStarID", "InFlareup", "NextFlareupStart",
     "CurrentFlareupEnd", "FlareupLengthSeconds", "HoursRushedThisRound", "GateMembers",
 }  # fmt: skip
+
+
+MAX_PLAYERS = 40
+
+
+def players_in(raw: dict[str, Any]) -> tuple[dict[str, str], ...]:
+    """Players a post names at its top level, with the field that names them (e.g. "Player",
+    "GateOwner", "DestroyedBy"): {"Field": {PlayerID, PlayerName}} or lists of them."""
+    out: list[dict[str, str]] = []
+    for k, v in raw.items():
+        if k == "GateMembers":
+            continue  # the schedule's member list is kept separately
+        for p in v if isinstance(v, list) else [v]:
+            if isinstance(p, dict) and isinstance(p.get("PlayerID"), str) and _HEX64.match(p["PlayerID"]):
+                out.append(
+                    {"role": k[:64], "player_id": p["PlayerID"], "name": _player_name(p.get("PlayerName"))}
+                )
+                if len(out) >= MAX_PLAYERS:
+                    return tuple(out)
+    return tuple(out)
 
 
 def is_quantum_event(etype: str | None) -> bool:
@@ -50,6 +70,7 @@ class QuantumStarEvent:
     hours_rushed: int | None = None
     gate_members: tuple[Player, ...] | None = None
     details: dict[str, Any] = field(default_factory=dict)
+    players: tuple[dict[str, str], ...] = ()  # e.g. who rushed, who picked up, whose gate
 
     def state(self) -> dict[str, Any]:
         """The corp's Quantum Star status this post shows (schedule posts)."""
@@ -78,6 +99,7 @@ class QuantumStarEvent:
             **({"next_flareup_start": iso(self.next_flareup_start)} if self.next_flareup_start else {}),
             **({"current_flareup_end": iso(self.current_flareup_end)} if self.current_flareup_end else {}),
             **({"gate_members": len(self.gate_members)} if self.gate_members is not None else {}),
+            "players": list(self.players),
             "details": self.details,
         }
 
@@ -170,6 +192,7 @@ def parse_quantum_star(raw: Any) -> QuantumStarEvent:
         else _int(raw.get("HoursRushedThisRound"), "HoursRushedThisRound", 0, 10_000),
         gate_members=None if members is None else _players(members, "GateMembers", MAX_GATE_MEMBERS),
         details=details_of(raw),
+        players=players_in(raw),
     )
 
 
