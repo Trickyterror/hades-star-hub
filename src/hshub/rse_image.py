@@ -19,7 +19,7 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFont
 
 # Bump when the drawing changes, so boards are redrawn even if no score has.
-RENDER_VERSION = "2"  # 2: download-as-text button
+RENDER_VERSION = "3"  # 2: download-as-text button; 3: corp totals at the top
 HERE = Path(__file__).parent
 FONT_DIRS = [
     HERE / "fonts",

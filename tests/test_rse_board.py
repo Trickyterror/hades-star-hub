@@ -72,7 +72,7 @@ def test_layout_top_40_then_the_rest_as_images() -> None:
         "attachment://rse-58-2.png",
     ]
     assert "Live tally" in first["embeds"][0]["description"]
-    assert first["embeds"][-1]["footer"]["text"] == "Titans o Terror: 1,291,485"  # all ran most in Titans
+    assert first["embeds"][0]["description"].endswith("\n**Titans o Terror**: 1,291,485")  # at the top
     pics = [im for m in out for im in images(m)]
     assert all(im.format == "PNG" and im.width == 900 for im in pics)
     assert pics[1].height == pics[2].height + 50  # the top-40 cutoff line sits under rank 40

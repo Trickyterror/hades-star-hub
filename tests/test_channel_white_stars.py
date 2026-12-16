@@ -194,3 +194,43 @@ def test_in_progress_shows_opponent_record_and_ours_against_them(store: Any) -> 
         w["opponent_record"] == {"win": 9, "loss": 1, "draw": 0} and w["opponent_record_source"] == "public"
     )
     assert w["head_to_head"] == {"win": 1, "loss": 1, "draw": 0}
+
+
+def test_start_posts_set_the_team_from_slot(store: Any) -> None:
+    from hshub.models import parse_webhook_white_star
+
+    ev = parse_webhook_white_star(
+        {
+            "EventType": "WhiteStarStarted",
+            "WhiteStarID": "d" * 64,
+            "Corporation": {"CorporationID": TITANS, "CorporationName": "T"},
+            "Opponent": {"CorporationID": "e" * 64, "CorporationName": "O"},
+            "OurParticipants": [{"PlayerID": "1" * 64, "PlayerName": "A"}],
+            "OpponentParticipants": [],
+            "Slot": 1,
+            "IsUnderdog": True,
+            "Timestamp": "2026-12-15T22:40:04Z",
+        }
+    )
+    assert (ev.slot, ev.is_underdog) == (1, True)
+    store.record_webhook_white_star(ev)
+    (row,) = [r for r in store.corp_channel_active_white_stars(TITANS)] or [None]
+    from hshub import ws_teams
+
+    end = parse_webhook_white_star(
+        {
+            "EventType": "WhiteStarEnded",
+            "WhiteStarID": "d" * 64,
+            "Corporation": {"CorporationID": TITANS, "CorporationName": "T"},
+            "Opponent": {"CorporationID": "e" * 64, "CorporationName": "O"},
+            "OurScore": 10,
+            "OpponentScore": 2,
+            "XPGained": 100,
+            "Timestamp": "2026-12-20T22:40:04Z",
+        }
+    )
+    store.record_webhook_white_star(end)
+    (m,) = [m for m in store.corp_white_stars(TITANS, 10) if m["match_id"].startswith("d" * 8)]
+    assert m["team"] == "B"  # Gaia, from the game's slot
+    assert ws_teams.fill_teams([m])[0]["team"] == "B"
+    assert row is not None
