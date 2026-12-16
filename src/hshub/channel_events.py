@@ -11,9 +11,11 @@ credited are skipped (they stay in the raw archive).
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from typing import Any
 
+from . import ws_ops
 from .models import (
     RED_STAR_EVENTS,
     WHITE_STAR_EVENTS,
@@ -24,6 +26,8 @@ from .models import (
 )
 from .quantum import is_quantum_event, parse_quantum_star
 from .ws_activity import is_ws_activity, parse_ws_activity
+
+log = logging.getLogger(__name__)
 
 PLAYER_FIELDS = ("Players", "PlayersWhoContributed", "OurParticipants")
 
@@ -69,9 +73,12 @@ def process(store: Any, raw: dict[str, Any]) -> str:
             return "unsupported"
     if is_ws_activity(etype):
         try:  # live White Star posts (ships destroyed, relics delivered) name their corp
-            return "new" if store.record_white_star_activity(parse_ws_activity(raw)) else "duplicate"
+            new = store.record_white_star_activity(parse_ws_activity(raw))
         except PayloadError:
             return "unsupported"
+        if new:
+            follow(store, raw)
+        return "new" if new else "duplicate"
     if etype not in RED_STAR_EVENTS and etype not in WHITE_STAR_EVENTS:
         return "unsupported"
     full = attribute(raw, store)
@@ -82,6 +89,16 @@ def process(store: Any, raw: dict[str, Any]) -> str:
             new = store.record_red_star_event(parse_red_star_event(full))
         else:
             new = store.record_webhook_white_star(parse_webhook_white_star(full))
+            if new:
+                follow(store, raw)
     except PayloadError:
         return "unsupported"
     return "new" if new else "duplicate"
+
+
+def follow(store: Any, raw: dict[str, Any]) -> None:
+    """Match threads (ws_ops): never let them get in the way of storing the post."""
+    try:
+        ws_ops.on_post(store, raw)
+    except Exception:
+        log.exception("ws_ops failed for %s", raw.get("EventType"))

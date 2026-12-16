@@ -122,6 +122,7 @@ class Config:
     ws_utc_offset: str = "-07:00"  # the clock officers type start dates in
     ws_tz_label: str = "Arizona time"
     corp_display_names_json: str = "{}"  # corp id -> the name the hub shows (Titans o Terror)
+    ws_threads_json: str = "[]"  # White Star match threads: corp, slot, team name, role, channel
 
 
 RED_STAR_SOURCES = ("discord-channel", "webhook-relay")
@@ -155,7 +156,18 @@ def load_config(scope: Construct) -> Config:
         corp_display_names_json=json.dumps(
             c.get("corpDisplayNames", {}), separators=(",", ":"), ensure_ascii=False
         ),
+        ws_threads_json=json.dumps(c.get("wsThreads", []), separators=(",", ":"), ensure_ascii=False),
     )
+    for t in json.loads(cfg.ws_threads_json):
+        ok = (
+            re.fullmatch(r"[0-9a-f]{64}", str(t.get("corp", "")))
+            and t.get("slot") in (0, 1)
+            and str(t.get("role", "")).isdigit()
+            and str(t.get("channel", "")).isdigit()
+            and 0 < len(str(t.get("name", ""))) <= 20
+        )
+        if not ok:
+            raise ValueError("wsThreads entries need corp (64 hex), slot 0/1, name, role and channel ids")
     for cid, shown in json.loads(cfg.corp_display_names_json).items():
         if not re.fullmatch(r"[0-9a-f]{64}", cid) or not 0 < len(str(shown)) <= 64:
             raise ValueError("corpDisplayNames maps 64-hex corporation ids to names up to 64 characters")
@@ -271,6 +283,7 @@ class HsHubStack(cdk.Stack):
             "LOG_LEVEL": "INFO",
             "CORP_DISPLAY_NAMES": cfg.corp_display_names_json,
             "WS_CORPS": cfg.ws_corps_json,  # team names (Kronos/Gaia) and emblems for the site
+            "WS_THREADS": cfg.ws_threads_json,  # the channel reader queues match-thread work
         }
 
         def fn(
@@ -614,6 +627,29 @@ class HsHubStack(cdk.Stack):
         )
         bot_token.grant_read(register_fn)
         tsl_token.grant_read(register_fn)
+
+        # White Star match threads (e.g. Kronos): role, thread, key modules, live updates and
+        # nova highlights, from the queue the channel reader fills (hshub/ws_ops.py).
+        ws_ops_fn = fn(
+            "WsOps",
+            "ws_ops.tick",
+            timeout=120,
+            env={
+                "BOT_TOKEN_SECRET_ARN": bot_token.secret_arn,
+                "TSL_TOKEN_SECRET_ARN": tsl_token.secret_arn,
+                "DISCORD_GUILD_ID": cfg.discord_guild_id,
+            },
+        )
+        table.grant_read_write_data(ws_ops_fn)
+        bot_token.grant_read(ws_ops_fn)
+        tsl_token.grant_read(ws_ops_fn)
+        if json.loads(cfg.ws_threads_json):
+            events.Rule(
+                self,
+                "WsOpsSchedule",
+                schedule=events.Schedule.rate(Duration.minutes(1)),
+                targets=[targets.LambdaFunction(ws_ops_fn, retry_attempts=0)],
+            )
         commands_hash = hashlib.sha256((ROOT / "src/hshub/discord.py").read_bytes()).hexdigest()
         provider = cr.Provider(
             self, "RegisterCommandsProvider", on_event_handler=register_fn, log_retention=retention
