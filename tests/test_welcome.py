@@ -190,3 +190,12 @@ def test_every_answer_can_be_changed_and_going_back_drops_guest(env: list[Any]) 
     env.clear()
     wh.handle(MemoryStore(), press(f"wel:b:{NEWBIE}", NEWBIE, []))  # never a guest: nothing to remove
     assert env == []
+
+
+def test_no_red_star_roles_choice_clears_them(env: list[Any]) -> None:
+    (menu,) = welcome.drs_menu(CFG, NEWBIE)[0]["components"]
+    assert menu["options"][0]["value"] == welcome.NONE and menu["min_values"] == 1
+    assert len(menu["options"]) == 1 + len(CFG["drs_roles"]) == menu["max_values"] + 1
+    r = wh.handle(MemoryStore(), press(f"wel:d:{NEWBIE}", NEWBIE, ["70011", "99999"], ["none", "DRS12"]))
+    assert env == [("PATCH", f"/guilds/{GUILD}/members/{NEWBIE}", {"roles": ["99999"]})]
+    assert "none" in r["data"]["content"]

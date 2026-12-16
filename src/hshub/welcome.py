@@ -26,6 +26,7 @@ RED, GOLD, GREEN, BLUE = 0xD62830, 0xF0B232, 0x3BA55D, 0x5B8DEF
 ACTION_ROW, BUTTON, STRING_SELECT = 1, 2, 3
 PRIMARY, SECONDARY, SUCCESS, DANGER = 1, 2, 3, 4
 JOIN_MESSAGE = 7  # Discord's "user joined" system message
+NONE = "none"  # the Red Star menu's "no roles" choice
 ART_VERSION = "1"  # bump when web/assets/welcome-banner.png changes (Discord caches by URL)
 
 
@@ -91,9 +92,17 @@ def drs_menu(cfg: dict[str, Any], uid: str) -> list[dict[str, Any]]:
                 "type": STRING_SELECT,
                 "custom_id": f"wel:d:{uid}",
                 "placeholder": "🔴 Pick your Red Star roles (DRS levels you run)",
-                "min_values": 0,
+                "min_values": 1,
                 "max_values": len(roles),
-                "options": [{"label": name, "value": name, "emoji": {"name": "🔴"}} for name in roles],
+                "options": [
+                    {
+                        "label": "No Red Star roles",
+                        "value": NONE,
+                        "description": "I don't want Red Star pings",
+                        "emoji": {"name": "🚫"},
+                    },
+                    *({"label": name, "value": name, "emoji": {"name": "🔴"}} for name in roles),
+                ],
             }
         )
     ]
@@ -299,5 +308,7 @@ def parse(custom_id: str) -> tuple[str, str, str] | None:
 def drs_roles_after(cfg: dict[str, Any], current: list[str], picked: list[str]) -> list[str]:
     """A member's roles with their Red Star roles set to exactly those picked."""
     drs = {str(v) for v in (cfg.get("drs_roles") or {}).values()}
+    if NONE in picked:  # "No Red Star roles" wins over anything picked with it
+        picked = []
     want = [str(cfg["drs_roles"][p]) for p in picked if p in (cfg.get("drs_roles") or {})]
     return [r for r in current if r not in drs] + want

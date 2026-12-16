@@ -172,6 +172,8 @@ def handle(store: Any, interaction: dict[str, Any], site_url: str = "") -> dict[
         return _update(welcome.other_welcome(uid))
     if action == "d":
         picked = [str(v) for v in interaction.get("data", {}).get("values") or []]
+        if welcome.NONE in picked:
+            picked = []
         if who == uid:
             current = roles
         else:
