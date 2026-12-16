@@ -598,6 +598,10 @@ class HsHubStack(cdk.Stack):
             integration=integrations.HttpLambdaIntegration("InteractionsInt", interactions_fn),
         )
 
+        # The tsl.rocks tech API token (members' module levels). Created outside CDK so its
+        # value never passes through the stack: aws secretsmanager create-secret --name
+        # hshub/tsl-tech-token. Referenced by name.
+        tsl_token = sm.Secret.from_secret_name_v2(self, "TslTechToken", "hshub/tsl-tech-token")
         register_fn = fn(
             "RegisterCommands",
             "register_commands.handler",
@@ -605,9 +609,11 @@ class HsHubStack(cdk.Stack):
             env={
                 "BOT_TOKEN_SECRET_ARN": bot_token.secret_arn,
                 "DISCORD_APP_ID": cfg.discord_app_id,
+                "TSL_TOKEN_SECRET_ARN": tsl_token.secret_arn,
             },
         )
         bot_token.grant_read(register_fn)
+        tsl_token.grant_read(register_fn)
         commands_hash = hashlib.sha256((ROOT / "src/hshub/discord.py").read_bytes()).hexdigest()
         provider = cr.Provider(
             self, "RegisterCommandsProvider", on_event_handler=register_fn, log_retention=retention

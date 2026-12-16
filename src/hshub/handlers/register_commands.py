@@ -7,6 +7,7 @@ If the token hasn't been set yet, it logs and succeeds so the first deploy works
 from __future__ import annotations
 
 import json
+import urllib.parse
 from typing import Any
 
 from .. import discord, runtime
@@ -155,7 +156,36 @@ def peek_layout(channel_id: str, token: str, limit: int) -> dict[str, Any]:
     }
 
 
+TSL_TECH_URL = "https://api.tsl.rocks/tech"
+
+
+def shape(v: Any, depth: int = 0) -> Any:
+    """The structure of a JSON value with a sample of its contents (lists: count + first 2)."""
+    if isinstance(v, dict):
+        return {k: shape(x, depth + 1) for k, x in list(v.items())[:60]} if depth < 4 else "{...}"
+    if isinstance(v, list):
+        return {"count": len(v), "first": [shape(x, depth + 1) for x in v[:2]]} if depth < 4 else "[...]"
+    return v if not isinstance(v, str) else v[:80]
+
+
+def peek_tech() -> dict[str, Any]:
+    """The tsl.rocks tech API's format (invoke with {"peek_tech": true}); token from Secrets Manager."""
+    token = runtime.secret("TSL_TOKEN_SECRET_ARN")
+    if token is None:
+        return {"error": "tsl token not set"}
+    status, _h, body = runtime.http_request(
+        f"{TSL_TECH_URL}?token={urllib.parse.quote(token)}", timeout=15.0, max_bytes=5_000_000
+    )
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return {"status": status, "text": body[:500].decode("utf-8", "replace")}
+    return {"status": status, "bytes": len(body), "shape": shape(data)}
+
+
 def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
+    if event.get("peek_tech"):
+        return peek_tech()
     if event.get("peek"):
         token = runtime.secret("BOT_TOKEN_SECRET_ARN")
         if token is None:
