@@ -359,6 +359,7 @@ def channel_active_view(m: dict[str, Any]) -> dict[str, Any]:
         "corporation": {"corporation_id": m["corporation_id"], "name": m["corporation_name"], **side},
         "opponent": {"corporation_id": m["opponent_id"], "name": m["opponent_name"], **side},
         "participants": [p["name"] for p in m.get("our_participants") or []],
+        "team": m.get("team"),
         "source": "channel",
     }
 
