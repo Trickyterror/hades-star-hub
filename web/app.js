@@ -93,11 +93,19 @@ function fmtRelative(iso) {
 
 const levelText = (side) => (side.level === null || side.level === undefined ? "–" : `L${side.level}`);
 
+const wld = (r) => (r ? `${r.win || 0}–${r.loss || 0}–${r.draw || 0}` : "–");
 function liveTable(rows, perspective) {
   return table(
-    perspective ? ["Opponent", "Their level", "Started", "Ends"] : ["Corporation", "Opponent", "Started", "Ends"],
+    perspective ? ["Opponent", "Their level", "Their record", "Us vs them", "Started", "Ends"] : ["Corporation", "Opponent", "Started", "Ends"],
     rows.map((w) => perspective
-      ? [w.opponent.name, levelText(w.opponent), fmtDay(w.start_time),
+      ? [w.opponent.corporation_id ? corpLink(w.opponent.corporation_id, w.opponent.name) : w.opponent.name, levelText(w.opponent),
+         w.opponent_record
+           ? h("span", {}, wld(w.opponent_record), w.opponent_record_source === "public" ? h("span", { class: "muted" }, " (last ~30 days)") : "")
+           : "–",
+         w.head_to_head && (w.head_to_head.win + w.head_to_head.loss + w.head_to_head.draw)
+           ? h("b", {}, wld(w.head_to_head))
+           : h("span", { class: "muted" }, "first meeting"),
+         fmtDay(w.start_time),
          h("span", { title: fmtDate(w.scheduled_end) }, fmtRelative(w.scheduled_end))]
       : [`${w.corporation.name} (${levelText(w.corporation)})`, `${w.opponent.name} (${levelText(w.opponent)})`,
          fmtDay(w.start_time), h("span", { title: fmtDate(w.scheduled_end) }, fmtRelative(w.scheduled_end))]),
@@ -407,6 +415,12 @@ async function viewCorp(id) {
     liveTable(active, true),
     h("h2", {}, "White Star results"),
     wsHistory(id, data.whitestars, rec, data.teams),
+    data.quantum_star
+      ? [h("h2", {}, "Quantum Star"),
+         data.quantum_star.status ? h("ul", { class: "corp-tiles" }, qsCard(data.quantum_star.status)) : null,
+         h("h3", { class: "sub" }, "Recent activity"),
+         qsActivity(data.quantum_star.events, false)]
+      : null,
     rs && rs.by_month && Object.keys(rs.by_month).length
       ? [h("h2", {}, "Red Stars per month"), monthlyChart([{ name: c.name, art: data.art, byMonth: rs.by_month }], `Red Stars run each month by ${c.name}`)]
       : null,
@@ -630,57 +644,96 @@ function tickCountdown(el) {
 }
 setInterval(() => document.querySelectorAll(".countdown").forEach(tickCountdown), 30000);
 
+// One Quantum Star post as a sentence where we know its shape, plus anything else it said.
 function qsDetails(e) {
-  const bits = [];
-  if (e.event_type === "QuantumStarFlareupSchedule") {
-    if (e.in_flareup && e.current_flareup_end) bits.push(`flare-up until ${fmtDate(e.current_flareup_end)}`);
-    else if (e.next_flareup_start) bits.push(`next flare-up ${fmtDate(e.next_flareup_start)}`);
+  const d = { ...(e.details || {}) };
+  const who = (role) => (e.players || []).find((p) => p.role === role);
+  const person = (p) => (p ? h("b", {}, playerLink(p.player_id, p.name)) : "Someone");
+  const take = (...keys) => keys.map((k) => { const v = d[k]; delete d[k]; return v; });
+  const out = [];
+  const t = e.event_type;
+  if (t === "QuantumStarFlareupRushed") {
+    const [hours, crystals] = take("Hours", "CrystalsSpent");
+    out.push(person(who("Player")), ` rushed the flare-up ${hours || 0}h`,
+      crystals ? ` (${fmtNum(crystals)} crystals)` : "", e.hours_rushed ? ` · ${e.hours_rushed}h rushed this round` : "");
+  } else if (/^QuantumStarArtifact/.test(t)) {
+    const [type, level] = take("ArtifactType", "ArtifactLevel");
+    const verb = { QuantumStarArtifactPickedUp: "picked up", QuantumStarArtifactDropped: "dropped",
+      QuantumStarArtifactBoosted: "boosted" }[t] || splitWords(t.replace(/^QuantumStarArtifact/, "")).toLowerCase();
+    const gate = who("GateOwner");
+    out.push(person(who("Player")), ` ${verb} a ${type || ""} ${level || ""} artifact`.replace(/ +/g, " "),
+      gate ? [" at ", person(gate), "'s gate"] : "");
+  } else if (t === "QuantumStarFlareupSchedule") {
+    if (e.in_flareup && e.current_flareup_end) out.push(`Flare-up until ${fmtDate(e.current_flareup_end)}`);
+    else if (e.next_flareup_start) out.push(`Next flare-up ${fmtDate(e.next_flareup_start)}`);
+    if (e.hours_rushed) out.push(` · ${e.hours_rushed}h rushed this round`);
+    if (e.gate_members) out.push(` · ${e.gate_members} gate members`);
+  } else {
+    const named = (e.players || []).map((p, i) => [i ? ", " : "", person(p), p.role !== "Player" ? ` (${splitWords(p.role).toLowerCase()})` : ""]);
+    if (named.length) out.push(named);
+    if (e.hours_rushed) out.push(` · ${e.hours_rushed}h rushed this round`);
   }
-  if (e.hours_rushed) bits.push(`${e.hours_rushed}h rushed this round`);
-  if (e.gate_members) bits.push(`${e.gate_members} gate members`);
-  for (const [k, v] of Object.entries(e.details || {})) {
-    bits.push(`${splitWords(k).toLowerCase()}: ${Array.isArray(v) ? v.join(", ") : v === true ? "yes" : v === false ? "no" : v}`);
-  }
-  return bits.join(" · ");
+  const rest = Object.entries(d).map(([k, v]) =>
+    `${splitWords(k).toLowerCase()}: ${Array.isArray(v) ? v.join(", ") : v === true ? "yes" : v === false ? "no" : v}`);
+  if (rest.length) out.push(`${out.length ? " · " : ""}${rest.join(" · ")}`);
+  return out.length ? h("span", {}, out) : "–";
+}
+
+function qsCard(c) {
+  const now = Date.now();
+  const end = c.current_flareup_end && new Date(c.current_flareup_end);
+  const next = c.next_flareup_start && new Date(c.next_flareup_start);
+  const live = c.in_flareup && end && end > now;
+  const members = c.gate_members || [];
+  const rushes = c.rushes || [];
+  return h("li", { class: `corp-tile qs ${artClass(c.art)}${live ? " flaring" : ""}` },
+    h("div", { class: "corp-tile-head" }, emblem(c.art, 52), h("div", {}, corpLink(c.corporation_id, c.name))),
+    live
+      ? h("div", { class: "qs-status" }, h("span", { class: "badge flare" }, "Flare-up on now"), h("div", { class: "big" }, "ends ", countdown(c.current_flareup_end, "ended")),
+          h("div", { class: "muted" }, fmtDate(c.current_flareup_end)))
+      : next
+        ? h("div", { class: "qs-status" }, h("span", {}, "Next flare-up"), h("div", { class: "big" }, countdown(c.next_flareup_start, "due now")),
+            h("div", { class: "muted" }, fmtDate(c.next_flareup_start)))
+        : h("div", { class: "qs-status muted" }, "No flare-up scheduled"),
+    h("div", { class: "corp-tile-row" }, h("span", {}, "Flare-up length"), h("b", {}, c.flareup_length_s ? fmtSpan(c.flareup_length_s * 1000) : "–")),
+    h("details", { class: "members", open: rushes.length > 0 && rushes.length <= 6 },
+      h("summary", {}, h("span", {}, "Rushed this round"), h("b", {}, `${c.hours_rushed || 0}h`)),
+      rushes.length || c.hours_rushed
+        ? h("ul", { class: "rushes" }, rushes.map((r) => h("li", {},
+            r.player_id ? playerLink(r.player_id, r.name) : r.name,
+            h("span", { class: "muted" }, ` ${r.hours}h${r.crystals ? ` · ${fmtNum(r.crystals)} crystals` : ""}`))),
+            // Rushes from before the game posted them (or from posts we missed) aren't credited.
+            (c.hours_rushed || 0) > rushes.reduce((t, r) => t + r.hours, 0)
+              ? h("li", { class: "muted" }, "Before posts began",
+                  h("span", {}, ` ${c.hours_rushed - rushes.reduce((t, r) => t + r.hours, 0)}h`))
+              : null)
+        : h("p", { class: "muted small" }, "No rushes this round.")),
+    h("details", { class: "members" },
+      h("summary", {}, h("span", {}, "Gate members"), h("b", {}, fmtNum(members.length))),
+      h("ul", {}, members.map((m) => h("li", {}, m.known ? playerLink(m.player_id, m.name) : m.name)))),
+    h("div", { class: "muted small" }, `Updated ${fmtDate(c.updated)}`));
+}
+
+function qsActivity(events, withCorp) {
+  return table(withCorp ? ["When", "Corporation", "Event", "Details"] : ["When", "Event", "Details"],
+    events.map((e) => [
+      h("span", { title: fmtDate(e.at) }, fmtDate(e.at)),
+      ...(withCorp ? [e.corporation_name ? corpLink(e.corporation_id, e.corporation_name) : "–"] : []),
+      h("b", {}, qsLabel(e.event_type)),
+      h("span", { class: "qs-details" }, qsDetails(e)),
+    ]), "No Quantum Star activity yet.");
 }
 
 async function viewQuantumStars() {
   const data = await api("/api/quantumstars");
   const corps = data ? data.corps : [];
-  const now = Date.now();
   return [
     h("h1", {}, "Quantum Stars"),
     corps.length
-      ? h("ul", { class: "corp-tiles" }, corps.map((c) => {
-          const end = c.current_flareup_end && new Date(c.current_flareup_end);
-          const next = c.next_flareup_start && new Date(c.next_flareup_start);
-          const live = c.in_flareup && end && end > now;
-          const members = c.gate_members || [];
-          return h("li", { class: `corp-tile qs ${artClass(c.art)}${live ? " flaring" : ""}` },
-            h("div", { class: "corp-tile-head" }, emblem(c.art, 52), h("div", {}, corpLink(c.corporation_id, c.name))),
-            live
-              ? h("div", { class: "qs-status" }, h("span", { class: "badge flare" }, "Flare-up on now"), h("div", { class: "big" }, "ends ", countdown(c.current_flareup_end, "ended")),
-                  h("div", { class: "muted" }, fmtDate(c.current_flareup_end)))
-              : next
-                ? h("div", { class: "qs-status" }, h("span", {}, "Next flare-up"), h("div", { class: "big" }, countdown(c.next_flareup_start, "due now")),
-                    h("div", { class: "muted" }, fmtDate(c.next_flareup_start)))
-                : h("div", { class: "qs-status muted" }, "No flare-up scheduled"),
-            h("div", { class: "corp-tile-row" }, h("span", {}, "Flare-up length"), h("b", {}, c.flareup_length_s ? fmtSpan(c.flareup_length_s * 1000) : "–")),
-            h("div", { class: "corp-tile-row" }, h("span", {}, "Rushed this round"), h("b", {}, `${c.hours_rushed || 0}h`)),
-            h("details", { class: "members" },
-              h("summary", {}, h("span", {}, "Gate members"), h("b", {}, fmtNum(members.length))),
-              h("ul", {}, members.map((m) => h("li", {}, m.known ? playerLink(m.player_id, m.name) : m.name)))),
-            h("div", { class: "muted small" }, `Updated ${fmtDate(c.updated)}`));
-        }))
+      ? h("ul", { class: "corp-tiles" }, corps.map(qsCard))
       : h("p", { class: "muted" }, "No Quantum Star posts yet. They'll appear here as the game posts them in the webhook channel."),
     h("h2", {}, "Recent activity"),
-    table(["When", "Corporation", "Event", "Details"],
-      (data ? data.events : []).map((e) => [
-        h("span", { title: fmtDate(e.at) }, fmtDate(e.at)),
-        e.corporation_name ? corpLink(e.corporation_id, e.corporation_name) : "–",
-        h("b", {}, qsLabel(e.event_type)),
-        h("span", { class: "qs-details" }, qsDetails(e) || "–"),
-      ]), "No Quantum Star activity yet."),
+    qsActivity(data ? data.events : [], true),
   ];
 }
 

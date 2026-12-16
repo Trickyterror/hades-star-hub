@@ -173,3 +173,24 @@ def test_two_tracked_corps_fighting_each_other(store: Any) -> None:
     assert k["white_star_record"] == {"win": 0, "loss": 1, "draw": 0} and k["white_star_xp"] == 40
     [w] = store.corp_white_stars(kitties["CorporationID"], 5)
     assert (w["score"], w["opponent_score"], w["opponent_name"]) == (3, 21, titans["CorporationName"])
+
+
+def test_in_progress_shows_opponent_record_and_ours_against_them(store: Any) -> None:
+    from hshub.handlers.api import with_opponent_records
+
+    opp = "9" * 64
+    store.get_corp = lambda cid: {
+        "white_star_record": {"win": 9, "loss": 1, "draw": 0},
+        "white_star_source": "public",
+    }
+    live = [{"opponent": {"corporation_id": opp, "name": "Internationals"}}]
+    past = [
+        {"opponent_id": opp, "opponent_name": "Internationals", "result": "win"},
+        {"opponent_id": None, "opponent_name": "internationals", "result": "loss"},  # imported: by name
+        {"opponent_id": "8" * 64, "opponent_name": "Someone", "result": "win"},
+    ]
+    (w,) = with_opponent_records(store, live, past)
+    assert (
+        w["opponent_record"] == {"win": 9, "loss": 1, "draw": 0} and w["opponent_record_source"] == "public"
+    )
+    assert w["head_to_head"] == {"win": 1, "loss": 1, "draw": 0}

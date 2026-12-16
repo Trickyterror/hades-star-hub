@@ -16,8 +16,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .models import WHITE_STAR_EVENTS, Corporation, PayloadError, _corp, _player_name, iso, parse_ts
-from .quantum import details_of
+from .models import WHITE_STAR_EVENTS, Corporation, PayloadError, _corp, iso, parse_ts
+from .quantum import details_of, players_in
 
 _TYPE = re.compile(r"^WhiteStar[A-Za-z0-9]{1,54}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -58,21 +58,6 @@ class WhiteStarActivity:
         }
 
 
-def _players_in(raw: dict[str, Any]) -> tuple[dict[str, str], ...]:
-    """Players named anywhere at the top level: {"Field": {PlayerID, PlayerName}} or lists of them."""
-    out: list[dict[str, str]] = []
-    for k, v in raw.items():
-        items = v if isinstance(v, list) else [v]
-        for p in items:
-            if isinstance(p, dict) and isinstance(p.get("PlayerID"), str) and _HEX64.match(p["PlayerID"]):
-                out.append(
-                    {"role": k[:64], "player_id": p["PlayerID"], "name": _player_name(p.get("PlayerName"))}
-                )
-                if len(out) >= MAX_PLAYERS:
-                    return tuple(out)
-    return tuple(out)
-
-
 def _score(v: Any) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 10**6 else None
 
@@ -92,7 +77,7 @@ def parse_ws_activity(raw: Any) -> WhiteStarActivity:
         corporation=_corp(raw.get("Corporation")),
         timestamp=parse_ts(raw.get("Timestamp")),
         white_star_id=wid,
-        players=_players_in(raw),
+        players=players_in(raw),
         our_score=_score(raw.get("OurScore")),
         opponent_score=_score(raw.get("OpponentScore")),
         digest=hashlib.sha256(canonical.encode()).hexdigest()[:12],
