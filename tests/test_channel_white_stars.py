@@ -137,6 +137,7 @@ def test_featured_uses_channel_record_and_in_progress(store: Any, monkeypatch: p
     record(store, "ws_started")
     monkeypatch.setenv("FEATURED_CORP_IDS", TITANS)
     monkeypatch.setattr("hshub.store.datetime", _FrozenDatetime)
+    monkeypatch.setattr("hshub.handlers.api.now_utc", lambda: _FrozenDatetime.now(UTC))
     if "hshub.dynamo" in sys.modules:  # only loaded when the DynamoDB backend runs (CI)
         monkeypatch.setattr(sys.modules["hshub.dynamo"], "datetime", _FrozenDatetime)
     status, body = route("/api/featured", {}, store)

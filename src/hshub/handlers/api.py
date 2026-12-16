@@ -47,21 +47,37 @@ def featured_ids() -> list[str]:
     return [x for x in (p.strip() for p in raw.split(",")) if HEX64.match(x)]
 
 
+def still_running(w: dict[str, Any], now: datetime | None = None) -> bool:
+    """Not ended, and not past its scheduled end: the live file can drop a finished match
+    without marking it ended, and no White Star runs past its scheduled end."""
+    if w.get("ended"):
+        return False
+    end = w.get("scheduled_end")
+    if not end:
+        return True
+    when = datetime.fromisoformat(str(end).replace("Z", "+00:00"))
+    return when > (now or now_utc())
+
+
+def now_utc() -> datetime:
+    return datetime.now(UTC)
+
+
 def active_white_stars_for(store: Any, corp_id: str) -> list[dict[str, Any]]:
     """In-progress White Stars: the live feed when it has any (it has levels), else the
     corp's own channel (start messages without an end)."""
-    live = [w for w in store.corp_live_white_stars(corp_id, 5) if not w.get("ended")]
-    return live or store.corp_channel_active_white_stars(corp_id)
+    live = [w for w in store.corp_live_white_stars(corp_id, 5) if still_running(w)]
+    return live or [w for w in store.corp_channel_active_white_stars(corp_id) if still_running(w)]
 
 
 def all_active_white_stars(store: Any, limit: int) -> list[dict[str, Any]]:
     """Every in-progress White Star: the live feed's, plus those our corps' channel reports for
     any featured corp the feed doesn't cover (the White Stars page and the corp cards agree)."""
-    rows = store.active_white_stars(limit)
+    rows = [w for w in store.active_white_stars(limit) if still_running(w)]
     covered = {side["corporation_id"] for w in rows for side in (w["corporation"], w["opponent"])}
     for cid in featured_ids():
         if cid not in covered:
-            rows += store.corp_channel_active_white_stars(cid)
+            rows += [w for w in store.corp_channel_active_white_stars(cid) if still_running(w)]
     return sorted(rows, key=lambda w: w["start_time"], reverse=True)[:limit]
 
 

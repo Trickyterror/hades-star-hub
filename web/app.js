@@ -478,18 +478,19 @@ const addDay = (d) => new Date(Date.parse(`${d}T00:00:00Z`) + 86400000).toISOStr
 function featuredCard(f) {
   const c = f.corporation;
   const rec = c.white_star_record || {};
-  const live = f.active[0];
+  // Every White Star the corp is in (most run two at once), soonest to end first.
+  const live = [...f.active].sort((a, b) => String(a.scheduled_end).localeCompare(String(b.scheduled_end)));
   return h("li", { class: "corp-card" },
     h("div", { class: "corp-card-head" },
       corpLink(c.corporation_id, c.name),
       c.level !== null && c.level !== undefined ? h("span", { class: "badge" }, `L${c.level}`) : null),
     h("div", { class: "corp-card-record", title: c.white_star_source === "channel" ? "All time, from the corp's channel" : "Last ~30 days, from the public feed" },
       `${rec.win || 0}W · ${rec.loss || 0}L · ${rec.draw || 0}D`),
-    live
-      ? h("div", { class: "corp-card-live" },
-          h("span", { class: "badge running" }, "In White Star"), ` vs ${live.opponent.name} `,
-          live.opponent.level !== null && live.opponent.level !== undefined ? `(L${live.opponent.level}) ` : "",
-          h("span", { class: "muted", title: fmtDate(live.scheduled_end) }, `ends ${fmtRelative(live.scheduled_end)}`))
+    live.length
+      ? live.map((w) => h("div", { class: "corp-card-live" },
+          h("span", { class: "badge running" }, "In White Star"), ` vs ${w.opponent.name} `,
+          w.opponent.level !== null && w.opponent.level !== undefined ? `(L${w.opponent.level}) ` : "",
+          h("span", { class: "muted", title: fmtDate(w.scheduled_end) }, `ends ${fmtRelative(w.scheduled_end)}`)))
       : h("div", { class: "corp-card-live muted" }, "Not in a White Star"),
     f.recent.length
       ? h("div", { class: "corp-card-recent", title: "Last White Stars, newest first" },
