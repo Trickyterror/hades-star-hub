@@ -1,0 +1,175 @@
+"""Sends the White Star match threads' queued work every minute (see hshub/ws_ops.py):
+opening the thread with its role and key modules, following the match, the nova highlights,
+and taking the role back a day later. Each op is retried if Discord refuses it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.parse
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from .. import runtime, ws_ops
+from .ws_signups import Rest
+
+TSL_TECH_URL = "https://api.tsl.rocks/tech"
+MAX_ATTEMPTS = 10
+NO_MENTIONS: dict[str, Any] = {"parse": []}
+
+
+def fetch_tech() -> list[dict[str, Any]]:
+    """Members' module levels from tsl.rocks (token in Secrets Manager); [] if unavailable."""
+    token = runtime.secret("TSL_TOKEN_SECRET_ARN")
+    if token is None:
+        return []
+    status, _h, body = runtime.http_request(
+        f"{TSL_TECH_URL}?token={urllib.parse.quote(token)}", timeout=15.0, max_bytes=5_000_000
+    )
+    if status != 200:
+        runtime.log_event("tsl_tech_failed", status=status)
+        return []
+    data = json.loads(body)
+    return [t for t in data if isinstance(t, dict)] if isinstance(data, list) else []
+
+
+class Sender:
+    def __init__(self, store: Any, rest: Rest, guild: str, tech: Any = fetch_tech) -> None:
+        self.store, self.rest, self.guild, self.tech = store, rest, guild, tech
+
+    def state(self, wid: str) -> dict[str, Any] | None:
+        state: dict[str, Any] | None = self.store.ws_boards(ws_ops.STATE_PREFIX + wid)
+        return state
+
+    def save(self, state: dict[str, Any]) -> None:
+        self.store.ws_save_boards(ws_ops.STATE_PREFIX + state["white_star_id"], state)
+
+    def post(
+        self, channel: str, content: str = "", mentions: dict[str, Any] | None = None, **extra: Any
+    ) -> bool:
+        payload = {"content": content, "allowed_mentions": mentions or NO_MENTIONS, **extra}
+        status, body = self.rest.call("POST", f"/channels/{channel}/messages", payload)
+        if status >= 300:
+            runtime.log_event("ws_ops_post_failed", status=status, error=json.dumps(body)[:500])
+        return status < 300
+
+    def start(self, state: dict[str, Any]) -> bool:
+        """Thread, then roles, then the welcome: each step once, so a retry picks up where it stopped."""
+        if not state.get("thread"):
+            number = self.store.count_white_stars_started(state["corporation_id"], state["started_at"])
+            status, body = self.rest.call(
+                "POST",
+                f"/channels/{state['channel']}/threads",
+                {"name": ws_ops.thread_name(number, state), "type": 11, "auto_archive_duration": 10080},
+            )
+            if status >= 300 or "id" not in body:
+                runtime.log_event("ws_ops_thread_failed", status=status, error=json.dumps(body)[:500])
+                return False
+            state["thread"], state["number"] = str(body["id"]), number
+            self.save(state)
+        links = {p["player_id"]: self.store.player_link_holder(p["player_id"]) for p in state["players"]}
+        if not state.get("roles_done"):
+            given = []
+            for uid in dict.fromkeys(u for u in links.values() if u):
+                status, body = self.rest.call(
+                    "PUT", f"/guilds/{self.guild}/members/{uid}/roles/{state['role']}"
+                )
+                if status < 300:
+                    given.append(uid)
+                else:
+                    runtime.log_event("ws_ops_role_failed", status=status, error=json.dumps(body)[:300])
+            state["role_members"], state["roles_done"] = given, True
+            self.save(state)
+        if not state.get("welcomed"):
+            thread = state["thread"]
+            if not self.post(thread, ws_ops.welcome(state), {"parse": [], "roles": [state["role"]]}):
+                return False
+            text, missing = ws_ops.tech_lines(state, links, self.tech())
+            self.post(
+                thread, embeds=[{"title": "Key modules", "description": text[:4000], "color": 0xD62830}]
+            )
+            if missing:
+                self.post(
+                    thread,
+                    " ".join(f"<@{u}>" for u in missing)
+                    + " please enter your tech with the tsl bot so we can plan around your ships. Thanks!",
+                    {"parse": [], "users": missing[:100]},
+                )
+            unlinked = [p["name"] for p in state["players"] if not links.get(p["player_id"])]
+            if unlinked:
+                self.post(
+                    thread,
+                    f"Not linked to Discord yet: {', '.join(unlinked)}. "
+                    "Use `/link` to get the role and pings.",
+                )
+            state["welcomed"] = True
+            self.save(state)
+        return True
+
+    def run(self, op: dict[str, Any]) -> bool:
+        """Do one op. True when done (or nothing to do); False to try again later."""
+        state = self.state(op["data"]["wid"])
+        if state is None:
+            return True
+        kind = op["kind"]
+        if kind == "start":
+            return self.start(state)
+        if kind == "unrole":
+            for uid in state.get("role_members", []):
+                self.rest.call("DELETE", f"/guilds/{self.guild}/members/{uid}/roles/{state['role']}")
+            state["role_members"] = []
+            self.save(state)
+            return True
+        if not state.get("thread"):
+            return False  # the thread isn't open yet
+        if kind == "say":
+            if op["data"].get("only_running") and state["status"] != "running":
+                return True
+            return self.post(state["thread"], op["data"]["text"])
+        if kind == "nova":
+            return self.post(state["thread"], ws_ops.highlights(state))
+        return True
+
+
+def run_due(store: Any, sender: Sender, now: datetime) -> dict[str, int]:
+    stats = {"done": 0, "retry": 0, "dropped": 0}
+    # Opening threads first: messages due at the same time need the thread.
+    for op in sorted(store.ops_due(now.isoformat(), 25), key=lambda o: o["kind"] != "start"):
+        try:
+            ok = sender.run(op)
+        except Exception:  # one bad op must not hold up the rest
+            runtime.log.exception("ws_ops %s failed", op["kind"])
+            ok = False
+        if ok:
+            store.ops_done(op["key"])
+            stats["done"] += 1
+        elif op["attempts"] + 1 >= MAX_ATTEMPTS:
+            runtime.log_event("ws_ops_dropped", kind=op["kind"])
+            store.ops_done(op["key"])
+            stats["dropped"] += 1
+        else:
+            store.ops_retry(
+                op["key"], (now + timedelta(minutes=2 ** op["attempts"])).isoformat(), op["attempts"] + 1
+            )
+            stats["retry"] += 1
+    return stats
+
+
+def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
+    token = runtime.secret("BOT_TOKEN_SECRET_ARN")
+    guild = os.environ.get("DISCORD_GUILD_ID", "")
+    if token is None or not guild.isdigit() or not ws_ops.configs():
+        return {"skipped": "not configured"}
+    store = runtime.store()
+    owner = f"ws-ops-{time.time_ns()}"
+    if not store.acquire_lease("ws-ops", owner, 110):
+        return {"skipped": "busy"}
+    try:
+        stats = run_due(store, Sender(store, Rest(token), guild), datetime.now(UTC))
+        if any(stats.values()):
+            runtime.log_event("ws_ops", **stats)
+        return stats
+    finally:
+        store.release_lease("ws-ops", owner)

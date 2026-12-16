@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import random
 import time
+import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -88,6 +89,7 @@ from .store import (
     rs_stats_view,
     run_view,
     sort_links,
+    started_by,
     stats_view,
     ws_sort_key,
 )
@@ -953,6 +955,48 @@ class DynamoStore:
 
     def quantum_star_events(self, limit: int) -> list[dict[str, Any]]:
         return [json.loads(r["data"]) for r in self._gsi("GSI1", "QSEVENTS", limit=limit, newest_first=True)]
+
+    def ops_enqueue(self, due: str, kind: str, data: dict[str, Any]) -> None:
+        self.db.put_item(
+            TableName=self.table,
+            Item={
+                **_key("WSOPS", f"{due}#{uuid.uuid4().hex}"),
+                "kind": _av(kind),
+                "data": _av(json.dumps(data, ensure_ascii=False)),
+                "attempts": _av(0),
+            },
+        )
+
+    def ops_due(self, now: str, limit: int) -> list[dict[str, Any]]:
+        rows = self._query(
+            limit=limit,
+            KeyConditionExpression="PK = :pk AND SK <= :now",
+            ExpressionAttributeValues=_vals(pk="WSOPS", now=f"{now}#~"),
+            ConsistentRead=True,
+        )
+        return [
+            {
+                "key": r["SK"],
+                "kind": r["kind"],
+                "data": json.loads(r["data"]),
+                "attempts": int(r.get("attempts", 0)),
+            }
+            for r in rows
+        ]
+
+    def ops_done(self, key: str) -> None:
+        self.db.delete_item(TableName=self.table, Key=_key("WSOPS", key))
+
+    def ops_retry(self, key: str, due: str, attempts: int) -> None:
+        res = self.db.get_item(TableName=self.table, Key=_key("WSOPS", key), ConsistentRead=True)
+        if "Item" not in res:
+            return
+        item = {**res["Item"], **_key("WSOPS", f"{due}#{key.split('#', 1)[1]}"), "attempts": _av(attempts)}
+        self.db.put_item(TableName=self.table, Item=item)
+        self.ops_done(key)
+
+    def count_white_stars_started(self, corp_id: str, until: str) -> int:
+        return sum(1 for m in self._channel_ws(corp_id, 5000) if started_by(m, until))
 
     def ws_boards(self, channel_id: str) -> dict[str, Any] | None:
         res = self.db.get_item(

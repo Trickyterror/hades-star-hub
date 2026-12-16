@@ -90,7 +90,16 @@
         "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f": "Nebulae Traders",
         "5964326e22b48ad60773cb2b0c3bc3650edca9d8e23962ec4ac9981c052d2b7b": "Raptor Armada"
       },
-      "rseBoardChannelId": "1582262994128343050"
+      "rseBoardChannelId": "1582262994128343050",
+      "wsThreads": [
+        {
+          "corp": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+          "slot": 0,
+          "name": "Kronos",
+          "role": "1582543327549591693",
+          "channel": "1582543018752479354"
+        }
+      ]
     },
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
     "@aws-cdk/core:checkSecretUsage": true,

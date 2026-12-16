@@ -1,0 +1,239 @@
+"""Kronos match threads: from the game's posts to the messages, roles and highlights."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from hshub import ws_ops
+from hshub.channel_events import process
+from hshub.handlers.ws_ops import MAX_ATTEMPTS, Sender, run_due
+
+T = "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af"
+ENEMY = "e" * 64
+WID = "a" * 64
+ROLE, CHANNEL, GUILD = "900", "800", "700"
+P = [(f"{i:064x}", f"Pilot {i}") for i in range(1, 4)]
+TITANS = {"CorporationID": T, "CorporationName": "Ƭιтαηѕ Ф тєʀʀσƦ"}
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = [{"corp": T, "slot": 0, "name": "Kronos", "role": ROLE, "channel": CHANNEL}]
+    monkeypatch.setenv("WS_THREADS", json.dumps(cfg))
+
+
+def started(slot: int = 0, corp: dict[str, Any] = TITANS, wid: str = WID) -> dict[str, Any]:
+    return {
+        "EventType": "WhiteStarStarted",
+        "WhiteStarID": wid,
+        "Corporation": corp,
+        "Opponent": {"CorporationID": ENEMY, "CorporationName": "Italian Warrior"},
+        "OurParticipants": [{"PlayerID": pid, "PlayerName": n} for pid, n in P],
+        "OpponentParticipants": [{"PlayerID": "f" * 64, "PlayerName": "Foe"}],
+        "Slot": slot,
+        "IsUnderdog": False,
+        "StartTime": "2026-12-15T22:40:04Z",
+        "ScheduledEndTime": "2026-12-20T22:40:04Z",
+        "SolarSystemId": 5476003464282112,
+        "Timestamp": "2026-12-15T22:40:04Z",
+    }
+
+
+def live(etype: str, ts: str, **fields: Any) -> dict[str, Any]:
+    return {"EventType": etype, "WhiteStarID": WID, "Corporation": TITANS, "Timestamp": ts, **fields}
+
+
+class FakeRest:
+    def __init__(self, fail: set[str] | None = None) -> None:
+        self.calls: list[tuple[str, str, dict[str, Any] | None]] = []
+        self.fail = fail or set()
+
+    def call(
+        self, method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        self.calls.append((method, path, payload))
+        if any(f in path for f in self.fail):
+            return 403, {"code": 50013}
+        return 200, {"id": "555"} if path.endswith("/threads") else {}
+
+    def posts(self) -> list[dict[str, Any]]:
+        return [p for m, path, p in self.calls if m == "POST" and path.endswith("/messages") and p]
+
+
+TECH = [
+    {"userId": "u1", "alt": "Pilot 1", "chainray": 12, "rocketlauncher": 11, "leap": 12, "genesis": 15,
+     "enrich": 15, "vengeance": 13, "cargobay": 14},
+    {"userId": "u2", "alt": "Somebody Else", "chainray": 0},
+]  # fmt: skip
+
+
+def linked(store: Any) -> None:
+    store.set_link("u1", "one", P[0][0], P[0][1], "officer", "2026-12-01T00:00:00Z")
+    store.set_link("u2", "two", P[1][0], P[1][1], "officer", "2026-12-01T00:00:00Z")
+
+
+def send(store: Any, rest: FakeRest, when: str) -> dict[str, int]:
+    return run_due(store, Sender(store, rest, GUILD, tech=lambda: TECH), datetime.fromisoformat(when))
+
+
+def test_only_our_kronos_starts_are_followed(store: Any) -> None:
+    process(store, started(slot=1, wid="1" * 64))  # Gaia
+    process(store, started(corp={"CorporationID": "b" * 64, "CorporationName": "Other"}, wid="2" * 64))
+    assert store.ops_due("2030-01-01", 10) == []
+    process(store, started())
+    (op,) = store.ops_due("2030-01-01", 10)
+    assert op["kind"] == "start"
+
+
+def test_a_whole_kronos_match(store: Any) -> None:
+    linked(store)
+    process(store, started())
+    rest = FakeRest()
+    assert send(store, rest, "2026-12-15T22:41:00+00:00")["done"] == 1
+    method, path, body = rest.calls[0]
+    assert (method, path) == ("POST", f"/channels/{CHANNEL}/threads")
+    assert body is not None and body["name"] == "WS#1 Kronos vs Italian Warrior Dec 15"
+    roles = [(m, p) for m, p, _ in rest.calls if "/roles/" in p]
+    assert roles == [
+        ("PUT", f"/guilds/{GUILD}/members/u1/roles/{ROLE}"),
+        ("PUT", f"/guilds/{GUILD}/members/u2/roles/{ROLE}"),
+    ]
+    welcome, tech, missing, unlinked = rest.posts()
+    assert welcome["content"].startswith(f"<@&{ROLE}> Welcome team!")
+    assert welcome["allowed_mentions"] == {"parse": [], "roles": [ROLE]}
+    lines = tech["embeds"][0]["description"].split("\n")
+    assert lines[0] == (
+        "**Pilot 1**: Chain Ray 12 · Rocket Launcher 11 · Leap 12 · Genesis 15 · Enrich 15 · "
+        "Vengeance 13 · Cargo Bay 14"
+    )
+    assert lines[1] == "**Pilot 2**: no tech entered"
+    assert missing["content"].startswith("<@u2> please enter your tech") and missing["allowed_mentions"][
+        "users"
+    ] == ["u2"]
+    assert "Pilot 3" in unlinked["content"]
+
+    # The match: an enemy ship and one of ours destroyed, both sides score.
+    process(
+        store,
+        live(
+            "WhiteStarShipDestroyed",
+            "2026-12-16T10:00:00Z",
+            IsOurShip=False,
+            Player={"PlayerID": "f" * 64, "PlayerName": "Foe"},
+            ShipType="Battleship",
+            ShipLevel=6,
+        ),
+    )
+    process(
+        store,
+        live(
+            "WhiteStarShipDestroyed",
+            "2026-12-16T11:00:00Z",
+            IsOurShip=True,
+            Player={"PlayerID": P[0][0], "PlayerName": "Pilot 1"},
+            ShipType="Transport",
+            ShipLevel=5,
+        ),
+    )
+    process(
+        store,
+        live(
+            "WhiteStarRelicDelivered",
+            "2026-12-16T12:00:00Z",
+            OurScore=6,
+            OpponentScore=0,
+            OurRelicsDelivered=1,
+            OpponentRelicsDelivered=0,
+        ),
+    )
+    process(store, live("WhiteStarRelicDelivered", "2026-12-16T13:00:00Z", OurScore=6, OpponentScore=4,
+                        OurRelicsDelivered=1, OpponentRelicsDelivered=1))  # fmt: skip
+    rest = FakeRest()
+    send(store, rest, "2026-12-16T13:01:00+00:00")
+    said = [p["content"] for p in rest.posts()]
+    assert (
+        said[0].startswith("🎯 Enemy **Foe**'s battleship (L6) destroyed!") and "<t:1797480000:R>" in said[0]
+    )
+    assert said[1].startswith("💥 **Pilot 1**'s transport (L5) was destroyed.")
+    assert said[2] == "🎉 We scored! Great work, team: **6–0**."
+    assert said[3] == "🚨 Italian Warrior put points on the board: **6–4**. Stay sharp!"
+    assert all(p["allowed_mentions"] == {"parse": []} for p in rest.posts())
+
+    # 18 hours later: ready to come back.
+    rest = FakeRest()
+    send(store, rest, "2026-12-17T05:00:30+00:00")
+    assert [p["content"] for p in rest.posts()] == [
+        "⚠️ Enemy **Foe**'s battleship can come back in now.",
+        "✅ **Pilot 1**'s transport is ready to come back in.",
+    ]
+
+    # Nova: highlights now, the role comes off a day later; a reminder after nova is skipped.
+    process(store, live("WhiteStarEnded", "2026-12-17T08:00:00Z", OurScore=30, OpponentScore=12, Result="Win",
+                        Opponent={"CorporationID": ENEMY, "CorporationName": "Italian Warrior"},
+                        XPGained=100, StartTime="2026-12-15T22:40:04Z"))  # fmt: skip
+    rest = FakeRest()
+    send(store, rest, "2026-12-17T08:01:00+00:00")
+    (nova,) = rest.posts()
+    assert nova["content"].startswith("🌟 **Nova!** 🏆 Victory against **Italian Warrior**: **30–12**")
+    assert "Most destroyed enemy: **Foe** (1 time)" in nova["content"]
+    assert "Enemy ships destroyed: 1 · 💥 Ships we lost: 1" in nova["content"]
+    rest = FakeRest()
+    send(store, rest, "2026-12-18T08:01:00+00:00")
+    assert [(m, p) for m, p, _ in rest.calls] == [
+        ("DELETE", f"/guilds/{GUILD}/members/u1/roles/{ROLE}"),
+        ("DELETE", f"/guilds/{GUILD}/members/u2/roles/{ROLE}"),
+    ]
+    assert store.ops_due("2030-01-01", 10) == []
+
+
+def test_enemy_copies_and_unfollowed_stars_are_ignored(store: Any) -> None:
+    process(store, started())
+    enemy_copy = live("WhiteStarRelicDelivered", "2026-12-16T12:00:00Z", OurScore=1, OpponentScore=0)
+    enemy_copy["Corporation"] = {"CorporationID": ENEMY, "CorporationName": "Italian Warrior"}
+    process(store, enemy_copy)
+    assert [o["kind"] for o in store.ops_due("2030-01-01", 10)] == ["start"]
+
+
+def test_messages_wait_for_the_thread_and_failures_retry(store: Any) -> None:
+    process(store, started())
+    process(store, live("WhiteStarRelicDelivered", "2026-12-15T23:00:00Z", OurScore=1, OpponentScore=0))
+    rest = FakeRest(fail={"/threads"})  # e.g. no permission to create threads yet
+    stats = send(store, rest, "2026-12-15T23:01:00+00:00")
+    assert stats == {"done": 0, "retry": 2, "dropped": 0}
+    rest = FakeRest()
+    stats = send(store, rest, "2026-12-16T00:00:00+00:00")
+    assert stats["done"] == 2
+    assert rest.posts()[-1]["content"] == "🎉 We scored! Great work, team: **1–0**."
+
+
+def test_gives_up_after_many_attempts(store: Any) -> None:
+    process(store, started())
+    rest = FakeRest(fail={"/threads"})
+    for day in range(1, MAX_ATTEMPTS + 2):
+        send(store, rest, f"2027-01-{day:02d}T00:00:00+00:00")
+    assert store.ops_due("2030-01-01", 10) == []
+
+
+def test_tech_matching() -> None:
+    tech = [
+        {"userId": "u1", "alt": "Main"},
+        {"userId": "u1", "alt": "Ƭʀιƈӄʏ"},
+        {"userId": "u9", "alt": "Solo"},
+    ]
+    assert ws_ops.tech_for("tricky", "u1", tech) is tech[1]  # by name, styled or not
+    assert ws_ops.tech_for("Renamed", "u9", tech) is tech[2]  # their only record
+    assert ws_ops.tech_for("Renamed", "u1", tech) is None  # several: can't tell which
+
+
+def test_thread_name_and_number(store: Any) -> None:
+    state = {"team": "Kronos", "opponent": "x" * 120, "started_at": "2026-12-16T03:00:00+00:00"}
+    assert (
+        ws_ops.thread_name(253, state).startswith("WS#253 Kronos vs xxx")
+        and len(ws_ops.thread_name(253, state)) == 100
+    )
+    assert ws_ops.thread_name(1, {**state, "opponent": "A"}) == "WS#1 Kronos vs A Dec 15"  # Arizona date
+    assert datetime(2026, 12, 15, tzinfo=UTC)  # keep imports honest

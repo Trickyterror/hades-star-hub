@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import unicodedata
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -191,6 +192,21 @@ class Store(Protocol):
 
     def quantum_star_events(self, limit: int) -> list[dict[str, Any]]:
         """Quantum Star activity across corps, newest first."""
+
+    def ops_enqueue(self, due: str, kind: str, data: dict[str, Any]) -> None:
+        """Queue something for the White Star thread sender (ws_ops) to do at `due` (ISO time)."""
+
+    def ops_due(self, now: str, limit: int) -> list[dict[str, Any]]:
+        """Queued ops due by `now`, oldest first: {"key", "kind", "data", "attempts"}."""
+
+    def ops_done(self, key: str) -> None:
+        """Remove a finished op."""
+
+    def ops_retry(self, key: str, due: str, attempts: int) -> None:
+        """Move a failed op to a later time."""
+
+    def count_white_stars_started(self, corp_id: str, until: str) -> int:
+        """How many of a corp's White Stars started at or before `until` (finished or not)."""
 
     def ws_boards(self, channel_id: str) -> dict[str, Any] | None:
         """Which messages in the signup channel are ours: header and one board per corp."""
@@ -469,6 +485,25 @@ def red_star_event_id(ended_at: str) -> str:
     return (d - timedelta(days=(d.weekday() - 5) % 7)).isoformat()
 
 
+def _when(text: str) -> datetime:
+    t = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def _ws_start(m: dict[str, Any]) -> datetime | None:
+    """When a stored White Star started (imported ones without a start: five days before its end)."""
+    if m.get("started_at"):
+        return _when(m["started_at"])
+    if m.get("ended_at"):
+        return _when(m["ended_at"]) - timedelta(days=5)
+    return None
+
+
+def started_by(m: dict[str, Any], until: str) -> bool:
+    start = _ws_start(m)
+    return start is not None and start <= _when(until)
+
+
 def month_counter(ended_at: str) -> str:
     """The corp Red Star counter for a run's month (UTC): m_YYYYMM."""
     return f"m_{ended_at[:4]}{ended_at[5:7]}"
@@ -563,6 +598,7 @@ class MemoryStore:
         self.qs_events: dict[tuple[str, str], dict[str, Any]] = {}
         self.qs_states: dict[str, dict[str, Any]] = {}
         self.ws_activity: dict[tuple[str, str], dict[str, Any]] = {}
+        self.ops: dict[str, dict[str, Any]] = {}
         self.ws_history: dict[tuple[str, str], dict[str, Any]] = {}
 
     # -- writes ---------------------------------------------------------------
@@ -806,6 +842,27 @@ class MemoryStore:
         if updates_state(ev) and (cur is None or cur["updated"] < e["at"]):
             self.qs_states[e["corporation_id"]] = ev.state()
         return True
+
+    def ops_enqueue(self, due: str, kind: str, data: dict[str, Any]) -> None:
+        key = f"{due}#{uuid.uuid4().hex}"
+        self.ops[key] = {"key": key, "kind": kind, "data": json.loads(json.dumps(data)), "attempts": 0}
+
+    def ops_due(self, now: str, limit: int) -> list[dict[str, Any]]:
+        return [dict(self.ops[k]) for k in sorted(self.ops) if k.split("#")[0] <= now][:limit]
+
+    def ops_done(self, key: str) -> None:
+        self.ops.pop(key, None)
+
+    def ops_retry(self, key: str, due: str, attempts: int) -> None:
+        op = self.ops.pop(key, None)
+        if op is not None:
+            new = f"{due}#{key.split('#', 1)[1]}"
+            self.ops[new] = {**op, "key": new, "attempts": attempts}
+
+    def count_white_stars_started(self, corp_id: str, until: str) -> int:
+        return sum(
+            1 for m in self.channel_ws.values() if m["corporation_id"] == corp_id and started_by(m, until)
+        )
 
     def record_white_star_activity(self, ev: Any) -> bool:
         key = (ev.corporation.corporation_id, ev.sort_key)

@@ -1,0 +1,221 @@
+"""White Star match threads (e.g. Titans' Kronos): when the game posts that our team's White
+Star has started, the bot gives its members a role, opens a thread, posts their key modules,
+then follows the match there: ships destroyed (and when they can return, 18 hours later),
+every score for either side, and the highlights at nova. A day after nova the role is removed.
+
+This module decides what to send; it never calls Discord. Each post the channel reader stores
+goes through on_post(), which updates the match's record and queues "ops" (some for later).
+handlers/ws_ops.py sends due ops every minute and retries failures.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timedelta
+from typing import Any
+
+from .models import parse_ts
+from .search import fold
+
+RETURN_AFTER = timedelta(hours=18)  # a destroyed ship may come back after this
+UNROLE_AFTER = timedelta(hours=24)  # members keep the role this long after nova
+STATE_PREFIX = "wsop-"
+SHIP_NAMES = {"Battleship": "battleship", "Transport": "transport", "Miner": "miner"}
+# Module keys in the tsl.rocks tech data, and how the thread shows them.
+MODULES = [
+    ("chainray", "Chain Ray"),
+    ("rocketlauncher", "Rocket Launcher"),
+    ("leap", "Leap"),
+    ("genesis", "Genesis"),
+    ("enrich", "Enrich"),
+    ("vengeance", "Vengeance"),
+    ("cargobay", "Cargo Bay"),
+]
+
+
+def configs() -> list[dict[str, Any]]:
+    """Which teams get threads: [{"corp", "slot" (0 = WS1), "name", "role", "channel"}]."""
+    try:
+        raw = json.loads(os.environ.get("WS_THREADS", "[]"))
+    except ValueError:
+        return []
+    keys = ("corp", "slot", "name", "role", "channel")
+    return (
+        [c for c in raw if isinstance(c, dict) and all(k in c for k in keys)] if isinstance(raw, list) else []
+    )
+
+
+def ts(dt: datetime) -> int:
+    return int(dt.timestamp())
+
+
+def _corp_id(raw: dict[str, Any]) -> str | None:
+    c = raw.get("Corporation")
+    return c.get("CorporationID") if isinstance(c, dict) else None
+
+
+def _player(raw: dict[str, Any]) -> tuple[str, str]:
+    p: dict[str, Any] = raw["Player"] if isinstance(raw.get("Player"), dict) else {}
+    return str(p.get("PlayerID") or ""), str(p.get("PlayerName") or "(no name)")[:64]
+
+
+def on_post(store: Any, raw: dict[str, Any]) -> int:
+    """Update a followed match from one new post and queue what to send. Returns ops queued."""
+    etype, cid, wid = raw.get("EventType"), _corp_id(raw), raw.get("WhiteStarID")
+    if not isinstance(wid, str) or cid is None:
+        return 0
+    when = parse_ts(raw.get("Timestamp"))
+    if etype == "WhiteStarStarted":
+        cfg = next((c for c in configs() if c["corp"] == cid and c["slot"] == raw.get("Slot")), None)
+        if cfg is None or store.ws_boards(STATE_PREFIX + wid) is not None:
+            return 0
+        opp: dict[str, Any] = raw["Opponent"] if isinstance(raw.get("Opponent"), dict) else {}
+        start = parse_ts(raw.get("StartTime") or raw.get("Timestamp"))
+        end = parse_ts(raw["ScheduledEndTime"]) if raw.get("ScheduledEndTime") else start + timedelta(days=5)
+        state = {
+            "white_star_id": wid,
+            "corporation_id": cid,
+            "team": cfg["name"],
+            "role": cfg["role"],
+            "channel": cfg["channel"],
+            "opponent": str(opp.get("CorporationName") or "the enemy")[:60],
+            "started_at": start.isoformat(),
+            "ends_at": end.isoformat(),
+            "players": [
+                {"player_id": p.get("PlayerID"), "name": p.get("PlayerName")}
+                for p in raw.get("OurParticipants") or []
+                if isinstance(p, dict) and p.get("PlayerID")
+            ],
+            "score": [0, 0],
+            "relics": [0, 0],
+            "kills": {},  # enemy player -> times we destroyed their ship
+            "losses": {},  # our player -> ships lost
+            "warps": 0,
+            "status": "running",
+            "thread": None,
+            "role_members": [],
+        }
+        store.ws_save_boards(STATE_PREFIX + wid, state)
+        store.ops_enqueue(when.isoformat(), "start", {"wid": wid})
+        return 1
+    state = store.ws_boards(STATE_PREFIX + wid)
+    if state is None or state["corporation_id"] != cid:  # not followed, or the enemy's copy
+        return 0
+    queued: int = 0
+    if etype == "WhiteStarShipDestroyed":
+        _pid, name = _player(raw)
+        our_ship = bool(raw.get("IsOurShip"))
+        ship = SHIP_NAMES.get(str(raw.get("ShipType")), str(raw.get("ShipType") or "ship").lower())
+        level = raw.get("ShipLevel")
+        what = f"{ship}" + (f" (L{level})" if isinstance(level, int) else "")
+        back = when + RETURN_AFTER
+        side = "losses" if our_ship else "kills"
+        state[side][name] = state[side].get(name, 0) + 1
+        if our_ship:
+            text = f"💥 **{name}**'s {what} was destroyed. It can return <t:{ts(back)}:R> (<t:{ts(back)}:t>)."
+            later = f"✅ **{name}**'s {ship} is ready to come back in."
+        else:
+            text = (
+                f"🎯 Enemy **{name}**'s {what} destroyed! "
+                f"They can bring it back <t:{ts(back)}:R> (<t:{ts(back)}:t>)."
+            )
+            later = f"⚠️ Enemy **{name}**'s {ship} can come back in now."
+        store.ops_enqueue(when.isoformat(), "say", {"wid": wid, "text": text})
+        store.ops_enqueue(back.isoformat(), "say", {"wid": wid, "text": later, "only_running": True})
+        queued = 2
+    elif etype == "WhiteStarShipWarpedOut":
+        state["warps"] += 1
+    elif etype == "WhiteStarRelicDelivered":
+        ours, theirs = int(raw.get("OurScore") or 0), int(raw.get("OpponentScore") or 0)
+        rel = [int(raw.get("OurRelicsDelivered") or 0), int(raw.get("OpponentRelicsDelivered") or 0)]
+        old = state["score"]
+        score = f"**{max(ours, old[0])}–{max(theirs, old[1])}**"
+        if ours > old[0]:
+            store.ops_enqueue(
+                when.isoformat(), "say", {"wid": wid, "text": f"🎉 We scored! Great work, team: {score}."}
+            )
+            queued += 1
+        if theirs > old[1]:
+            text = f"🚨 {state['opponent']} put points on the board: {score}. Stay sharp!"
+            store.ops_enqueue(when.isoformat(), "say", {"wid": wid, "text": text})
+            queued += 1
+        state["score"] = [max(ours, old[0]), max(theirs, old[1])]
+        state["relics"] = [max(rel[0], state["relics"][0]), max(rel[1], state["relics"][1])]
+    elif etype == "WhiteStarEnded":
+        state["status"] = "ended"
+        state["result"] = raw.get("Result")
+        state["score"] = [int(raw.get("OurScore") or 0), int(raw.get("OpponentScore") or 0)]
+        store.ops_enqueue(when.isoformat(), "nova", {"wid": wid})
+        store.ops_enqueue((when + UNROLE_AFTER).isoformat(), "unrole", {"wid": wid})
+        queued = 2
+    store.ws_save_boards(STATE_PREFIX + wid, state)
+    return queued
+
+
+# ---- Message content (used by the sender) ---------------------------------------------------
+
+
+def thread_name(number: int, state: dict[str, Any]) -> str:
+    day = datetime.fromisoformat(state["started_at"]) + timedelta(hours=-7)  # Arizona
+    return f"WS#{number} {state['team']} vs {state['opponent']} {day:%b} {day.day}"[:100]
+
+
+def tech_for(player_name: str, discord_id: str | None, tech: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """A member's tech record: the one whose in-game name matches, else their only record."""
+    key = fold(player_name)
+    by_name = [t for t in tech if key and fold(str(t.get("alt") or "")) == key]
+    mine = [t for t in by_name if t.get("userId") == discord_id] or by_name
+    if mine:
+        return mine[0]
+    own = [t for t in tech if discord_id and t.get("userId") == discord_id]
+    return own[0] if len(own) == 1 else None
+
+
+def has_tech(t: dict[str, Any] | None) -> bool:
+    return bool(t) and any(int(t.get(k) or 0) > 0 for k, _ in MODULES)  # type: ignore[union-attr]
+
+
+def tech_lines(
+    state: dict[str, Any], links: dict[str, str | None], tech: list[dict[str, Any]]
+) -> tuple[str, list[str]]:
+    """Each member's key modules; and the Discord ids of linked members with no tech entered."""
+    lines, missing = [], []
+    for p in state["players"]:
+        uid = links.get(p["player_id"])
+        t = tech_for(p["name"], uid, tech)
+        if not has_tech(t):
+            lines.append(f"**{p['name']}**: no tech entered")
+            if uid:
+                missing.append(uid)
+            continue
+        mods = " · ".join(f"{label} {int(t.get(k) or 0)}" for k, label in MODULES)  # type: ignore[union-attr]
+        lines.append(f"**{p['name']}**: {mods}")
+    return "\n".join(lines), missing
+
+
+def welcome(state: dict[str, Any]) -> str:
+    end = ts(datetime.fromisoformat(state["ends_at"]))
+    return (
+        f"<@&{state['role']}> Welcome team! Our White Star against **{state['opponent']}** has started. "
+        f"A battle plan will be posted soon. Nova <t:{end}:R> (<t:{end}:f>)."
+    )
+
+
+def highlights(state: dict[str, Any]) -> str:
+    ours, theirs = state["score"]
+    result = {"Win": "🏆 Victory", "Loss": "Defeat", "Draw": "Draw"}.get(str(state.get("result")), "Final")
+    lines = [
+        f"🌟 **Nova!** {result} against **{state['opponent']}**: **{ours}–{theirs}**",
+        f"📦 Relics delivered: us {state['relics'][0]} · them {state['relics'][1]}",
+        f"🎯 Enemy ships destroyed: {sum(state['kills'].values())} · 💥 Ships we lost: "
+        f"{sum(state['losses'].values())} · Warped out: {state['warps']}",
+    ]
+    if state["kills"]:
+        name, n = max(state["kills"].items(), key=lambda kv: (kv[1], kv[0]))
+        lines.append(f"🔥 Most destroyed enemy: **{name}** ({n} time{'s' if n != 1 else ''})")
+    if state["losses"]:
+        name, n = max(state["losses"].items(), key=lambda kv: (kv[1], kv[0]))
+        lines.append(f"🛡️ In the thick of it: **{name}** (lost {n} ship{'s' if n != 1 else ''})")
+    lines.append("Thanks everyone, great fight! The role comes off in 24 hours.")
+    return "\n".join(lines)
