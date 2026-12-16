@@ -22,7 +22,7 @@ RETURN_AFTER = timedelta(hours=18)  # a destroyed ship may come back after this
 UNROLE_AFTER = timedelta(hours=24)  # members keep the role this long after nova
 STATE_PREFIX = "wsop-"
 SHIP_NAMES = {"Battleship": "battleship", "Transport": "transport", "Miner": "miner"}
-# Module keys in the tsl.rocks tech data, and how the thread shows them.
+# Module keys in the tsl.rocks tech data, and how the thread shows them (cargo bay separately).
 MODULES = [
     ("chainray", "Chain Ray"),
     ("rocketlauncher", "Rocket Launcher"),
@@ -30,8 +30,36 @@ MODULES = [
     ("genesis", "Genesis"),
     ("enrich", "Enrich"),
     ("vengeance", "Vengeance"),
-    ("cargobay", "Cargo Bay"),
 ]
+# Cargo slots (game data, as published by the HadesSpace compendium): a transport's own by
+# ship level 1-7, and the Cargo Bay module's extra slots by module level 1-15.
+TRANSPORT_SLOTS = [1, 2, 3, 4, 6, 18, 60]
+CARGO_BAY_SLOTS = [1, 2, 3, 4, 5, 6, 7, 9, 11, 13, 16, 18, 22, 26, 40]
+
+
+def cargo_text(cargo_bay: int, transport_level: int | None) -> str:
+    """A member's transport cargo: its own slots plus the Cargo Bay's, when the level is known."""
+    extra = CARGO_BAY_SLOTS[cargo_bay - 1] if 1 <= cargo_bay <= len(CARGO_BAY_SLOTS) else 0
+    if transport_level and 1 <= transport_level <= len(TRANSPORT_SLOTS):
+        own = TRANSPORT_SLOTS[transport_level - 1]
+        return f"Cargo **{own + extra}** slots (TS{transport_level} {own} + Cargo Bay {cargo_bay} {extra})"
+    if cargo_bay:
+        return f"Cargo Bay {cargo_bay} (+{extra} slots; transport level not seen yet)"
+    return "no Cargo Bay"
+
+
+def transport_levels(activity: list[dict[str, Any]]) -> dict[str, int]:
+    """Each player's latest transport level, from live White Star posts (newest first) about
+    their transport being destroyed or warping out."""
+    out: dict[str, int] = {}
+    for e in activity:
+        d = e.get("details") or {}
+        if d.get("ShipType") != "Transport" or not isinstance(d.get("ShipLevel"), int):
+            continue
+        for p in e.get("players") or []:
+            if p.get("role") == "Player":
+                out.setdefault(p["player_id"], d["ShipLevel"])
+    return out
 
 
 def configs() -> list[dict[str, Any]]:
@@ -173,13 +201,18 @@ def tech_for(player_name: str, discord_id: str | None, tech: list[dict[str, Any]
 
 
 def has_tech(t: dict[str, Any] | None) -> bool:
-    return bool(t) and any(int(t.get(k) or 0) > 0 for k, _ in MODULES)  # type: ignore[union-attr]
+    keys = [k for k, _ in MODULES] + ["cargobay"]
+    return bool(t) and any(int(t.get(k) or 0) > 0 for k in keys)  # type: ignore[union-attr]
 
 
 def tech_lines(
-    state: dict[str, Any], links: dict[str, str | None], tech: list[dict[str, Any]]
+    state: dict[str, Any],
+    links: dict[str, str | None],
+    tech: list[dict[str, Any]],
+    transports: dict[str, int] | None = None,
 ) -> tuple[str, list[str]]:
-    """Each member's key modules; and the Discord ids of linked members with no tech entered."""
+    """Each member's key modules and cargo; and the Discord ids of linked members with no tech
+    entered. `transports`: player id -> transport level, where seen."""
     lines, missing = [], []
     for p in state["players"]:
         uid = links.get(p["player_id"])
@@ -190,7 +223,9 @@ def tech_lines(
                 missing.append(uid)
             continue
         mods = " · ".join(f"{label} {int(t.get(k) or 0)}" for k, label in MODULES)  # type: ignore[union-attr]
-        lines.append(f"**{p['name']}**: {mods}")
+        bay = int(t.get("cargobay") or 0)  # type: ignore[union-attr]
+        cargo = cargo_text(bay, (transports or {}).get(p["player_id"]))
+        lines.append(f"**{p['name']}**: {mods}\n  ↳ {cargo}")
     return "\n".join(lines), missing
 
 

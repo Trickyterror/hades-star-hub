@@ -107,10 +107,10 @@ def test_a_whole_kronos_match(store: Any) -> None:
     assert welcome["allowed_mentions"] == {"parse": [], "roles": [ROLE]}
     lines = tech["embeds"][0]["description"].split("\n")
     assert lines[0] == (
-        "**Pilot 1**: Chain Ray 12 · Rocket Launcher 11 · Leap 12 · Genesis 15 · Enrich 15 · "
-        "Vengeance 13 · Cargo Bay 14"
+        "**Pilot 1**: Chain Ray 12 · Rocket Launcher 11 · Leap 12 · Genesis 15 · Enrich 15 · Vengeance 13"
     )
-    assert lines[1] == "**Pilot 2**: no tech entered"
+    assert lines[1] == "  ↳ Cargo Bay 14 (+26 slots; transport level not seen yet)"
+    assert lines[2] == "**Pilot 2**: no tech entered"
     assert missing["content"].startswith("<@u2> please enter your tech") and missing["allowed_mentions"][
         "users"
     ] == ["u2"]
@@ -237,3 +237,26 @@ def test_thread_name_and_number(store: Any) -> None:
     )
     assert ws_ops.thread_name(1, {**state, "opponent": "A"}) == "WS#1 Kronos vs A Dec 15"  # Arizona date
     assert datetime(2026, 12, 15, tzinfo=UTC)  # keep imports honest
+
+
+def test_cargo_slots() -> None:
+    assert ws_ops.cargo_text(14, 7) == "Cargo **86** slots (TS7 60 + Cargo Bay 14 26)"
+    assert ws_ops.cargo_text(1, 1) == "Cargo **2** slots (TS1 1 + Cargo Bay 1 1)"
+    assert ws_ops.cargo_text(0, 5) == "Cargo **6** slots (TS5 6 + Cargo Bay 0 0)"
+    assert ws_ops.cargo_text(0, None) == "no Cargo Bay"
+
+
+def test_transport_level_comes_from_live_posts(store: Any) -> None:
+    process(store, started())
+    for ts, level in (("2026-12-16T01:00:00Z", 5), ("2026-12-16T02:00:00Z", 6)):
+        pilot = {"PlayerID": P[0][0], "PlayerName": "Pilot 1"}
+        warp = live(
+            "WhiteStarShipWarpedOut", ts, IsOurShip=True, ShipType="Transport", ShipLevel=level, Player=pilot
+        )
+        process(store, warp)
+    levels = ws_ops.transport_levels(store.white_star_activity(100))
+    assert levels == {P[0][0]: 6}  # the latest seen
+    text, _ = ws_ops.tech_lines(
+        {"players": [{"player_id": P[0][0], "name": "Pilot 1"}]}, {P[0][0]: "u1"}, TECH, levels
+    )
+    assert text.endswith("Cargo **44** slots (TS6 18 + Cargo Bay 14 26)")
