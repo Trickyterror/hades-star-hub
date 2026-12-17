@@ -768,7 +768,7 @@ class MemoryStore:
         )
         if new:
             if ev.started:
-                m["started_at"] = ts
+                m["started_at"] = iso(ev.start_time) if ev.start_time else ts  # the game's StartTime
                 m["our_participants"] = [
                     {"player_id": p.player_id, "name": p.name} for p in ev.our_participants
                 ]

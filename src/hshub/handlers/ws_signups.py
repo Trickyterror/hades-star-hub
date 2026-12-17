@@ -37,16 +37,38 @@ def corp_cfg(cid: str) -> ws.CorpCfg | None:
     return next((c for c in ws.corps_config() if c.corporation_id == cid), None)
 
 
+def game_starts(store: Any, cid: str, now: datetime) -> dict[int, datetime]:
+    """When each slot's running White Star really started, from the game's start posts
+    (slot 1 = WS1/Kronos = team A, slot 2 = WS2/Gaia = team B)."""
+    out: dict[int, datetime] = {}
+    try:
+        active = store.corp_channel_active_white_stars(cid, now)
+    except Exception:
+        runtime.log.exception("game starts unavailable")
+        return out
+    for w in active:
+        n = {"A": 1, "B": 2}.get(str(w.get("team")))
+        if n is None or not w.get("start_time"):
+            continue
+        t = datetime.strptime(str(w["start_time"])[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
+        out[n] = max(out.get(n, t), t)  # the latest start, if two overlap
+    return out
+
+
 def slots_for(store: Any, cfg: ws.CorpCfg, now: datetime) -> list[dict[str, Any]]:
-    """Both slots of a corp, created on first use and moved on to the right cycle."""
+    """Both slots of a corp, created on first use, kept to the game's real start dates and moved
+    on to the right cycle."""
     out = []
+    starts = game_starts(store, cfg.corporation_id, now)
     for n in (1, 2):
         for _attempt in range(3):
             st = store.ws_slot(cfg.corporation_id, n)
             if st is None:
                 st = ws.new_slot(cfg.corporation_id, n, cfg.hidden[n - 1], now)
+                if n in starts:
+                    ws.follow_game(st, starts[n], now)
                 ws.advance(st, now)
-            elif not ws.advance(st, now):
+            elif not ((n in starts and ws.follow_game(st, starts[n], now)) | ws.advance(st, now)):
                 break  # nothing to save
             if save_slot(store, st):
                 break
