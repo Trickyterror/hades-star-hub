@@ -132,7 +132,7 @@ def new_slot(cid: str, n: int, hidden: bool, now: datetime) -> dict[str, Any]:
         "corp_id": cid,
         "slot": n,
         "cycle": 1,
-        "next_start": iso(default_start(now)),
+        "next_start": None,  # None: ready to launch any time; else an officer's plan or the earliest
         "running_cycle": None,
         "running_start": None,
         "hidden": hidden,
@@ -141,41 +141,65 @@ def new_slot(cid: str, n: int, hidden: bool, now: datetime) -> dict[str, Any]:
 
 
 def advance(state: dict[str, Any], now: datetime) -> bool:
-    """Start the next cycle when its time comes, end the running one after 5 days, and open
-    signups for the one after. Returns True if anything changed."""
+    """Only the game starts a White Star (follow_game). Here: a running one ends 5 days after
+    its start, and a launch time that has passed with nothing started goes back to "any time".
+    Returns True if anything changed."""
     changed = False
     if state.get("running_start") and now >= parse_iso(state["running_start"]) + DURATION:
         state["running_cycle"], state["running_start"] = None, None
+        state.pop("running_from_game", None)
         changed = True
-    while now >= parse_iso(state["next_start"]):
-        start = parse_iso(state["next_start"])
-        if now < start + DURATION:
-            state["running_cycle"], state["running_start"] = state["cycle"], state["next_start"]
-        state["cycle"] += 1
-        state["next_start"] = iso(default_start(start + DURATION))
+    if not state.get("running_start") and state.get("next_start") and now >= parse_iso(state["next_start"]):
+        state["next_start"] = None
         changed = True
     return changed
 
 
+def forget_unstarted(state: dict[str, Any]) -> bool:
+    """Undo a White Star the board once started on its own schedule, with no start from the
+    game: its signups go back to being the next launch's. Returns True if anything changed."""
+    if not state.get("running_start") or state.get("running_from_game"):
+        return False
+    if state.get("running_cycle") == state["cycle"] - 1:
+        state["cycle"] = state["running_cycle"]
+    state["running_cycle"], state["running_start"], state["next_start"] = None, None, None
+    return True
+
+
 def follow_game(state: dict[str, Any], started: datetime, now: datetime) -> bool:
-    """The game's start post wins over the board's plan: the running White Star started at
-    `started` and ends 5 days later, and the next launch moves to that end. A White Star that
-    started well away from the board's running one (or with none running) is the next cycle
-    launching: its signups become the running roster. Returns True if anything changed."""
+    """The game's start post starts a White Star: it started at `started` and ends 5 days
+    later, the earliest the next one can launch. A start well away from the running one's (or
+    with none running) is the next launch: its signups become the running roster.
+    Returns True if anything changed."""
     end = started + DURATION
     if now >= end:
         return False
     s = iso(started)
     if state.get("running_start") == s:
-        return False
+        if state.get("running_from_game"):
+            return False
+        state["running_from_game"] = True
+        return True
     running = state.get("running_start")
     if running and abs(parse_iso(running) - started) < timedelta(days=2):
         state["running_start"] = s  # the same White Star, at its real start
-    else:  # the next cycle launched (early, late or unplanned)
+    else:  # the next launch
         state["running_cycle"], state["running_start"] = state["cycle"], s
         state["cycle"] += 1
+    state["running_from_game"] = True
     state["next_start"] = iso(end)
     return True
+
+
+def launch_text(state: dict[str, Any], short: bool = False) -> str:
+    """When the next White Star launches: after the running one, an officer's plan, or any time."""
+    nxt = state.get("next_start")
+    if not nxt:
+        return "ready to launch any time" if short else "🚀 Ready to launch **any time**"
+    t = unix(nxt)
+    if state.get("running_start"):
+        return f"launches after <t:{t}:f>" if short else f"🗓️ Launches after <t:{t}:f>\n⏳ <t:{t}:R>"
+    return f"launches <t:{t}:f>" if short else f"🗓️ Launch <t:{t}:f>\n⏳ <t:{t}:R>"
 
 
 def earliest_start(state: dict[str, Any], now: datetime) -> datetime:
@@ -250,11 +274,10 @@ def board_payload(
     for (state, nxt, running), name in zip(slots, cfg.slots, strict=True):
         if state.get("hidden"):
             continue
-        start = unix(state["next_start"])
         fields.append(
             {
                 "name": f"⚔️ {name.upper()}",
-                "value": _fit(f"🗓️ Launch <t:{start}:f>\n⏳ <t:{start}:R>\n\n{roster_text(nxt)}"),
+                "value": _fit(f"{launch_text(state)}\n\n{roster_text(nxt)}"),
                 "inline": True,
             }
         )
