@@ -659,11 +659,13 @@ class DynamoStore:
         )
         if ev.started:
             expr = (
-                f"SET {common}, started_at = :ts, our_participants = :op, "
+                f"SET {common}, started_at = :st, our_participants = :op, "
                 "opponent_participants = :opc, GSI1SK = :g1sk"
             )
             vals.update(
                 _vals(
+                    # the game's StartTime when the post has it (since Dec 2026), else the post's time
+                    st=iso(ev.start_time) if ev.start_time else ts,
                     op=[{"player_id": p.player_id, "name": p.name} for p in ev.our_participants],
                     opc=len(ev.opponent_participants),
                 )

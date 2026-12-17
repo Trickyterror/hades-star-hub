@@ -157,6 +157,27 @@ def advance(state: dict[str, Any], now: datetime) -> bool:
     return changed
 
 
+def follow_game(state: dict[str, Any], started: datetime, now: datetime) -> bool:
+    """The game's start post wins over the board's plan: the running White Star started at
+    `started` and ends 5 days later, and the next launch moves to that end. A White Star that
+    started well away from the board's running one (or with none running) is the next cycle
+    launching: its signups become the running roster. Returns True if anything changed."""
+    end = started + DURATION
+    if now >= end:
+        return False
+    s = iso(started)
+    if state.get("running_start") == s:
+        return False
+    running = state.get("running_start")
+    if running and abs(parse_iso(running) - started) < timedelta(days=2):
+        state["running_start"] = s  # the same White Star, at its real start
+    else:  # the next cycle launched (early, late or unplanned)
+        state["running_cycle"], state["running_start"] = state["cycle"], s
+        state["cycle"] += 1
+    state["next_start"] = iso(end)
+    return True
+
+
 def earliest_start(state: dict[str, Any], now: datetime) -> datetime:
     """A new start can't come before the running White Star finishes (or before now)."""
     floor = now - timedelta(minutes=1)
