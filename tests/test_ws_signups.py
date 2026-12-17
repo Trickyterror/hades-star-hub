@@ -196,29 +196,44 @@ def test_officer_moves_and_edits_members(store: Any) -> None:
     assert "Removed" in content(act(store, f"ws:mv:{TITANS}:{member}", "1", OFFICER_ROLE, values=["rm"]))
 
 
-def test_officer_changes_start_date(store: Any, _env: dict[str, Any]) -> None:
+def test_officer_picks_the_start_from_menus(store: Any, _env: dict[str, Any]) -> None:
+    _env["now"] = datetime(2026, 12, 16, 19, 5, tzinfo=UTC)  # Wed 12:05 Arizona
     modal = act(store, f"ws:sd:{TITANS}:1", "1", OFFICER_ROLE)
     assert modal["type"] == h.MODAL
-    assert modal["data"]["components"][0]["components"][0]["value"] == "2026-12-15 08:00"
+    day, hour, minute = (c["component"] for c in modal["data"]["components"])
+    assert [o["value"] for o in day["options"]] == [f"2026-12-{d}" for d in range(16, 23)]  # 7 days
+    assert day["options"][0]["label"] == "Wed Dec 16" and day["options"][0]["default"]
+    assert (
+        len(hour["options"]) == 24
+        and hour["options"][12]["label"] == "12 PM"
+        and hour["options"][12]["default"]
+    )
+    assert [o["label"] for o in minute["options"]] == [":00", ":15", ":30", ":45"] and minute["options"][1][
+        "default"
+    ]
 
-    def submit(text: str) -> str:
+    def submit(d: str, hh: str, mm: str) -> str:
+        def sel(cid: str, v: str) -> dict[str, Any]:
+            return {"type": 18, "component": {"type": 3, "custom_id": cid, "values": [v]}}
+
         return content(
             act(
                 store,
                 f"ws:sm:{TITANS}:1",
                 "1",
                 OFFICER_ROLE,
-                components=[{"components": [{"custom_id": "start", "value": text}]}],
+                components=[sel("day", d), sel("hour", hh), sel("minute", mm)],
             )
         )
 
-    assert "now starts" in submit("2026-12-16 19:30")
+    assert "now starts" in submit("2026-12-16", "19", "30")
     assert h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[0]["next_start"] == "2026-12-17T02:30:00Z"  # type: ignore[arg-type]
-    assert "Use the form" in submit("next tuesday")
     _game_start(store, 0, "2026-12-17T02:30:00Z")  # the game started it: runs until the 22nd
     _env["now"] = datetime(2026, 12, 17, 3, 0, tzinfo=UTC)
-    assert "can't start before" in submit("2026-12-20 08:00")
-    assert "now starts" in submit("2026-12-21 20:00")  # after it finishes (21st 19:30 Arizona)
+    assert "can't start before" in submit("2026-12-20", "08", "00")
+    assert "now starts" in submit("2026-12-21", "20", "00")  # after it finishes (21st 19:30 Arizona)
+    day = act(store, f"ws:sd:{TITANS}:1", "1", OFFICER_ROLE)["data"]["components"][0]["component"]
+    assert day["options"][0]["value"] == "2026-12-21"  # days start when the running one ends
 
 
 def test_hiding(store: Any) -> None:
