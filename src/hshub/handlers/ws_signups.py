@@ -68,7 +68,10 @@ def slots_for(store: Any, cfg: ws.CorpCfg, now: datetime) -> list[dict[str, Any]
                 if n in starts:
                     ws.follow_game(st, starts[n], now)
                 ws.advance(st, now)
-            elif not ((n in starts and ws.follow_game(st, starts[n], now)) | ws.advance(st, now)):
+            elif not (
+                (ws.follow_game(st, starts[n], now) if n in starts else ws.forget_unstarted(st))
+                | ws.advance(st, now)
+            ):
                 break  # nothing to save
             if save_slot(store, st):
                 break
@@ -178,10 +181,9 @@ def _slot_line(cfg: ws.CorpCfg, st: dict[str, Any], rows: list[dict[str, Any]]) 
     name = cfg.slots[st["slot"] - 1]
     roster = sum(1 for r in rows if r["place"] == "roster")
     bench = sum(1 for r in rows if r["place"] == "bench")
-    start = ws.unix(st["next_start"])
     hidden = " · **hidden**" if st.get("hidden") else ""
     return (
-        f"**{name}**: next starts <t:{start}:F> · roster {roster}/{ws.ROSTER_SIZE}"
+        f"**{name}**: next {ws.launch_text(st, short=True)} · roster {roster}/{ws.ROSTER_SIZE}"
         f" · bench {bench}/{ws.BENCH_SIZE}{hidden}"
     )
 
@@ -219,7 +221,12 @@ def member_panel(store: Any, cfg: ws.CorpCfg, uid: str, *, update: bool, notice:
         )
     choices = [
         (
-            f"⚔️ {cfg.slots[st['slot'] - 1]}: launches {ws.format_local(st['next_start'])} ({ws.tz_label()})",
+            f"⚔️ {cfg.slots[st['slot'] - 1]}: "
+            + (
+                f"launches {ws.format_local(st['next_start'])} ({ws.tz_label()})"
+                if st.get("next_start")
+                else "ready to launch any time"
+            ),
             str(st["slot"]),
         )
         for st in visible
@@ -304,7 +311,7 @@ def choose_slot(store: Any, cfg: ws.CorpCfg, uid: str, name: str, want: str) -> 
             visible,
             key=lambda st: (
                 ws.place_for(store.ws_signups(cid, st["slot"], st["cycle"]), "roster") is None,
-                st["next_start"],
+                st.get("next_start") or "",
             ),
         )
         target = by_room[0] if by_room else None
@@ -509,7 +516,9 @@ def start_modal(cfg: ws.CorpCfg, st: dict[str, Any]) -> dict[str, Any]:
                             "custom_id": "start",
                             "style": 1,
                             "label": f"Start, YYYY-MM-DD HH:MM ({ws.tz_label()})"[:45],
-                            "value": ws.format_local(st["next_start"]),
+                            "value": ws.format_local(
+                                st.get("next_start") or ws.iso(ws.default_start(now_utc()))
+                            ),
                             "min_length": 16,
                             "max_length": 16,
                             "required": True,

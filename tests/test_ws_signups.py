@@ -91,21 +91,27 @@ def test_default_start_is_tuesday_morning_arizona() -> None:
     assert ws.iso(ws.default_start(tue + timedelta(minutes=1))) == "2026-12-22T15:00:00Z"
 
 
-def test_a_white_star_starts_runs_5_days_and_opens_the_next(store: Any, _env: dict[str, Any]) -> None:
+def test_only_the_game_starts_a_white_star(store: Any, _env: dict[str, Any]) -> None:
     for i in range(3):
         act(store, f"ws:pw:{TITANS}", f"50000000000000000{i}", values=["1"])
-    _env["now"] = datetime(2026, 12, 15, 15, 1, tzinfo=UTC)  # just after Tuesday's start
+    _env["now"] = datetime(2026, 12, 15, 15, 1, tzinfo=UTC)  # Tuesday morning: no start post yet
+    kronos = h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[0]  # type: ignore[arg-type]
+    assert kronos.get("running_cycle") is None and kronos["cycle"] == 1  # not in progress
+    board = json.dumps(h.board_for(store, h.corp_cfg(TITANS), h.now_utc()))  # type: ignore[arg-type]
+    assert "Ready to launch **any time**" in board and "IN PROGRESS" not in board
+    _game_start(store, 0, "2026-12-15T16:00:00Z")
+    _env["now"] = datetime(2026, 12, 15, 16, 5, tzinfo=UTC)
     kronos = h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[0]  # type: ignore[arg-type]
     assert (kronos["running_cycle"], kronos["cycle"]) == (1, 2)
-    assert kronos["next_start"] == "2026-12-22T15:00:00Z"  # first Tuesday after it finishes (Sun 20th)
     assert signups(store) == []  # a fresh list for the next one
     assert len(store.ws_signups(TITANS, 1, 1)) == 3  # the running roster is kept
     board = h.board_for(store, h.corp_cfg(TITANS), h.now_utc())  # type: ignore[arg-type]
     names = [f["name"] for f in board["embeds"][0]["fields"]]  # type: ignore[index]
     assert "🌌 KRONOS · IN PROGRESS" in names
-    _env["now"] = datetime(2026, 12, 20, 15, 1, tzinfo=UTC)  # 5 days later
+    assert "Launches after" in json.dumps(board)
+    _env["now"] = datetime(2026, 12, 20, 16, 1, tzinfo=UTC)  # 5 days later
     kronos = h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[0]  # type: ignore[arg-type]
-    assert kronos["running_cycle"] is None
+    assert kronos.get("running_cycle") is None and kronos.get("next_start") is None  # any time
 
 
 # ------------------------------------------------------------------ members
@@ -209,7 +215,8 @@ def test_officer_changes_start_date(store: Any, _env: dict[str, Any]) -> None:
     assert "now starts" in submit("2026-12-16 19:30")
     assert h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[0]["next_start"] == "2026-12-17T02:30:00Z"  # type: ignore[arg-type]
     assert "Use the form" in submit("next tuesday")
-    _env["now"] = datetime(2026, 12, 17, 3, 0, tzinfo=UTC)  # it has started: runs until the 22nd
+    _game_start(store, 0, "2026-12-17T02:30:00Z")  # the game started it: runs until the 22nd
+    _env["now"] = datetime(2026, 12, 17, 3, 0, tzinfo=UTC)
     assert "can't start before" in submit("2026-12-20 08:00")
     assert "now starts" in submit("2026-12-21 20:00")  # after it finishes (21st 19:30 Arizona)
 
@@ -438,15 +445,15 @@ def test_game_start_post_sets_the_end_and_next_launch(store: Any, _env: dict[str
     assert (kronos["running_cycle"], kronos["running_start"]) == (1, "2026-12-14T20:00:00Z")
 
 
-def test_game_start_corrects_a_planned_launch(store: Any, _env: dict[str, Any]) -> None:
-    _env["now"] = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
-    h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())  # type: ignore[arg-type]
-    _env["now"] = datetime(2026, 12, 15, 16, 0, tzinfo=UTC)  # the planned Tuesday launch happened
-    kronos = h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[0]  # type: ignore[arg-type]
-    assert (kronos["running_cycle"], kronos["running_start"]) == (1, "2026-12-15T15:00:00Z")
-    _game_start(store, 0, "2026-12-15T17:30:00Z")  # the game says it really started later
-    _env["now"] = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
-    kronos = h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[0]  # type: ignore[arg-type]
-    assert (kronos["running_cycle"], kronos["cycle"]) == (1, 2)  # same White Star, same roster
-    assert kronos["running_start"] == "2026-12-15T17:30:00Z"
-    assert kronos["next_start"] == "2026-12-20T17:30:00Z"
+def test_a_white_star_the_board_started_without_the_game_is_undone(store: Any, _env: dict[str, Any]) -> None:
+    act(store, f"ws:pw:{TITANS}", "500000000000000001", values=["2"])  # signed up for Gaia
+    _env["now"] = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    gaia = h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[1]  # type: ignore[arg-type]
+    # What the old schedule left behind: Gaia "started" Tuesday with no start from the game.
+    gaia.update(
+        running_cycle=1, running_start="2026-12-15T15:00:00Z", cycle=2, next_start="2026-12-22T15:00:00Z"
+    )
+    assert h.save_slot(store, gaia)
+    gaia = h.slots_for(store, h.corp_cfg(TITANS), h.now_utc())[1]  # type: ignore[arg-type]
+    assert gaia["cycle"] == 1 and gaia.get("running_start") is None and gaia.get("next_start") is None
+    assert len(store.ws_signups(TITANS, 2, 1)) == 1  # the signup is for the next launch again
