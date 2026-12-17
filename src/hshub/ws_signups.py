@@ -123,6 +123,27 @@ def parse_local(text: str) -> datetime | None:
     return local - utc_offset()
 
 
+PICK_DAYS = 7  # the start-date form offers this many days
+
+
+def start_choices(state: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """The start-date form's choices, in corp time: 7 days from the first day a launch is
+    possible (today, or the day the running White Star ends), every hour, and :00/:15/:30/:45.
+    Pre-selected: the current planned start, else the earliest possible one."""
+    first = earliest_start(state, now) + utc_offset()
+    current = parse_iso(state["next_start"]) + utc_offset() if state.get("next_start") else None
+    if current is None or current < first:
+        current = first + timedelta(minutes=-first.minute % 15)  # next quarter hour
+    days = [(first + timedelta(days=i)).date() for i in range(PICK_DAYS)]
+    return {
+        "days": [(d.isoformat(), d.strftime("%a %b %-d"), d == current.date()) for d in days],
+        "hours": [
+            (f"{h:02d}", f"{(h % 12) or 12} {'AM' if h < 12 else 'PM'}", h == current.hour) for h in range(24)
+        ],
+        "minutes": [(f"{m:02d}", f":{m:02d}", m == current.minute // 15 * 15) for m in (0, 15, 30, 45)],
+    }
+
+
 def format_local(s: str) -> str:
     return (parse_iso(s) + utc_offset()).strftime("%Y-%m-%d %H:%M")
 

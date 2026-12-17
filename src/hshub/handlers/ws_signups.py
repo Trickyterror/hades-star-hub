@@ -500,34 +500,49 @@ def officer_move(store: Any, cfg: ws.CorpCfg, uid: str, name: str, where: str) -
     return f"Moved to {cfg.slots[n - 1]} {place}."
 
 
+LABEL = 18  # a labelled field in a modal (holds a select menu)
+
+
 def start_modal(cfg: ws.CorpCfg, st: dict[str, Any]) -> dict[str, Any]:
+    """Pick the next start from menus (Discord has no calendar): day, hour, minutes."""
     name = cfg.slots[st["slot"] - 1]
+    pick = ws.start_choices(st, now_utc())
+
+    def field(label: str, cid: str, options: list[tuple[str, str, bool]]) -> dict[str, Any]:
+        return {
+            "type": LABEL,
+            "label": label[:45],
+            "component": {
+                "type": ws.STRING_SELECT,
+                "custom_id": cid,
+                "required": True,
+                "options": [{"label": text, "value": v, "default": on} for v, text, on in options],
+            },
+        }
+
     return {
         "type": MODAL,
         "data": {
             "custom_id": f"ws:sm:{cfg.corporation_id}:{st['slot']}",
-            "title": f"{name}: next start"[:45],
+            "title": f"{name}: next launch"[:45],
             "components": [
-                {
-                    "type": discord.ACTION_ROW,
-                    "components": [
-                        {
-                            "type": TEXT_INPUT,
-                            "custom_id": "start",
-                            "style": 1,
-                            "label": f"Start, YYYY-MM-DD HH:MM ({ws.tz_label()})"[:45],
-                            "value": ws.format_local(
-                                st.get("next_start") or ws.iso(ws.default_start(now_utc()))
-                            ),
-                            "min_length": 16,
-                            "max_length": 16,
-                            "required": True,
-                        }
-                    ],
-                }
+                field("Day", "day", pick["days"]),
+                field(f"Hour ({ws.tz_label()})", "hour", pick["hours"]),
+                field("Minutes", "minute", pick["minutes"]),
             ],
         },
     }
+
+
+def modal_values(data: dict[str, Any]) -> dict[str, str]:
+    """custom_id -> value from a submitted modal: menus in labels, or typed text in rows."""
+    out: dict[str, str] = {}
+    for top in data.get("components") or []:
+        for c in [top.get("component")] if top.get("component") else top.get("components") or []:
+            if isinstance(c, dict) and c.get("custom_id"):
+                vals = c.get("values")
+                out[str(c["custom_id"])] = str(vals[0]) if vals else str(c.get("value", ""))
+    return out
 
 
 def set_start(store: Any, cfg: ws.CorpCfg, n: int, text: str) -> str:
@@ -654,8 +669,9 @@ def handle(store: Any, interaction: dict[str, Any]) -> dict[str, Any]:
     if action == "sd" and len(parts) == 4 and parts[3] in ("1", "2"):
         return start_modal(cfg, slots_for(store, cfg, now_utc())[int(parts[3]) - 1])
     if action == "sm" and len(parts) == 4 and parts[3] in ("1", "2"):
-        rows = (data.get("components") or [{}])[0].get("components") or [{}]
-        msg = set_start(store, cfg, int(parts[3]), str(rows[0].get("value", "")))
+        got = modal_values(data)
+        text = got.get("start") or f"{got.get('day', '')} {got.get('hour', '')}:{got.get('minute', '')}"
+        msg = set_start(store, cfg, int(parts[3]), text)
         trigger_refresh()
         return corp_panel(store, cfg, update=True, notice=msg)
     if action == "hd" and len(parts) == 4 and parts[3] in ("1", "2"):
