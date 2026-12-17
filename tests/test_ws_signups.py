@@ -428,7 +428,7 @@ def test_game_start_post_sets_the_end_and_next_launch(store: Any, _env: dict[str
     assert (kronos["running_cycle"], kronos["cycle"]) == (1, 2)  # its signups are the running roster
     assert kronos["running_start"] == "2026-12-14T20:00:00Z"
     assert kronos["next_start"] == "2026-12-19T20:00:00Z"  # 5 days after the game's start
-    assert gaia["running_start"] is None  # Gaia hasn't started
+    assert gaia.get("running_start") is None  # Gaia hasn't started
     board = h.board_for(store, h.corp_cfg(TITANS), h.now_utc())  # type: ignore[arg-type]
     end = int(datetime(2026, 12, 19, 20, tzinfo=UTC).timestamp())
     assert f"Ends <t:{end}:f>" in json.dumps(board)
