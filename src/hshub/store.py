@@ -660,7 +660,8 @@ class MemoryStore:
         if run.ended_at and not run.counted:
             run.counted = True
             for p in run.contributors:
-                self._bump(p["player_id"], "ALL", runs=1)
+                crew = "solo_runs" if len(run.contributors) == 1 else "shared_runs"
+                self._bump(p["player_id"], "ALL", runs=1, **{crew: 1})
                 if run.points is not None:
                     self._bump(p["player_id"], label, runs=1, pts_sum=run.points, pts_n=1, pts_max=run.points)
                 else:
@@ -1059,6 +1060,8 @@ class MemoryStore:
                         **self._clean(p),
                         "total_runs": int(total.get("runs", 0)),
                         "last_run_at": self.last_run.get(p["player_id"]),
+                        "solo_runs": int(total.get("solo_runs", 0)),
+                        "shared_runs": int(total.get("shared_runs", 0)),
                     }
                 )
         return sorted(out, key=lambda p: (-p["total_runs"], name_key(p["name"])))

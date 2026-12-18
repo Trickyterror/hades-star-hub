@@ -603,18 +603,11 @@ def members(store: Any) -> dict[str, Any]:
                 "corporation_name": names.get(cid),
                 "red_stars": m.get("total_runs", 0),
                 "last_red_star": m.get("last_run_at"),
+                "solo_red_stars": m.get("solo_runs", 0),
+                "shared_red_stars": m.get("shared_runs", 0),
                 "member": True,
                 "rse": {},
             }
-    for cid in ids:  # Red Stars run alone vs with others (finished runs with a known crew)
-        for run in store.corp_runs(cid, 20000):
-            crew = [p.get("player_id") for p in run.get("players") or [] if p.get("player_id")]
-            if run["status"] != "ended" or not crew:
-                continue
-            for pid in crew:
-                if pid in players:
-                    key = "solo_red_stars" if len(crew) == 1 else "shared_red_stars"
-                    players[pid][key] = players[pid].get(key, 0) + 1
     events = sorted(_merged_events(store, names), reverse=True)
     covers: dict[str, int] = {}  # event -> first season its imported player rows cover
     for ev in events:
