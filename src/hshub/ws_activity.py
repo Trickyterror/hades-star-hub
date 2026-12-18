@@ -39,6 +39,7 @@ class WhiteStarActivity:
     opponent_score: int | None
     digest: str  # tells apart posts with the same time and type (deliveries sent together)
     details: dict[str, Any] = field(default_factory=dict)
+    modules: tuple[dict[str, Any], ...] = ()  # the destroyed ship's modules (since Dec 2026)
 
     @property
     def sort_key(self) -> str:
@@ -55,7 +56,34 @@ class WhiteStarActivity:
             **({"our_score": self.our_score} if self.our_score is not None else {}),
             **({"opponent_score": self.opponent_score} if self.opponent_score is not None else {}),
             "details": self.details,
+            **({"modules": list(self.modules)} if self.modules else {}),
         }
+
+
+_MODULE = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
+
+
+def modules_of(v: Any) -> tuple[dict[str, Any], ...]:
+    """Modules: [{Name, Level, QuantumType, QuantumLevel}] as [{name, level, quantum, quantum_level}];
+    bad entries are skipped."""
+    out = []
+    for m in v[:20] if isinstance(v, list) else []:
+        if not isinstance(m, dict) or not isinstance(m.get("Name"), str) or not _MODULE.match(m["Name"]):
+            continue
+        level, ql, qt = m.get("Level"), m.get("QuantumLevel"), m.get("QuantumType")
+        if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= 100:
+            continue
+        good_q = (
+            isinstance(qt, str) and _MODULE.match(qt) and isinstance(ql, int) and not isinstance(ql, bool)
+        )
+        out.append(
+            {
+                "name": m["Name"],
+                "level": level,
+                **({"quantum": qt, "quantum_level": ql} if good_q and 0 < ql <= 100 else {}),  # type: ignore[operator]
+            }
+        )
+    return tuple(out)
 
 
 def _score(v: Any) -> int | None:
@@ -82,6 +110,37 @@ def parse_ws_activity(raw: Any) -> WhiteStarActivity:
         opponent_score=_score(raw.get("OpponentScore")),
         digest=hashlib.sha256(canonical.encode()).hexdigest()[:12],
         details=details_of(
-            {k: v for k, v in raw.items() if k not in ("WhiteStarID", "OurScore", "OpponentScore")}
+            {k: v for k, v in raw.items() if k not in ("WhiteStarID", "OurScore", "OpponentScore", "Modules")}
         ),
+        modules=modules_of(raw.get("Modules")),
     )
+
+
+def module_usage(activity: list[dict[str, Any]], player_id: str) -> dict[str, Any]:
+    """A player's White Star modules, from their destroyed ships' posts: per ship and module, how
+    often it was fitted and its level (and quantum) the last time it was seen. Most used first."""
+    seen: dict[tuple[str, str], dict[str, Any]] = {}
+    ships = 0
+    first = None
+    for e in activity:
+        if e.get("event_type") != "WhiteStarShipDestroyed" or not e.get("modules"):
+            continue
+        if not any(p["role"] == "Player" and p["player_id"] == player_id for p in e.get("players", [])):
+            continue
+        ships += 1
+        first = min(first or e["at"], e["at"])
+        ship = str((e.get("details") or {}).get("ShipType") or "Ship")
+        for m in e["modules"]:
+            row = seen.setdefault(
+                (ship, m["name"]), {"ship": ship, "module": m["name"], "times": 0, "at": ""}
+            )
+            row["times"] += 1
+            if e["at"] >= row["at"]:  # the latest sighting's level
+                row.update(
+                    at=e["at"],
+                    level=m["level"],
+                    quantum=m.get("quantum"),
+                    quantum_level=m.get("quantum_level"),
+                )
+    rows = sorted(seen.values(), key=lambda r: (-r["times"], r["ship"], -r["level"], r["module"]))
+    return {"ships_seen": ships, "since": first, "modules": rows}
