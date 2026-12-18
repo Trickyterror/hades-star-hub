@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .models import Corporation, PayloadError, Player, _corp, _int, _player_name, _players, iso, parse_ts
@@ -221,3 +221,102 @@ def parse_quantum_star(raw: Any) -> QuantumStarEvent:
 def updates_state(ev: QuantumStarEvent) -> bool:
     """Whether this post carries the corp's full Quantum Star status."""
     return ev.event_type == SCHEDULE or (ev.next_flareup_start is not None and ev.gate_members is not None)
+
+
+FLAREUP_MERGE = timedelta(minutes=45)  # ends within this of each other are the same flare-up
+FLAREUP_SETTLE = timedelta(minutes=30)  # posts this long after an end still belong to it
+ROUND_MAX = timedelta(days=30)
+
+
+def _at(s: str) -> datetime:
+    return datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
+
+
+def flareup_id(end: datetime) -> str:
+    return end.strftime("%Y%m%d%H%M")
+
+
+def flareups(events: list[dict[str, Any]], corp_id: str, now: datetime) -> list[dict[str, Any]]:
+    """The corp's flare-ups, newest first, each with what its posts say: when it started and
+    ended, who rushed it in the round before, artifacts picked up or boosted during it, and (once
+    it ended) the hydrogen each member had left and the bases not destroyed.
+
+    A flare-up is known from a schedule post made while it ran (its CurrentFlareupEnd) or from
+    its FlareupEnded post; its start is the NextFlareupStart the schedule announced for it."""
+    mine = sorted((e for e in events if e["corporation_id"] == corp_id), key=lambda e: e["at"])
+    ends: list[dict[str, Any]] = []
+    for e in mine:
+        end = None
+        if e["event_type"] == ENDED:
+            raw = (e.get("details") or {}).get("FlareupEnd")
+            end = _at(raw) if isinstance(raw, str) else _at(e["at"])
+        elif e.get("in_flareup") and e.get("current_flareup_end"):
+            end = _at(e["current_flareup_end"])
+        if end is None:
+            continue
+        f = next((x for x in ends if abs(x["end"] - end) <= FLAREUP_MERGE), None)
+        if f is None:
+            f = {"end": end, "ended_post": None, "seen_running": e["at"]}
+            ends.append(f)
+        if e["event_type"] == ENDED:
+            f["ended_post"], f["end"] = e, end
+    ends.sort(key=lambda f: f["end"])
+    out = []
+    prev_end: datetime | None = None
+    for f in ends:
+        end = f["end"]
+        # its start: the NextFlareupStart in the latest post before it (rushes move it earlier)
+        announced = [
+            _at(e["next_flareup_start"])
+            for e in mine
+            if e.get("next_flareup_start")
+            and _at(e["at"]) < end
+            and (prev_end is None or _at(e["at"]) >= prev_end)
+            and timedelta(0) < end - _at(e["next_flareup_start"]) <= timedelta(days=3)
+        ]
+        start = announced[-1] if announced else None
+        round_from = prev_end or end - ROUND_MAX
+        rushes: dict[str, dict[str, Any]] = {}
+        during: list[dict[str, Any]] = []
+        for e in mine:
+            t = _at(e["at"])
+            if e["event_type"] == "QuantumStarFlareupRushed" and round_from <= t <= (start or end):
+                who = next((p for p in e.get("players") or [] if p.get("role") == "Player"), None)
+                key = who["player_id"] if who else "?"
+                r = rushes.setdefault(
+                    key,
+                    {
+                        "player_id": who and who["player_id"],
+                        "name": who["name"] if who else "Someone",
+                        "hours": 0,
+                        "crystals": 0,
+                    },
+                )
+                d = e.get("details") or {}
+                r["hours"] += int(d.get("Hours") or 0)
+                r["crystals"] += int(d.get("CrystalsSpent") or 0)
+            elif (
+                e["event_type"] not in ("QuantumStarFlareupRushed", "QuantumStarFlareupSchedule", ENDED)
+                and (start or end - timedelta(days=1)) <= t <= end + FLAREUP_SETTLE
+            ):
+                during.append(e)
+        post = f["ended_post"]
+        details = (post or {}).get("details") or {}
+        out.append(
+            {
+                "id": flareup_id(end),
+                "corporation_id": corp_id,
+                "start": iso(start) if start else None,
+                "end": iso(end),
+                "status": "ended" if post or now >= end + FLAREUP_SETTLE else "running",
+                "rushes": sorted(rushes.values(), key=lambda r: (-r["hours"], r["name"])),
+                "rushed_hours": sum(r["hours"] for r in rushes.values()),
+                "during": sorted(during, key=lambda e: e["at"]),
+                "hydrogen": (post or {}).get("hydrogen") or [],
+                "bases_left": details.get("BasesNotDestroyed") or [],
+                "next_flareup_start": (post or {}).get("next_flareup_start"),
+                "ended_post": bool(post),
+            }
+        )
+        prev_end = end
+    return list(reversed(out))

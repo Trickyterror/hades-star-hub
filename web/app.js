@@ -451,6 +451,8 @@ async function viewCorp(id) {
     data.quantum_star
       ? [h("h2", {}, "Quantum Star"),
          data.quantum_star.status ? h("ul", { class: "corp-tiles" }, qsCard(data.quantum_star.status)) : null,
+         h("h3", { class: "sub" }, "Flare-ups"),
+         flareupTable(id, data.quantum_star.flareups),
          h("h3", { class: "sub" }, "Recent activity"),
          qsActivity(data.quantum_star.events, false)]
       : null,
@@ -921,6 +923,48 @@ function qsCard(c) {
     h("div", { class: "muted small" }, `Updated ${fmtDate(c.updated)}`));
 }
 
+function flareupTable(cid, list) {
+  if (!list || !list.length) return h("p", { class: "muted small" }, "No flare-ups recorded yet. They appear once the game posts one running or ending.");
+  return table(["Flare-up", "Status", "Rushed before it", "Hydrogen left", "Artifact posts"],
+    list.map((f) => [
+      h("a", { href: `#/flareup/${cid}/${f.id}` }, fmtDate(f.end)),
+      f.status === "running" ? h("span", { class: "badge flare" }, "On now") : h("span", { class: "badge" }, "Ended"),
+      f.rushed_hours ? `${f.rushed_hours}h` : "–",
+      f.hydrogen.length ? fmtNum(f.hydrogen.reduce((t, r) => t + r.hydrogen, 0)) : "–",
+      fmtNum(f.artifacts)]), "");
+}
+
+async function viewFlareup(cid, fid) {
+  const data = await api(`/api/quantumstars/${cid}/flareups/${fid}`);
+  if (!data) return [h("h1", {}, "Flare-up not found")];
+  const f = data.flareup;
+  const totalH = f.hydrogen.reduce((t, r) => t + r.hydrogen, 0);
+  return [
+    h("p", { class: "muted" }, corpLink(cid, data.corporation_name || "Corporation"), " › Quantum Star"),
+    h("h1", {}, `Flare-up ${f.status === "running" ? "on now" : "ended"} ${fmtDay(f.end)}`),
+    h("p", {},
+      f.start ? `Started ${fmtDate(f.start)} · ` : "",
+      f.status === "running" ? ["ends ", countdown(f.end, "ended"), ` (${fmtDate(f.end)})`] : `ended ${fmtDate(f.end)}`,
+      f.next_flareup_start ? ` · next flare-up ${fmtDate(f.next_flareup_start)}` : ""),
+    h("div", { class: "stats" },
+      h("div", {}, h("span", { class: "big" }, f.rushed_hours ? `${f.rushed_hours}h` : "–"), h("span", {}, "Rushed before it")),
+      h("div", {}, h("span", { class: "big" }, f.hydrogen.length ? fmtNum(totalH) : "–"), h("span", {}, "Hydrogen left")),
+      h("div", {}, h("span", { class: "big" }, fmtNum(f.during.length)), h("span", {}, "Artifact and base posts")),
+      f.ended_post ? h("div", {}, h("span", { class: "big" }, fmtNum(f.bases_left.length)), h("span", {}, "Bases not destroyed")) : null),
+    h("h2", {}, "Who rushed it"),
+    f.rushes.length
+      ? table(["Member", "Hours", "Crystals"], f.rushes.map((r) => [r.player_id ? playerLink(r.player_id, r.name) : r.name, `${r.hours}h`, r.crystals ? fmtNum(r.crystals) : "–"]), "")
+      : h("p", { class: "muted" }, "No rushes were posted in the round before this flare-up."),
+    h("h2", {}, "Hydrogen left at the end"),
+    f.hydrogen.length
+      ? table(["Member", "Hydrogen"], f.hydrogen.map((r) => [playerLink(r.player_id, r.name), fmtNum(r.hydrogen)]), "")
+      : h("p", { class: "muted" }, f.status === "running" ? "Shown when the flare-up ends." : "The game didn't post hydrogen for this flare-up."),
+    f.bases_left.length ? [h("h2", {}, "Bases not destroyed"), h("p", {}, f.bases_left.join(", "))] : null,
+    h("h2", {}, "During the flare-up"),
+    qsActivity(f.during, false),
+  ];
+}
+
 function qsActivity(events, withCorp) {
   return table(withCorp ? ["When", "Corporation", "Event", "Details"] : ["When", "Event", "Details"],
     events.map((e) => [
@@ -939,6 +983,7 @@ async function viewQuantumStars() {
     corps.length
       ? h("ul", { class: "corp-tiles" }, corps.map(qsCard))
       : h("p", { class: "muted" }, "No Quantum Star posts yet. They'll appear here as the game posts them in the webhook channel."),
+    corps.length ? [h("h2", {}, "Flare-ups"), corps.map((c) => [h("h3", { class: "sub" }, corpLink(c.corporation_id, c.name)), flareupTable(c.corporation_id, c.flareups)])] : null,
     h("h2", {}, "Recent activity"),
     qsActivity(data ? data.events : [], true),
   ];
@@ -958,6 +1003,15 @@ async function viewRedStars() {
         ? [" Next event expected ", h("b", {}, utcDay(data.next_event_expected, { weekday: "short", month: "short", day: "numeric", year: "numeric" })),
            data.next_season_expected ? ` (season ${data.next_season_expected})` : "", "."]
         : null),
+    h("h2", {}, "In a Red Star now"),
+    (data && data.in_progress || []).length
+      ? table(["Corporation", "Star", "Pilots", "Started"],
+          data.in_progress.map((r) => [
+            corpLink(r.corporation_id, r.corporation_name || "–"),
+            h("span", { class: r.dark ? "badge dark" : "badge" }, r.label),
+            h("span", {}, (r.players || []).map((p, i) => [i ? ", " : "", p.player_id ? playerLink(p.player_id, p.name) : p.name])),
+            h("span", { title: fmtDate(r.started_at) }, fmtRelative(r.started_at))]), "")
+      : h("p", { class: "muted" }, "Nobody from our corps is in a Red Star right now."),
     h("h2", {}, "Our corporations"),
     corps.length
       ? h("ul", { class: "cards corp-cards" }, corps.map(redStarCard))
@@ -1081,6 +1135,10 @@ async function viewMembers(seasonSel, corpSel) {
         { label: "W–L–D", cell: (r) => h("span", { title: r.p.white_stars ? `${winPct(r.p.white_stars)} won` : "" }, wldText(r.p.white_stars)),
           sort: (r) => (r.ws ? r.p.white_stars.win / r.ws : null), desc: true },
         { label: "Red Stars", cell: (r) => fmtNum(r.p.red_stars), sort: (r) => r.p.red_stars, desc: true },
+        { label: "Solo", cell: (r) => {
+            const solo = r.p.solo_red_stars || 0, all = solo + (r.p.shared_red_stars || 0);
+            return all ? h("span", { title: `${solo} of ${all} Red Stars with a known crew run alone (${Math.round((100 * solo) / all)}%)` }, fmtNum(solo)) : "–";
+          }, sort: (r) => r.p.solo_red_stars || null, desc: true },
         { label: "Last Red Star", cell: (r) => (r.p.last_red_star ? h("span", { title: fmtDate(r.p.last_red_star) }, fmtDay(r.p.last_red_star)) : "–"),
           sort: (r) => r.p.last_red_star, desc: true },
         { label: "RSE points (all seasons)", cell: (r) => h("b", {}, fmtNum(r.total)), sort: (r) => r.total, desc: true },
@@ -1122,6 +1180,7 @@ async function render() {
     let nodes;
     if (parts[0] === "corp" && HEX64.test(parts[1] || "")) nodes = await viewCorp(parts[1]);
     else if (parts[0] === "player" && HEX64.test(parts[1] || "")) nodes = await viewPlayer(parts[1]);
+    else if (parts[0] === "flareup" && HEX64.test(parts[1] || "") && /^\d{12}$/.test(parts[2] || "")) nodes = await viewFlareup(parts[1], parts[2]);
     else if (parts[0] === "whitestar" && HEX64.test(parts[1] || "") && HEX64.test(parts[2] || "")) nodes = await viewMatch(parts[1], parts[2]);
     else if (parts[0] === "whitestars") nodes = await viewWhiteStars();
     else if (parts[0] === "redstars" && /^\d{4}-\d{2}-\d{2}$/.test(parts[1] || "")) nodes = await viewRedStarEvent(parts[1]);

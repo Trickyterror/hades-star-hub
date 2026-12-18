@@ -235,3 +235,39 @@ def test_artifact_boost_keeps_the_yield_bonus() -> None:
         }
     )
     assert ev.details["YieldBonusBefore"] == 25 and ev.details["YieldBonusAfter"] == 50
+
+
+def test_flareups_from_posts() -> None:
+    from datetime import UTC, datetime
+
+    corp = {"CorporationID": "c" * 64, "CorporationName": "Sample Corp A"}
+    a, b = {"PlayerID": "a" * 64, "PlayerName": "Aurora"}, {"PlayerID": "b" * 64, "PlayerName": "Cygnus"}
+
+    def post(etype: str, ts: str, **f: Any) -> dict[str, Any]:
+        return quantum.parse_quantum_star(
+            {"EventType": etype, "Corporation": corp, "Timestamp": ts, **f}
+        ).entry()
+
+    events = [
+        post("QuantumStarFlareupSchedule", "2026-12-10T08:00:00Z", InFlareup=False, NextFlareupStart="2026-12-17T10:00:00Z", GateMembers=[]),  # noqa: E501
+        post("QuantumStarFlareupRushed", "2026-12-12T08:00:00Z", Player=a, Hours=10, CrystalsSpent=500, HoursRushedThisRound=10, NextFlareupStart="2026-12-17T00:00:00Z"),  # noqa: E501
+        post("QuantumStarFlareupRushed", "2026-12-13T08:00:00Z", Player=b, Hours=4, CrystalsSpent=0, HoursRushedThisRound=14, NextFlareupStart="2026-12-16T20:00:00Z"),  # noqa: E501
+        post("QuantumStarFlareupSchedule", "2026-12-16T21:00:00Z", InFlareup=True, CurrentFlareupEnd="2026-12-17T16:40:00Z", NextFlareupStart="2026-12-16T20:00:00Z", GateMembers=[]),  # noqa: E501
+        post("QuantumStarArtifactPickedUp", "2026-12-17T01:00:00Z", Player=a, GateOwner=b, ArtifactType="Shield", ArtifactLevel=6),  # noqa: E501
+        post(
+            "QuantumStarFlareupEnded", "2026-12-17T16:40:38Z", FlareupEnd="2026-12-17T16:40:38Z",
+            NextFlareupStart="2026-12-27T16:40:38Z", BasesNotDestroyed=[],
+            HydrogenRemaining=[{"Player": a, "Hydrogen": 58500}, {"Player": b, "Hydrogen": 60000}],
+        ),
+        post("QuantumStarFlareupSchedule", "2026-12-27T17:00:00Z", InFlareup=True, CurrentFlareupEnd="2026-12-28T09:00:00Z", NextFlareupStart="2026-12-27T16:40:38Z", GateMembers=[]),  # noqa: E501
+    ]  # fmt: skip
+    now = datetime(2026, 12, 27, 18, 0, tzinfo=UTC)
+    new, old = quantum.flareups(list(reversed(events)), "c" * 64, now)
+    assert (new["id"], new["status"], new["rushes"], new["hydrogen"]) == ("202612280900", "running", [], [])
+    assert new["start"].startswith("2026-12-27T16:40:38")
+    assert (old["id"], old["status"], old["ended_post"]) == ("202612171640", "ended", True)
+    assert old["start"].startswith("2026-12-16T20:00:00")  # the last start announced for it
+    assert [(r["name"], r["hours"]) for r in old["rushes"]] == [("Aurora", 10), ("Cygnus", 4)]
+    assert [h["hydrogen"] for h in old["hydrogen"]] == [60000, 58500]
+    assert [e["event_type"] for e in old["during"]] == ["QuantumStarArtifactPickedUp"]
+    assert quantum.flareups(events, "d" * 64, now) == []

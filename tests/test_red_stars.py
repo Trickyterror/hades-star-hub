@@ -98,7 +98,13 @@ def test_api_red_stars_page_empty(store: Any, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.delenv("FEATURED_CORP_IDS", raising=False)
     assert route("/api/redstars", {}, store) == (
         200,
-        {"corps": [], "events": [], "next_event_expected": None, "next_season_expected": None},
+        {
+            "corps": [],
+            "in_progress": [],
+            "events": [],
+            "next_event_expected": None,
+            "next_season_expected": None,
+        },
     )
 
 
@@ -203,6 +209,14 @@ def test_members_tab(
     old = by_name["Old Timer"]
     assert not old["member"] and old["player_id"] is None and old["rse"]["2025-03-29"]["points"] == 99
     assert by_name["Afbombers"]["corporation_id"] == KITTIES
+    crews = [
+        [p["PlayerID"] for p in e["PlayersWhoContributed"]]
+        for e in redstar_events
+        if e["EventType"] == "RedStarEnded"
+        and any(p["PlayerID"] == MENEMYR for p in e["PlayersWhoContributed"])
+    ]
+    assert m.get("solo_red_stars", 0) == sum(len(c) == 1 for c in crews)
+    assert m.get("solo_red_stars", 0) + m.get("shared_red_stars", 0) == len(crews)
 
     status, body = route(f"/api/players/{MENEMYR}", {}, store)
     assert [e["season"] for e in body["red_star_events"]] == [58, 36]
@@ -230,3 +244,19 @@ def test_combined_seasons_are_labelled(store: Any, monkeypatch: pytest.MonkeyPat
     s36, s35 = body["seasons"]
     assert (s36["season"], s36["players_from_season"], s36["players_in"]) == (36, 35, None)
     assert (s35["season"], s35["players_from_season"], s35["players_in"]) == (35, None, "2025-03-29")
+
+
+def test_red_stars_running_now(store: Any, redstar_events: list[dict[str, Any]]) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from hshub.handlers.api import red_stars_running
+
+    start = next(e for e in redstar_events if e["EventType"] == "RedStarStarted")
+    ingest(store, [start])
+    cid = start["Corporation"]["CorporationID"]
+    t0 = datetime.strptime(start["Timestamp"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
+    (run,) = red_stars_running(store, [cid], {cid: "Corp"}, t0 + timedelta(minutes=5))
+    assert run["status"] == "running" and run["corporation_name"] == "Corp"
+    assert red_stars_running(store, [cid], {}, t0 + timedelta(hours=3)) == []  # never heard it end
+    ingest(store, redstar_events)  # its end arrives
+    assert red_stars_running(store, [cid], {}, t0 + timedelta(minutes=5)) == []
