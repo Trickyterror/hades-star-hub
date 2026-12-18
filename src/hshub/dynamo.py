@@ -354,8 +354,9 @@ class DynamoStore:
                     )
                 }
             ]
+            crew = "solo_runs" if len(contributors) == 1 else "shared_runs"  # alone or with others
             for p in contributors:
-                items.append(self._stats_op(p["player_id"], "ALL", runs=1))
+                items.append(self._stats_op(p["player_id"], "ALL", runs=1, **{crew: 1}))
                 if pts is not None:
                     items.append(self._stats_op(p["player_id"], label, runs=1, pts_sum=pts, pts_n=1))
                 else:
@@ -1322,6 +1323,7 @@ class DynamoStore:
             t = by_pid.get(p["player_id"], {})
             p["total_runs"] = int(t.get("runs", 0))
             p["last_run_at"] = t.get("last_run_at")
+            p["solo_runs"], p["shared_runs"] = int(t.get("solo_runs", 0)), int(t.get("shared_runs", 0))
         return sorted(members, key=lambda p: (-p["total_runs"], name_key(p["name"])))
 
     def _batch_get(self, keys: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
