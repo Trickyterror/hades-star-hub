@@ -180,3 +180,37 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
         "unclaimed_relics": sum(c["relics"] for c in credits if not c["player"]),
         "posts": len(posts),
     }
+
+
+KILL_TYPES = ["Battleship", "Transport", "Miner", "Flagship"]
+
+
+def combat_totals(activity: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each player's White Star combat across every match: kills by the enemy ship type, total
+    kills, relics delivered (credited as in relic_credits) and ships lost. A kill is counted from
+    the killer's own corp post (the enemy ship's IsOurShip is false there), so a match between
+    two of our corps isn't counted twice."""
+    out: dict[str, dict[str, Any]] = {}
+
+    def row(pid: str) -> dict[str, Any]:
+        return out.setdefault(pid, {"kills": 0, "kills_by": {}, "relics": 0, "lost": 0})
+
+    by_match: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for e in activity:
+        if e.get("white_star_id"):
+            by_match.setdefault((e["white_star_id"], e["corporation_id"]), []).append(e)
+        if e["event_type"] != "WhiteStarShipDestroyed":
+            continue
+        owner, hit = _who(e, "Player"), _who(e, "LastDamagedBy")
+        if _ours(e) and owner:
+            row(owner["player_id"])["lost"] += 1
+        elif not _ours(e) and hit:
+            r = row(hit["player_id"])
+            ship = str((e.get("details") or {}).get("ShipType") or "Ship")
+            r["kills"] += 1
+            r["kills_by"][ship] = r["kills_by"].get(ship, 0) + 1
+    for posts in by_match.values():
+        for c in relic_credits(posts):
+            if c["player"]:
+                row(c["player"]["player_id"])["relics"] += c["relics"]
+    return out
