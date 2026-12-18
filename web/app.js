@@ -638,7 +638,7 @@ function wsMembersTable(data) {
 
 // ---- One White Star match ---------------------------------------------------------------
 const shipText = (d) => `${splitWords(String(d.ShipType || "ship"))}${d.ShipLevel ? ` L${d.ShipLevel}` : ""}`;
-function matchPost(e) {
+function matchPost(e, credits) {
   const d = e.details || {};
   const who = (role) => (e.players || []).find((p) => p.role === role);
   const pl = (p, fallback) => (p ? playerLink(p.player_id, p.name) : fallback);
@@ -656,7 +656,8 @@ function matchPost(e) {
     return ["🌀 ", d.IsOurShip ? h("b", {}, pl(owner, "One of ours")) : ["Enemy ", pl(owner, "?")], `'s ${shipText(d)} warped out`];
   }
   if (e.event_type === "WhiteStarRelicDelivered") {
-    return ["🔷 Relic delivered", e.our_score !== undefined ? ` · score ${e.our_score} – ${e.opponent_score}` : "",
+    const credit = (credits || []).find((c) => c.at === e.at && c.player);
+    return ["🔷 ", credit ? [h("b", {}, pl(credit.player)), ` delivered ${credit.relics} relic${credit.relics === 1 ? "" : "s"}${credit.points ? ` (+${credit.points})` : ""}`] : "Relic delivered", e.our_score !== undefined ? ` · score ${e.our_score} – ${e.opponent_score}` : "",
       d.OurRelicsDelivered !== undefined ? h("span", { class: "muted" }, ` (relics ${d.OurRelicsDelivered} – ${d.OpponentRelicsDelivered})`) : ""];
   }
   return [splitWords(e.event_type.replace(/^WhiteStar/, ""))];
@@ -695,9 +696,11 @@ async function viewMatch(wid, cid) {
       h("div", {}, h("span", { class: "big" }, t.relics.ours !== null && t.relics.ours !== undefined ? `${t.relics.ours}–${t.relics.theirs}` : "–"), h("span", {}, "Relics delivered")),
       m.xp_gained ? h("div", {}, h("span", { class: "big" }, `+${fmtNum(m.xp_gained)}`), h("span", {}, "XP")) : null),
     h("h2", {}, `Our pilots (${m.players.filter((p) => p.in_roster).length})`),
-    table(["Pilot", "Kills", ...killTypes.map((t) => `${moduleName(t)} kills`), "Ships lost", "Ships and modules"],
+    table(["Pilot", "Relics", "Points", "Kills", ...killTypes.map((t) => `${moduleName(t)} kills`), "Ships lost", "Ships and modules"],
       m.players.map((p) => [
         [playerLink(p.player_id, p.name), p.in_roster ? "" : h("span", { class: "muted" }, " (not on the start roster)")],
+        p.relics ? h("b", {}, String(p.relics)) : h("span", { class: "muted" }, "0"),
+        p.points ? h("b", {}, String(p.points)) : h("span", { class: "muted" }, "0"),
         p.kills ? h("b", {}, String(p.kills)) : "0",
         ...killTypes.map((t) => ((p.kill_ships || {})[t] ? String(p.kill_ships[t]) : h("span", { class: "muted" }, "0"))),
         shipCount(p.lost, p.lost_ships, false),
@@ -708,6 +711,9 @@ async function viewMatch(wid, cid) {
                 h("span", { class: "muted" }, `${moduleName(x.name)} ${x.level}${x.quantum ? ` (${x.quantum} ${x.quantum_level})` : ""}`)))))))
           : h("span", { class: "muted" }, "–")]),
       "No roster was posted for this White Star."),
+    m.unclaimed_relics
+      ? h("p", { class: "muted small" }, `${m.unclaimed_relics} relic${m.unclaimed_relics === 1 ? "" : "s"} delivered with no transport warping out at the same moment, so not credited to a pilot.`)
+      : null,
     t.kills + t.lost === 0 && m.players.length
       ? h("p", { class: "muted small" }, "Kills are known from Dec 17, 2026, when the game began naming who destroyed each ship.")
       : null,
@@ -718,7 +724,7 @@ async function viewMatch(wid, cid) {
     ] : null,
     h("h2", {}, "Timeline"),
     data.activity.length
-      ? h("ul", { class: "timeline" }, data.activity.map((e) => h("li", {}, h("span", { class: "muted" }, `${fmtDate(e.at)}  `), matchPost(e))))
+      ? h("ul", { class: "timeline" }, data.activity.map((e) => h("li", {}, h("span", { class: "muted" }, `${fmtDate(e.at)}  `), matchPost(e, m.relic_credits))))
       : h("p", { class: "muted" }, "No posts from this White Star yet."),
   ];
 }

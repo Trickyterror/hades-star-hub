@@ -446,3 +446,36 @@ def test_match_page(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     assert m["totals"] == {"kills": 2, "lost": 1, "relics": {"ours": 1, "theirs": 0}}
     assert len(body["activity"]) == 4
     assert api.route(f"/api/whitestars/{'0' * 64}/{T}", {}, store)[0] == 404
+
+
+def test_relics_credited_to_the_transport_that_warped_out(store: Any) -> None:
+    from hshub.ws_match import relic_credits
+
+    me = {"PlayerID": P[0][0], "PlayerName": "Pilot 1"}
+    you = {"PlayerID": P[1][0], "PlayerName": "Pilot 2"}
+
+    def relic(ts: str, ours: int, theirs: int, score: int, opp: int) -> dict[str, Any]:
+        return live(
+            "WhiteStarRelicDelivered",
+            ts,
+            OurRelicsDelivered=ours,
+            OpponentRelicsDelivered=theirs,
+            OurScore=score,
+            OpponentScore=opp,
+        )
+
+    def out(ts: str, who: dict[str, str], ship: str = "Transport", ours: bool = True) -> dict[str, Any]:
+        return live("WhiteStarShipWarpedOut", ts, IsOurShip=ours, Player=who, ShipType=ship, ShipLevel=5)
+
+    posts = [
+        relic("2026-12-17T20:06:04Z", 2, 0, 2, 0), out("2026-12-17T20:06:04Z", me),
+        relic("2026-12-17T22:57:04Z", 3, 0, 5, 0),  # no transport beside it
+        relic("2026-12-18T04:49:34Z", 0, 1, 5, 1), out("2026-12-18T04:49:34Z", you, ours=False),  # theirs
+        out("2026-12-18T08:40:30Z", you, "Battleship"), out("2026-12-18T08:40:34Z", you),
+        relic("2026-12-18T08:40:34Z", 2, 0, 9, 1),
+    ]  # fmt: skip
+    for p in posts:
+        process(store, p)
+    acts = [e for e in store.white_star_activity(100) if e["white_star_id"] == WID]
+    credits = [(c["player"] and c["player"]["name"], c["relics"], c["points"]) for c in relic_credits(acts)]
+    assert credits == [("Pilot 1", 2, 2), (None, 3, 3), ("Pilot 2", 2, 4)]
