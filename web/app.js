@@ -626,6 +626,14 @@ function matchPost(e) {
   return [splitWords(e.event_type.replace(/^WhiteStar/, ""))];
 }
 
+// "3" with the ship types under it: Battleship ×2 · Transport ×1
+function shipCount(n, byShip, bold) {
+  if (!n) return "0";
+  const parts = Object.entries(byShip || {}).map(([s, k]) => `${moduleName(s)} ×${k}`);
+  return h("div", {}, bold ? h("b", {}, String(n)) : String(n),
+    parts.length ? h("div", { class: "muted small" }, parts.join(" · ")) : null);
+}
+
 async function viewMatch(wid, cid) {
   const data = await api(`/api/whitestars/${wid}/${cid}`);
   if (!data) return [h("h1", {}, "White Star not found"), h("p", { class: "muted" }, "Only White Stars posted in our corps' channels have a match page.")];
@@ -648,12 +656,11 @@ async function viewMatch(wid, cid) {
       h("div", {}, h("span", { class: "big" }, t.relics.ours !== null && t.relics.ours !== undefined ? `${t.relics.ours}–${t.relics.theirs}` : "–"), h("span", {}, "Relics delivered")),
       m.xp_gained ? h("div", {}, h("span", { class: "big" }, `+${fmtNum(m.xp_gained)}`), h("span", {}, "XP")) : null),
     h("h2", {}, `Our pilots (${m.players.filter((p) => p.in_roster).length})`),
-    table(["Pilot", "Kills", "Ships lost", "Warp-ins", "Warp-outs", "Ships and modules"],
+    table(["Pilot", "Kills", "Ships lost", "Ships and modules"],
       m.players.map((p) => [
         [playerLink(p.player_id, p.name), p.in_roster ? "" : h("span", { class: "muted" }, " (not on the start roster)")],
-        p.kills ? h("b", {}, String(p.kills)) : "0",
-        p.lost ? h("span", { title: Object.entries(p.lost_ships).map(([s, n]) => `${splitWords(s)} ×${n}`).join(", ") }, String(p.lost)) : "0",
-        String(p.entries || 0), String(p.warps),
+        shipCount(p.kills, p.kill_ships, true),
+        shipCount(p.lost, p.lost_ships, false),
         (p.ships || []).length
           ? h("div", { class: "fits" }, p.ships.map((f) => h("div", {},
               h("b", {}, `${moduleName(f.ship)}${f.level ? ` L${f.level}` : ""}: `),
