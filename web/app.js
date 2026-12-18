@@ -677,6 +677,9 @@ async function viewMatch(wid, cid) {
   const done = Boolean(m.ended_at);
   const result = done ? (m.score > m.opponent_score ? "win" : m.score < m.opponent_score ? "loss" : "draw") : null;
   const t = m.totals;
+  // A kills column for each ship type: the usual four, plus any other the game names.
+  const seenTypes = new Set(m.players.flatMap((p) => Object.keys(p.kill_ships || {})));
+  const killTypes = [...new Set(["Battleship", "Transport", "Miner", "Flagship", ...seenTypes])];
   return [
     h("p", { class: "muted" }, corpLink(m.corporation_id, m.corporation_name), " › White Star"),
     h("h1", {}, `${m.team_name || "White Star"} vs `, m.opponent_id ? corpLink(m.opponent_id, m.opponent_name) : m.opponent_name),
@@ -692,10 +695,11 @@ async function viewMatch(wid, cid) {
       h("div", {}, h("span", { class: "big" }, t.relics.ours !== null && t.relics.ours !== undefined ? `${t.relics.ours}–${t.relics.theirs}` : "–"), h("span", {}, "Relics delivered")),
       m.xp_gained ? h("div", {}, h("span", { class: "big" }, `+${fmtNum(m.xp_gained)}`), h("span", {}, "XP")) : null),
     h("h2", {}, `Our pilots (${m.players.filter((p) => p.in_roster).length})`),
-    table(["Pilot", "Kills", "Ships lost", "Ships and modules"],
+    table(["Pilot", "Kills", ...killTypes.map((t) => `${moduleName(t)} kills`), "Ships lost", "Ships and modules"],
       m.players.map((p) => [
         [playerLink(p.player_id, p.name), p.in_roster ? "" : h("span", { class: "muted" }, " (not on the start roster)")],
-        shipCount(p.kills, p.kill_ships, true),
+        p.kills ? h("b", {}, String(p.kills)) : "0",
+        ...killTypes.map((t) => ((p.kill_ships || {})[t] ? String(p.kill_ships[t]) : h("span", { class: "muted" }, "0"))),
         shipCount(p.lost, p.lost_ships, false),
         (p.ships || []).length
           ? h("div", { class: "fits" }, p.ships.map((f) => h("div", {},
