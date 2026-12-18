@@ -486,12 +486,15 @@ async function viewPlayer(id) {
     (a[0] === "D") - (b[0] === "D") || parseInt(a.replace(/\D/g, ""), 10) - parseInt(b.replace(/\D/g, ""), 10));
   return [
     h("h1", {}, p.name),
-    h("p", {}, "Corporation: ", corpLink(p.corporation_id, p.corporation_name || "view"), ` · ${fmtNum(p.total_runs)} Red Stars tracked`),
+    h("p", {}, "Corporation: ", corpLink(p.corporation_id, p.corporation_name || "view"), ` · ${fmtNum(p.total_runs)} Red Stars tracked`,
+      p.solo_runs || p.shared_runs ? ` · ${fmtNum(p.solo_runs)} run solo (${Math.round((100 * p.solo_runs) / (p.solo_runs + p.shared_runs))}%)` : ""),
     playerWhiteStars(data.white_stars),
     playerModules(data.ws_modules),
     h("h2", {}, "Red Stars"),
-    table(["Star", "Runs", "Avg time", "Avg points", "Best"],
-      levels.map(([label, s]) => [label, fmtNum(s.runs), fmtDur(s.avg_duration_s), fmtNum(s.avg_points), fmtNum(s.best_points)]),
+    table(["Star", "Runs", "Solo", "Avg time", "Avg points", "Best"],
+      levels.map(([label, s]) => [label, fmtNum(s.runs),
+        s.solo_runs || s.shared_runs ? h("span", { title: `${s.solo_runs} of ${s.solo_runs + s.shared_runs} run alone` }, fmtNum(s.solo_runs)) : "–",
+        fmtDur(s.avg_duration_s), fmtNum(s.avg_points), fmtNum(s.best_points)]),
       "No completed Red Stars yet."),
     h("h2", {}, "Red Star Event points"),
     table(["Season", "Event", "Corporation", "Points", "Runs"],
@@ -912,15 +915,17 @@ function qsCard(c) {
   const end = c.current_flareup_end && new Date(c.current_flareup_end);
   const next = c.next_flareup_start && new Date(c.next_flareup_start);
   const live = c.in_flareup && end && end > now;
+  const soon = !live && next && next - now < 24 * 3600 * 1000;  // under a day to go: stand out
   const members = c.gate_members || [];
   const rushes = c.rushes || [];
-  return h("li", { class: `corp-tile qs ${artClass(c.art)}${live ? " flaring" : ""}` },
+  return h("li", { class: `corp-tile qs ${artClass(c.art)}${live ? " flaring" : ""}${soon ? " soon" : ""}` },
     h("div", { class: "corp-tile-head" }, emblem(c.art, 52), h("div", {}, corpLink(c.corporation_id, c.name))),
     live
       ? h("div", { class: "qs-status" }, h("span", { class: "badge flare" }, "Flare-up on now"), h("div", { class: "big" }, "ends ", countdown(c.current_flareup_end, "ended")),
           h("div", { class: "muted" }, fmtDate(c.current_flareup_end)))
       : next
-        ? h("div", { class: "qs-status" }, h("span", {}, "Next flare-up"), h("div", { class: "big" }, countdown(c.next_flareup_start, "due now")),
+        ? h("div", { class: "qs-status" }, soon ? h("span", { class: "badge soon" }, "⚠ Flare-up in under 24 hours") : h("span", {}, "Next flare-up"),
+            h("div", { class: "big" }, countdown(c.next_flareup_start, "due now")),
             h("div", { class: "muted" }, fmtDate(c.next_flareup_start)))
         : h("div", { class: "qs-status muted" }, "No flare-up scheduled"),
     h("div", { class: "corp-tile-row" }, h("span", {}, "Flare-up length"), h("b", {}, c.flareup_length_s ? fmtSpan(c.flareup_length_s * 1000) : "–")),

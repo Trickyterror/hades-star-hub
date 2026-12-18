@@ -250,6 +250,8 @@ def stats_view(raw: dict[str, Any]) -> dict[str, Any]:
         "avg_duration_s": round(float(raw["dur_sum"]) / dur_n, 1) if dur_n else None,
         "avg_points": round(float(raw["pts_sum"]) / pts_n) if pts_n else None,
         "best_points": int(raw["pts_max"]) if raw.get("pts_max") is not None else None,
+        "solo_runs": int(raw.get("solo_runs", 0)),  # run alone (of runs with a known crew)
+        "shared_runs": int(raw.get("shared_runs", 0)),
     }
 
 
@@ -663,9 +665,17 @@ class MemoryStore:
                 crew = "solo_runs" if len(run.contributors) == 1 else "shared_runs"
                 self._bump(p["player_id"], "ALL", runs=1, **{crew: 1})
                 if run.points is not None:
-                    self._bump(p["player_id"], label, runs=1, pts_sum=run.points, pts_n=1, pts_max=run.points)
+                    self._bump(
+                        p["player_id"],
+                        label,
+                        runs=1,
+                        pts_sum=run.points,
+                        pts_n=1,
+                        pts_max=run.points,
+                        **{crew: 1},
+                    )
                 else:
-                    self._bump(p["player_id"], label, runs=1)
+                    self._bump(p["player_id"], label, runs=1, **{crew: 1})
         d = duration_s(run.started_at, run.ended_at)
         if d is not None and run.counted and not run.timed:
             run.timed = True
@@ -1164,7 +1174,13 @@ class MemoryStore:
             return None
         stats = {sk: stats_view(v) for (pid, sk), v in self.stats.items() if pid == player_id}
         total = stats.pop("ALL", {"runs": 0})
-        return {**self._clean(p), "total_runs": total["runs"], "stats": dict(sorted(stats.items()))}
+        return {
+            **self._clean(p),
+            "total_runs": total["runs"],
+            "solo_runs": total.get("solo_runs", 0),
+            "shared_runs": total.get("shared_runs", 0),
+            "stats": dict(sorted(stats.items())),
+        }
 
     def find_player(self, name: str) -> list[dict[str, Any]]:
         k = name_key(name)
