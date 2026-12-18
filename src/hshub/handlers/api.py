@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .. import corp_names, rse_board, runtime, search, ws_activity, ws_teams
+from .. import corp_names, rse_board, runtime, search, ws_activity, ws_match, ws_teams
 from ..models import HEX64
 from ..store import name_key, rse_event_for_season, rse_season
 
@@ -26,6 +26,7 @@ _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/whitestars$"), "whitestars"),
     (re.compile(r"^/api/whitestars/members$"), "ws_members"),
     (re.compile(r"^/api/whitestars/activity$"), "ws_activity"),
+    (re.compile(r"^/api/whitestars/([0-9a-f]{64})/([0-9a-f]{64})$"), "ws_match"),
     (re.compile(r"^/api/whitestars/active$"), "whitestars_active"),
     (re.compile(r"^/api/featured$"), "featured"),
     (re.compile(r"^/api/redstars$"), "redstars"),
@@ -71,8 +72,17 @@ def active_white_stars_for(store: Any, corp_id: str) -> list[dict[str, Any]]:
     if not live:
         return channel
     # The feed doesn't say which slot (Kronos/Gaia); the corp's start post does.
-    team = {w["opponent"]["corporation_id"]: w.get("team") for w in channel}
-    return [{**w, "team": w.get("team") or team.get(w["opponent"]["corporation_id"])} for w in live]
+    by_opp = {w["opponent"]["corporation_id"]: w for w in channel}
+    return [
+        {
+            **w,
+            "team": w.get("team") or by_opp.get(w["opponent"]["corporation_id"], {}).get("team"),
+            # the match page's id (the feed has none)
+            "white_star_id": w.get("white_star_id")
+            or by_opp.get(w["opponent"]["corporation_id"], {}).get("white_star_id"),
+        }
+        for w in live
+    ]
 
 
 def all_active_white_stars(store: Any, limit: int) -> list[dict[str, Any]]:
@@ -674,6 +684,19 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return 200, quantum_stars(store)
         if name == "ws_members":
             return 200, ws_member_stats(store)
+        if name == "ws_match":
+            wid, cid = m.group(1), m.group(2)
+            match = store.channel_white_star(wid, cid)
+            if not match:
+                return 404, {"message": "White Star not found"}
+            posts = [
+                e
+                for e in store.white_star_activity(5000)
+                if e.get("white_star_id") == wid and e["corporation_id"] == cid
+            ]
+            a_name, b_name = ws_teams.team_names(cid)
+            team = {"A": a_name, "B": b_name}.get(str(match.get("team")))
+            return 200, {"match": ws_match.match_view(match, posts, team), "activity": posts[:300]}
         if name == "ws_activity":
             return 200, {"activity": store.white_star_activity(_limit(qs, 100, 500))}
     return 404, {"message": "not found"}
