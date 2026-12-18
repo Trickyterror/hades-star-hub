@@ -10,12 +10,13 @@ handlers/ws_ops.py sends due ops every minute and retries failures.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from datetime import datetime, timedelta
 from typing import Any
 
-from .models import parse_ts
+from .models import PayloadError, parse_ts
 from .search import fold
 
 RETURN_AFTER = timedelta(hours=18)  # a destroyed ship may come back after this
@@ -138,16 +139,28 @@ def on_post(store: Any, raw: dict[str, Any]) -> int:
         level = raw.get("ShipLevel")
         what = f"{ship}" + (f" (L{level})" if isinstance(level, int) else "")
         back = when + RETURN_AFTER
+        with contextlib.suppress(ValueError, PayloadError):  # the game's own return time, if posted
+            back = parse_ts(raw["ReturnTime"]) if raw.get("ReturnTime") else back
+        killer: dict[str, Any] = raw["LastDamagedBy"] if isinstance(raw.get("LastDamagedBy"), dict) else {}
+        by = str(killer.get("PlayerName") or "")[:64]
         side = "losses" if our_ship else "kills"
         state[side][name] = state[side].get(name, 0) + 1
+        if by and not our_ship:  # one of ours got the kill
+            state.setdefault("killers", {})[by] = state.get("killers", {}).get(by, 0) + 1
         if our_ship:
-            text = f"💥 **{name}**'s {what} was destroyed. It can return <t:{ts(back)}:R> (<t:{ts(back)}:t>)."
+            hit = f" by enemy **{by}**" if by else ""
+            text = (
+                f"💥 **{name}**'s {what} was destroyed{hit}. "
+                f"It can return <t:{ts(back)}:R> (<t:{ts(back)}:t>)."
+            )
             later = f"✅ **{name}**'s {ship} is ready to come back in."
         else:
-            text = (
-                f"🎯 Enemy **{name}**'s {what} destroyed! "
-                f"They can bring it back <t:{ts(back)}:R> (<t:{ts(back)}:t>)."
+            hit = (
+                f"**{by}** destroyed enemy **{name}**'s {what}!"
+                if by
+                else f"Enemy **{name}**'s {what} destroyed!"
             )
+            text = f"🎯 {hit} They can bring it back <t:{ts(back)}:R> (<t:{ts(back)}:t>)."
             later = f"⚠️ Enemy **{name}**'s {ship} can come back in now."
         store.ops_enqueue(when.isoformat(), "say", {"wid": wid, "text": text})
         store.ops_enqueue(back.isoformat(), "say", {"wid": wid, "text": later, "only_running": True})
@@ -246,6 +259,9 @@ def highlights(state: dict[str, Any]) -> str:
         f"🎯 Enemy ships destroyed: {sum(state['kills'].values())} · 💥 Ships we lost: "
         f"{sum(state['losses'].values())} · Warped out: {state['warps']}",
     ]
+    if state.get("killers"):
+        name, n = max(state["killers"].items(), key=lambda kv: (kv[1], kv[0]))
+        lines.append(f"⚔️ Most kills: **{name}** ({n})")
     if state["kills"]:
         name, n = max(state["kills"].items(), key=lambda kv: (kv[1], kv[0]))
         lines.append(f"🔥 Most destroyed enemy: **{name}** ({n} time{'s' if n != 1 else ''})")

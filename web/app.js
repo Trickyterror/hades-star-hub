@@ -545,6 +545,7 @@ function featuredCard(f) {
 
 const activityLabel = (kind) => {
   const [type, role] = kind.split(":");
+  if (type === "WhiteStarShipDestroyed") return role === "LastDamagedBy" ? "Kills" : "Ships lost";
   return `${splitWords(type.replace(/^WhiteStar/, ""))}${role && role !== "Player" ? ` (${splitWords(role)})` : ""}`;
 };
 
@@ -689,8 +690,16 @@ function qsDetails(e) {
     const verb = { QuantumStarArtifactPickedUp: "picked up", QuantumStarArtifactDropped: "dropped",
       QuantumStarArtifactBoosted: "boosted" }[t] || splitWords(t.replace(/^QuantumStarArtifact/, "")).toLowerCase();
     const gate = who("GateOwner");
+    const [before, after] = take("YieldBonusBefore", "YieldBonusAfter");
     out.push(person(who("Player")), ` ${verb} a ${type || ""} ${level || ""} artifact`.replace(/ +/g, " "),
-      gate ? [" at ", person(gate), "'s gate"] : "");
+      gate ? [" at ", person(gate), "'s gate"] : "",
+      after != null ? ` · yield bonus ${before != null ? `${before}% → ` : ""}${after}%` : "");
+  } else if (t === "QuantumStarFlareupEnded") {
+    const [, bases] = take("FlareupEnd", "BasesNotDestroyed");
+    const hyd = e.hydrogen || [];
+    out.push("Flare-up ended", e.next_flareup_start ? ` · next ${fmtDate(e.next_flareup_start)}` : "",
+      hyd.length ? [" · hydrogen left: ", hyd.map((r, i) => [i ? ", " : "", person(r), ` ${fmtNum(r.hydrogen)}`])] : "",
+      bases && bases.length ? ` · bases not destroyed: ${bases.join(", ")}` : "");
   } else if (t === "QuantumStarFlareupSchedule") {
     if (e.in_flareup && e.current_flareup_end) out.push(`Flare-up until ${fmtDate(e.current_flareup_end)}`);
     else if (e.next_flareup_start) out.push(`Next flare-up ${fmtDate(e.next_flareup_start)}`);
@@ -736,6 +745,15 @@ function qsCard(c) {
                   h("span", {}, ` ${c.hours_rushed - rushes.reduce((t, r) => t + r.hours, 0)}h`))
               : null)
         : h("p", { class: "muted small" }, "No rushes this round.")),
+    c.last_flareup && c.last_flareup.hydrogen.length
+      ? h("details", { class: "members" },
+          h("summary", {}, h("span", {}, "Hydrogen left after last flare-up"),
+            h("b", {}, fmtNum(c.last_flareup.hydrogen.reduce((t, r) => t + r.hydrogen, 0)))),
+          h("ul", { class: "rushes" }, c.last_flareup.hydrogen.map((r) => h("li", {},
+            playerLink(r.player_id, r.name), h("span", { class: "muted" }, ` ${fmtNum(r.hydrogen)}`)))),
+          h("p", { class: "muted small" }, `Flare-up ended ${fmtDate(c.last_flareup.ended)}`,
+            c.last_flareup.bases_left.length ? ` · bases not destroyed: ${c.last_flareup.bases_left.join(", ")}` : ""))
+      : null,
     h("details", { class: "members" },
       h("summary", {}, h("span", {}, "Gate members"), h("b", {}, fmtNum(members.length))),
       h("ul", {}, members.map((m) => h("li", {}, m.known ? playerLink(m.player_id, m.name) : m.name)))),

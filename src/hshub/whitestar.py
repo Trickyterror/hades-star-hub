@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator
@@ -160,5 +161,31 @@ def poll_live(
         archive(updated, body)
     for m in feed.matches:
         stats["changed"] += int(store.record_live_white_star(m, updated))
+    stats["transports"] = save_transports(store, feed)
     store.set_state(LIVE_STATE_KEY, updated)
     return stats
+
+
+TRANSPORTS_KEY = "transports"  # our members' transport levels, for the White Star threads' cargo
+
+
+def save_transports(store: Any, feed: Any) -> int:
+    """Remember the transport level of each player in our corps' running White Stars (the feed
+    lists every player's ships). Returns how many levels changed."""
+    ours = {x for x in os.environ.get("FEATURED_CORP_IDS", "").split(",") if x}
+    seen = {
+        p.player_id: level
+        for m in feed.matches
+        for side in (m.side1, m.side2)
+        if side.corporation.corporation_id in ours
+        for p in side.players
+        for kind, level in p.ships
+        if kind == "Transport"
+    }
+    if not seen:
+        return 0
+    old = store.ws_boards(TRANSPORTS_KEY) or {}
+    changed = int(sum(old.get(k) != v for k, v in seen.items()))
+    if changed:
+        store.ws_save_boards(TRANSPORTS_KEY, {**old, **seen})
+    return changed

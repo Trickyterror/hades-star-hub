@@ -30,7 +30,9 @@ _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _KNOWN = {
     "EventType", "Timestamp", "Corporation", "QuantumStarID", "InFlareup", "NextFlareupStart",
     "CurrentFlareupEnd", "FlareupLengthSeconds", "HoursRushedThisRound", "GateMembers",
+    "HydrogenRemaining",
 }  # fmt: skip
+ENDED = "QuantumStarFlareupEnded"
 
 
 MAX_PLAYERS = 40
@@ -71,6 +73,7 @@ class QuantumStarEvent:
     gate_members: tuple[Player, ...] | None = None
     details: dict[str, Any] = field(default_factory=dict)
     players: tuple[dict[str, str], ...] = ()  # e.g. who rushed, who picked up, whose gate
+    hydrogen: tuple[dict[str, Any], ...] | None = None  # flare-up ended: hydrogen each player had left
 
     def state(self) -> dict[str, Any]:
         """The corp's Quantum Star status this post shows (schedule posts)."""
@@ -101,6 +104,7 @@ class QuantumStarEvent:
             **({"gate_members": len(self.gate_members)} if self.gate_members is not None else {}),
             "players": list(self.players),
             "details": self.details,
+            **({"hydrogen": list(self.hydrogen)} if self.hydrogen is not None else {}),
         }
 
 
@@ -166,6 +170,23 @@ def details_of(raw: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def hydrogen_left(v: Any) -> tuple[dict[str, Any], ...] | None:
+    """HydrogenRemaining: [{Player: {PlayerID, PlayerName}, Hydrogen}] as
+    [{player_id, name, hydrogen}], most first; None if absent or not that shape."""
+    if not isinstance(v, list):
+        return None
+    out = []
+    for x in v[:MAX_PLAYERS]:
+        p = x.get("Player") if isinstance(x, dict) else None
+        h = x.get("Hydrogen") if isinstance(x, dict) else None
+        if not (isinstance(p, dict) and isinstance(p.get("PlayerID"), str) and _HEX64.match(p["PlayerID"])):
+            continue
+        if isinstance(h, bool) or not isinstance(h, int) or not 0 <= h < 10**12:
+            continue
+        out.append({"player_id": p["PlayerID"], "name": _player_name(p.get("PlayerName")), "hydrogen": h})
+    return tuple(sorted(out, key=lambda r: -r["hydrogen"]))
+
+
 def parse_quantum_star(raw: Any) -> QuantumStarEvent:
     if not isinstance(raw, dict):
         raise PayloadError("payload must be an object")
@@ -193,6 +214,7 @@ def parse_quantum_star(raw: Any) -> QuantumStarEvent:
         gate_members=None if members is None else _players(members, "GateMembers", MAX_GATE_MEMBERS),
         details=details_of(raw),
         players=players_in(raw),
+        hydrogen=hydrogen_left(raw.get("HydrogenRemaining")),
     )
 
 

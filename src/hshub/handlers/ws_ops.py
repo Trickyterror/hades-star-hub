@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .. import runtime, welcome, ws_ops
+from ..whitestar import TRANSPORTS_KEY
 from . import welcome as welcome_handler
 from .ws_signups import Rest
 
@@ -87,7 +88,10 @@ class Sender:
             thread = state["thread"]
             if not self.post(thread, ws_ops.welcome(state), {"parse": [], "roles": [state["role"]]}):
                 return False
-            transports = ws_ops.transport_levels(self.store.white_star_activity(5000))
+            transports = {
+                **ws_ops.transport_levels(self.store.white_star_activity(5000)),
+                **(self.store.ws_boards(TRANSPORTS_KEY) or {}),  # from the live file: fullest
+            }
             text, missing = ws_ops.tech_lines(state, links, self.tech(), transports)
             self.post(
                 thread, embeds=[{"title": "Key modules", "description": text[:4000], "color": 0xD62830}]

@@ -410,7 +410,11 @@ class HsHubStack(cdk.Stack):
             "whitestar_poll.live_handler",
             timeout=60,
             memory=512,
-            env={"RAW_BUCKET": raw_bucket.bucket_name, "LIVE_FEED_URL": cfg.whitestar_live_url},
+            env={
+                "RAW_BUCKET": raw_bucket.bucket_name,
+                "LIVE_FEED_URL": cfg.whitestar_live_url,
+                "FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids),  # whose transports to keep
+            },
         )
         table.grant_read_write_data(live_fn)
         raw_bucket.grant_put(live_fn, "whitestar-live/*")

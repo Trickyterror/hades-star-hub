@@ -260,3 +260,97 @@ def test_transport_level_comes_from_live_posts(store: Any) -> None:
         {"players": [{"player_id": P[0][0], "name": "Pilot 1"}]}, {P[0][0]: "u1"}, TECH, levels
     )
     assert text.endswith("Cargo **44** slots (TS6 18 + Cargo Bay 14 26)")
+
+
+def test_game_return_time_and_who_got_the_kill(store: Any) -> None:
+    process(store, started())
+    me = {"PlayerID": P[0][0], "PlayerName": "Pilot 1"}
+    foe = {"PlayerID": "f" * 64, "PlayerName": "Foe"}
+    process(
+        store,
+        live(
+            "WhiteStarShipDestroyed",
+            "2026-12-16T10:00:00Z",
+            IsOurShip=False,
+            Player=foe,
+            ShipType="Battleship",
+            ShipLevel=6,
+            ReturnTime="2026-12-17T04:00:00Z",  # the game's, not 18 hours
+            LastDamagedBy=me,
+        ),
+    )
+    process(
+        store,
+        live(
+            "WhiteStarShipDestroyed",
+            "2026-12-16T11:00:00Z",
+            IsOurShip=True,
+            Player=me,
+            ShipType="Transport",
+            ShipLevel=5,
+            LastDamagedBy=foe,
+        ),
+    )
+    ops = [o for o in store.ops_due("2027-01-01T00:00:00Z", 50) if o["kind"] == "say"]
+    texts = [o["data"]["text"] for o in ops]
+    back = int(datetime(2026, 12, 17, 4, tzinfo=UTC).timestamp())
+    assert (
+        f"🎯 **Pilot 1** destroyed enemy **Foe**'s battleship (L6)! They can bring it back <t:{back}:R>"
+        in texts[0]
+    )
+    assert any(o["key"].startswith("2026-12-17T04:00:00") for o in ops)  # the return reminder
+    assert "💥 **Pilot 1**'s transport (L5) was destroyed by enemy **Foe**." in texts[-1] or any(
+        "destroyed by enemy **Foe**" in t for t in texts
+    )
+    state = store.ws_boards(ws_ops.STATE_PREFIX + WID)
+    assert state["killers"] == {"Pilot 1": 1}
+    assert "⚔️ Most kills: **Pilot 1** (1)" in ws_ops.highlights(state)
+
+
+def test_transport_levels_from_the_live_file(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hshub import whitestar
+    from hshub.models import parse_live_feed
+
+    monkeypatch.setenv("FEATURED_CORP_IDS", T)
+
+    def side(n: int, cid: str, players: Any) -> dict[str, Any]:
+        return {f"Corporation{n}Id": cid, f"Corporation{n}Name": "X", f"Corporation{n}Players": players}
+
+    feed, rejected = parse_live_feed(
+        {
+            "Updated": "2026-12-17T16:28:00Z",
+            "Matches": [
+                {
+                    "SolarSystemId": 1,
+                    "StartTime": "2026-12-15T14:49:29Z",
+                    "ScheduledEndTime": "2026-12-20T14:49:29Z",
+                    "Ended": False,
+                    **side(
+                        1,
+                        ENEMY,
+                        [{"PlayerID": "f" * 64, "Ships": [{"ShipType": "Transport", "ShipLevel": 5}]}],
+                    ),
+                    **side(
+                        2,
+                        T,
+                        [
+                            {
+                                "PlayerID": P[0][0],
+                                "PlayerName": "Pilot 1",
+                                "Ships": [
+                                    {"ShipType": "Battleship", "ShipLevel": 6},
+                                    {"ShipType": "Transport", "ShipLevel": 4},
+                                ],
+                            },
+                            {"PlayerID": "bad"},
+                            {"PlayerID": P[1][0], "Ships": [{"ShipType": "Transport", "ShipLevel": True}]},
+                        ],
+                    ),
+                }
+            ],
+        }
+    )
+    assert rejected == 0
+    assert whitestar.save_transports(store, feed) == 1
+    assert store.ws_boards(whitestar.TRANSPORTS_KEY) == {P[0][0]: 4}  # ours only, valid only
+    assert whitestar.save_transports(store, feed) == 0  # nothing new

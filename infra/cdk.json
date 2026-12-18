@@ -25,7 +25,7 @@
       "redStarChannelIds": [
         "1358904544725176361"
       ],
-      "whitestarLivePollMinutes": 10,
+      "whitestarLivePollMinutes": 5,
       "logRetentionDays": 30,
       "discordGuildId": "1215955043170258954",
       "linkApprovalChannelId": "1218971925045575842",
