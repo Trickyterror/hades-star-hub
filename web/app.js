@@ -498,8 +498,44 @@ async function viewPlayer(id) {
   ];
 }
 
+// Module categories, each with an original symbol (not the game's artwork) and color.
+const MODULE_KINDS = {
+  weapon: { label: "Weapon", color: "#ff6b6b", path: "M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3", circle: true },
+  shield: { label: "Shield", color: "#5fa8ff", path: "M8 1.8 13.5 4v3.6c0 3.3-2.3 5.6-5.5 6.6C4.8 13.2 2.5 10.9 2.5 7.6V4z" },
+  support: { label: "Support", color: "#6fd16f", path: "M9.2 1.5 3.8 9h3.8l-1 5.5L12.2 7H8.4z", fill: true },
+  drone: { label: "Drone", color: "#ff9a3c", path: "M6 6l4 4M10 6l-4 4", rotors: true },
+  trade: { label: "Trade", color: "#f5d142", path: "M2.5 5 8 2.5 13.5 5v6L8 13.5 2.5 11zM2.5 5 8 7.5 13.5 5M8 7.5v6" },
+  mining: { label: "Mining", color: "#ff7eb6", path: "M2.5 5.5C5 2.5 11 2.5 13.5 5.5M8 3.6v10.4" },
+  other: { label: "Module", color: "#9aa3ad", path: "", dot: true },
+};
+const MODULE_GROUPS = {
+  weapon: ["MassBattery", "Battery", "WeakBattery", "Laser", "DualLaser", "Barrage", "DartLauncher", "ChainRay", "PlayerRocketLauncher", "RocketLauncher"],
+  trade: ["TransportCapacity", "CargoBayExtension", "ShipmentComputer", "TradeBoost", "Rush", "TradeBurst", "ShipmentDrone", "Offload", "ShipmentBeam", "Entrust", "Dispatch", "Recall", "RelicDrone"],
+  mining: ["MiningBoost", "MassMining", "HydrogenBayExtension", "Enrich", "RemoteMining", "HydrogenUpload", "MiningUnity", "Crunch", "Genesis", "HydroRocket", "HydrogenRocket", "MiningDrone", "HydroReplicator"],
+  support: ["EMP", "Teleport", "RedStarLifeExtender", "RemoteRepair", "TimeWarp", "Unity", "Sanctuary", "Stealth", "Fortify", "Impulse", "AlphaRocket", "DeltaRocket", "OmegaRocket", "Salvage", "Suppress", "Destiny", "Barrier", "Vengeance", "Leap", "Bond", "Suspend", "RemoteBomb", "DamageAmplifier", "LaserTurret", "ChainRayTurret"],
+};
+function moduleKind(name) {
+  for (const [kind, names] of Object.entries(MODULE_GROUPS)) if (names.includes(name)) return kind;
+  if (/Shield$/.test(name)) return "shield";
+  if (/Drone$/.test(name)) return "drone";
+  if (/Battery|Laser|Launcher/.test(name)) return "weapon";
+  if (/Mining|Hydro/.test(name)) return "mining";
+  return "other";
+}
+function moduleIcon(name) {
+  const k = MODULE_KINDS[moduleKind(name)];
+  const kids = [];
+  if (k.circle) kids.push(svg("circle", { cx: 8, cy: 8, r: 4.2, fill: "none", stroke: k.color, "stroke-width": 1.5 }));
+  if (k.rotors) for (const [x, y] of [[4, 4], [12, 4], [4, 12], [12, 12]]) kids.push(svg("circle", { cx: x, cy: y, r: 2.2, fill: "none", stroke: k.color, "stroke-width": 1.4 }));
+  if (k.dot) kids.push(svg("circle", { cx: 8, cy: 8, r: 3, fill: k.color }));
+  if (k.path) kids.push(svg("path", { d: k.path, fill: k.fill ? k.color : "none", stroke: k.color, "stroke-width": 1.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  const icon = svg("svg", { viewBox: "0 0 16 16", width: 14, height: 14, "aria-hidden": "true" }, ...kids);
+  return h("span", { class: "mod-icon", title: k.label, style: `--mod: ${k.color}` }, icon);
+}
+const moduleLabel = (name) => h("span", { class: "mod" }, moduleIcon(name), moduleName(name));
+
 // "ChainRayDrone" -> "Chain Ray Drone"
-const moduleName = (n) => String(n).replace(/([a-z])([A-Z0-9])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+const moduleName = (n) => String(n).replace(/^Player(?=[A-Z])/, "").replace(/([a-z])([A-Z0-9])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
 
 function playerModules(m) {
   if (!m || !m.modules.length) return null;
@@ -513,7 +549,7 @@ function playerModules(m) {
       h("h3", { class: "sub" }, moduleName(ship)),
       table(["Module", "White Stars fitted", "Last level", "Quantum"],
         m.modules.filter((r) => r.ship === ship).map((r) => [
-          moduleName(r.module), fmtNum(r.times), h("b", { title: `Seen ${fmtDate(r.at)}` }, String(r.level)),
+          moduleLabel(r.module), fmtNum(r.times), h("b", { title: `Seen ${fmtDate(r.at)}` }, String(r.level)),
           r.quantum ? `${r.quantum} ${r.quantum_level}` : h("span", { class: "muted" }, "–")]),
         ""),
     ]),
@@ -614,7 +650,7 @@ function matchPost(e) {
   }
   if (e.event_type === "WhiteStarShipWarpedIn") {
     return ["🛬 ", d.IsOurShip ? h("b", {}, pl(owner, "One of ours")) : ["Enemy ", pl(owner, "?")], `'s ${shipText(d)} warped in`,
-      (e.modules || []).length ? h("span", { class: "muted" }, ` · ${e.modules.map((x) => `${moduleName(x.name)} ${x.level}`).join(", ")}`) : ""];
+      (e.modules || []).length ? h("span", { class: "mod-list" }, " · ", e.modules.map((x) => h("span", { class: "mod" }, moduleIcon(x.name), h("span", { class: "muted" }, `${moduleName(x.name)} ${x.level}`)))) : ""];
   }
   if (e.event_type === "WhiteStarShipWarpedOut") {
     return ["🌀 ", d.IsOurShip ? h("b", {}, pl(owner, "One of ours")) : ["Enemy ", pl(owner, "?")], `'s ${shipText(d)} warped out`];
@@ -664,7 +700,8 @@ async function viewMatch(wid, cid) {
         (p.ships || []).length
           ? h("div", { class: "fits" }, p.ships.map((f) => h("div", {},
               h("b", {}, `${moduleName(f.ship)}${f.level ? ` L${f.level}` : ""}: `),
-              h("span", { class: "muted" }, f.modules.map((x) => `${moduleName(x.name)} ${x.level}${x.quantum ? ` (${x.quantum} ${x.quantum_level})` : ""}`).join(", ")))))
+              h("span", { class: "mod-list" }, f.modules.map((x) => h("span", { class: "mod" }, moduleIcon(x.name),
+                h("span", { class: "muted" }, `${moduleName(x.name)} ${x.level}${x.quantum ? ` (${x.quantum} ${x.quantum_level})` : ""}`)))))))
           : h("span", { class: "muted" }, "–")]),
       "No roster was posted for this White Star."),
     t.kills + t.lost === 0 && m.players.length
