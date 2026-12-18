@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .. import corp_names, rse_board, runtime, search, ws_activity, ws_match, ws_teams
+from .. import corp_names, quantum, rse_board, runtime, search, ws_activity, ws_match, ws_teams
 from ..models import HEX64
 from ..store import name_key, rse_event_for_season, rse_season
 
@@ -26,6 +26,7 @@ _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/whitestars$"), "whitestars"),
     (re.compile(r"^/api/whitestars/members$"), "ws_members"),
     (re.compile(r"^/api/whitestars/activity$"), "ws_activity"),
+    (re.compile(r"^/api/quantumstars/([0-9a-f]{64})/flareups/(\d{12})$"), "qs_flareup"),
     (re.compile(r"^/api/whitestars/([0-9a-f]{64})/([0-9a-f]{64})$"), "ws_match"),
     (re.compile(r"^/api/whitestars/active$"), "whitestars_active"),
     (re.compile(r"^/api/featured$"), "featured"),
@@ -183,6 +184,25 @@ def _corp_names(store: Any) -> dict[str, str]:
     return {c["corporation_id"]: c["name"] for c in store.list_corps()}
 
 
+RS_RUNNING_MAX = timedelta(hours=2)  # a start with no end after this is a run we never heard end
+
+
+def red_stars_running(
+    store: Any, ids: list[str], names: dict[str, str], now: datetime | None = None
+) -> list[dict[str, Any]]:
+    """Our corps' Red Stars started and not ended yet (who is in a Red Star right now)."""
+    t = now or now_utc()
+    out = []
+    for cid in ids:
+        for run in store.corp_runs(cid, 30):
+            if run["status"] != "running" or not run.get("started_at"):
+                continue
+            started = datetime.strptime(run["started_at"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
+            if timedelta(0) <= t - started <= RS_RUNNING_MAX:
+                out.append({**run, "corporation_name": names.get(cid)})
+    return sorted(out, key=lambda r: r["started_at"], reverse=True)
+
+
 def red_stars(store: Any) -> dict[str, Any]:
     """The Red Stars page: our corps' all-time stats and every Red Star Event's places and scores."""
     names = _corp_names(store)
@@ -199,6 +219,7 @@ def red_stars(store: Any) -> dict[str, Any]:
         expected = (date.fromisoformat(events[0]["event"]) + RS_EVENT_EVERY).isoformat()
     return {
         "corps": corps,
+        "in_progress": red_stars_running(store, ids, names),
         "events": events,
         "next_event_expected": expected,
         "next_season_expected": rse_season(expected) if expected else None,
@@ -449,8 +470,19 @@ def quantum_stars(store: Any) -> dict[str, Any]:
         {**e, "corporation_name": names.get(e["corporation_id"]) or e.get("corporation_name")}
         for e in store.quantum_star_events(500)
     ]
-    corps = [_qs_corp(states[cid], names, art, known, events) for cid in order]
+    corps = [
+        {**_qs_corp(states[cid], names, art, known, events), "flareups": flareup_list(events, cid)}
+        for cid in order
+    ]
     return {"corps": corps, "events": events[:100]}
+
+
+def flareup_list(events: list[dict[str, Any]], cid: str) -> list[dict[str, Any]]:
+    """A corp's flare-ups for its card: the summary, without the posts behind them."""
+    return [
+        {k: v for k, v in f.items() if k not in ("during", "rushes")} | {"artifacts": len(f["during"])}
+        for f in quantum.flareups(events, cid, now_utc())
+    ][:20]
 
 
 def corp_quantum_star(store: Any, cid: str) -> dict[str, Any] | None:
@@ -466,7 +498,7 @@ def corp_quantum_star(store: Any, cid: str) -> dict[str, Any] | None:
         return None
     known = {p["player_id"] for p in searchable_players(store)}
     status = _qs_corp(state, names, _ws_art(), known, events) if state else None
-    return {"status": status, "events": events[:30]}
+    return {"status": status, "events": events[:30], "flareups": flareup_list(events, cid)}
 
 
 def with_opponent_records(
@@ -574,6 +606,15 @@ def members(store: Any) -> dict[str, Any]:
                 "member": True,
                 "rse": {},
             }
+    for cid in ids:  # Red Stars run alone vs with others (finished runs with a known crew)
+        for run in store.corp_runs(cid, 20000):
+            crew = [p.get("player_id") for p in run.get("players") or [] if p.get("player_id")]
+            if run["status"] != "ended" or not crew:
+                continue
+            for pid in crew:
+                if pid in players:
+                    key = "solo_red_stars" if len(crew) == 1 else "shared_red_stars"
+                    players[pid][key] = players[pid].get(key, 0) + 1
     events = sorted(_merged_events(store, names), reverse=True)
     covers: dict[str, int] = {}  # event -> first season its imported player rows cover
     for ev in events:
@@ -700,6 +741,13 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return 200, quantum_stars(store)
         if name == "ws_members":
             return 200, ws_member_stats(store)
+        if name == "qs_flareup":
+            cid, fid = m.group(1), m.group(2)
+            all_f = quantum.flareups(store.quantum_star_events(2000), cid, now_utc())
+            f = next((x for x in all_f if x["id"] == fid), None)
+            if not f:
+                return 404, {"message": "flare-up not found"}
+            return 200, {"flareup": f, "corporation_name": _corp_names(store).get(cid)}
         if name == "ws_match":
             wid, cid = m.group(1), m.group(2)
             match = store.channel_white_star(wid, cid)
