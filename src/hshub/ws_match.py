@@ -19,6 +19,55 @@ def _who(e: dict[str, Any], role: str) -> dict[str, str] | None:
     return next((p for p in e.get("players", []) if p["role"] == role), None)
 
 
+RELIC_WINDOW_S = 60  # a relic post and its transport's warp-out share a timestamp
+
+
+def _t(at: str) -> datetime:
+    return datetime.strptime(at[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
+
+
+def relic_credits(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Who scored each of our relic deliveries. The post doesn't say, but the transport that
+    delivered warps out at the same moment: credit it with the relics and the points they put
+    on the board. A delivery with no transport beside it is left unclaimed (player None)."""
+    warps = [
+        e
+        for e in posts
+        if e["event_type"] == "WhiteStarShipWarpedOut"
+        and _ours(e)
+        and (e.get("details") or {}).get("ShipType") == "Transport"
+        and _who(e, "Player")
+    ]
+    used: set[int] = set()
+    out = []
+    last_score = 0
+    for e in sorted(posts, key=lambda x: x["at"]):
+        if e["event_type"] != "WhiteStarRelicDelivered":
+            continue
+        d = e.get("details") or {}
+        score = e.get("our_score")
+        points = score - last_score if isinstance(score, int) else None
+        if isinstance(score, int):
+            last_score = max(last_score, score)
+        relics = d.get("OurRelicsDelivered")
+        if not isinstance(relics, int) or relics <= 0:
+            continue
+        near = [
+            (abs((_t(w["at"]) - _t(e["at"])).total_seconds()), i)
+            for i, w in enumerate(warps)
+            if i not in used and abs((_t(w["at"]) - _t(e["at"])).total_seconds()) <= RELIC_WINDOW_S
+        ]
+        who = None
+        if near:
+            _gap, i = min(near)
+            used.add(i)
+            who = _who(warps[i], "Player")
+        out.append(
+            {"at": e["at"], "relics": relics, "points": points if points and points > 0 else 0, "player": who}
+        )
+    return out
+
+
 def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str | None) -> dict[str, Any]:
     """m: the stored channel match; activity: its posts (any order)."""
     posts = sorted(activity, key=lambda e: e["at"])
@@ -75,6 +124,13 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
                 "ours": d.get("OurRelicsDelivered", relics["ours"]),
                 "theirs": d.get("OpponentRelicsDelivered", relics["theirs"]),
             }
+    credits = relic_credits(posts)
+    for c in credits:
+        if c["player"]:
+            pid = c["player"]["player_id"]
+            names.setdefault(pid, c["player"]["name"])
+            stats.setdefault(pid, Counter())["relics"] += c["relics"]
+            stats[pid]["points"] += c["points"]
     players = sorted(
         (
             {
@@ -82,6 +138,8 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
                 "name": names[pid],
                 "in_roster": pid in roster,
                 "kills": c["kills"],
+                "relics": c["relics"],
+                "points": c["points"],
                 "lost": c["lost"],
                 "warps": c["warps"],
                 "entries": c["entries"],
@@ -91,7 +149,7 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
             }
             for pid, c in stats.items()
         ),
-        key=lambda r: (-r["kills"], r["lost"], r["name"].casefold()),
+        key=lambda r: (-r["points"], -r["kills"], r["lost"], r["name"].casefold()),
     )
     kills = sum(r["kills"] for r in players)
     lost = sum(r["lost"] for r in players)
@@ -118,5 +176,7 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
         ),
         "totals": {"kills": kills, "lost": lost, "relics": relics},
         "scores": scores,
+        "relic_credits": credits,
+        "unclaimed_relics": sum(c["relics"] for c in credits if not c["player"]),
         "posts": len(posts),
     }
