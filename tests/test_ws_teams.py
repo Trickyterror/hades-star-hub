@@ -110,3 +110,18 @@ def test_member_highlights(store: Any, redstar_events: list[dict[str, Any]]) -> 
         "most_rse_points",
         "most_red_stars",
     }
+
+
+def test_one_copy_per_live_match() -> None:
+    from hshub.handlers.api import one_per_match
+
+    def row(start: str, upd: str, sid: int = 1) -> dict[str, Any]:
+        return {
+            "solar_system_id": sid,
+            "start_time": start,
+            "feed_updated": upd,
+            "corporation": {"corporation_id": "c"},
+        }
+
+    rows = [row("t1", "u1"), row("t2", "u3"), row("t3", "u2"), row("t9", "u1", sid=2)]
+    assert [(w["start_time"], w["solar_system_id"]) for w in one_per_match(rows)] == [("t2", 1), ("t9", 2)]
