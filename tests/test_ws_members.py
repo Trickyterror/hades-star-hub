@@ -100,12 +100,32 @@ def test_member_stats(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         _match("4", 22, "win", [P1], "A"),
     ]
     monkeypatch.setattr(store, "corp_white_stars", lambda cid, n: list(reversed(rows)))
-    process(store, post(Player={"PlayerID": P1, "PlayerName": "n1"}))
+    n1, foe = {"PlayerID": P1, "PlayerName": "n1"}, {"PlayerID": "f" * 64, "PlayerName": "Foe"}
+    process(store, post(IsOurShip=True, Player=n1, ShipType="Miner"))  # lost
+    for ts, ship in (("2026-12-17T01:00:00Z", "Battleship"), ("2026-12-17T02:00:00Z", "Transport")):
+        process(store, post(ts=ts, IsOurShip=False, Player=foe, ShipType=ship, LastDamagedBy=n1))
+    process(
+        store,
+        post(
+            "WhiteStarShipWarpedOut", "2026-12-17T03:00:00Z", IsOurShip=True, Player=n1, ShipType="Transport"
+        ),
+    )
+    process(
+        store,
+        post(
+            "WhiteStarRelicDelivered",
+            "2026-12-17T03:00:00Z",
+            OurRelicsDelivered=2,
+            OpponentRelicsDelivered=0,
+            OurScore=2,
+            OpponentScore=0,
+        ),
+    )
     out = ws_member_stats(store)
     p1 = next(p for p in out["players"] if p["player_id"] == P1)
     assert (p1["played"], p1["win"], p1["loss"], p1["best_streak"], p1["streak"]) == (4, 3, 1, 2, 1)
     assert p1["teams"] == {"Kronos": 3, "Gaia": 1}
-    assert p1["activity"] == {"WhiteStarShipDestroyed:Player": 1}
-    assert out["activity_kinds"] == ["WhiteStarShipDestroyed:Player"]
+    assert p1["combat"] == {"kills": 2, "kills_by": {"Battleship": 1, "Transport": 1}, "relics": 2, "lost": 1}
+    assert out["kill_types"] == ["Battleship", "Transport", "Miner", "Flagship"]
     assert out["team_names"] == ["Kronos", "Gaia"]
     assert out["players"][0]["player_id"] == P1  # most played first

@@ -616,11 +616,13 @@ const activityLabel = (kind) => {
 
 function wsMembersTable(data) {
   const players = data ? data.players : [];
-  const kinds = data ? data.activity_kinds : [];
+  const killTypes = data ? data.kill_types || [] : [];
   const teams = data ? data.team_names : [];
+  const c = (p) => p.combat || {};
+  const stat = (label, get) => ({ label, cell: (p) => fmtNum(get(p) || 0), sort: (p) => get(p) || null, desc: true });
   const MIN_FOR_RATE = 10;
   return [
-    h("p", { class: "muted" }, `${fmtNum(players.length)} members who have played a White Star for our corps. Click a heading to sort. Win % sorts members with ${MIN_FOR_RATE}+ White Stars.`),
+    h("p", { class: "muted" }, `${fmtNum(players.length)} members who have played a White Star for our corps. Click a heading to sort. Win % sorts members with ${MIN_FOR_RATE}+ White Stars. Kills count from Dec 17, 2026, when the game began naming who destroyed each ship; relics go to the transport that warped out as they were delivered.`),
     sortableTable("ws-members", [
       { label: "Player", cell: (p) => playerLink(p.player_id, p.name), sort: (p) => p.name },
       { label: "Corporation", cell: (p) => p.corporation_name || "–", sort: (p) => corpRank(p.corporation_name) },
@@ -630,7 +632,10 @@ function wsMembersTable(data) {
       { label: "Best streak", cell: (p) => fmtNum(p.best_streak), sort: (p) => p.best_streak, desc: true },
       { label: "Current streak", cell: (p) => (p.streak ? h("span", { class: "badge win" }, `${p.streak}W`) : "–"), sort: (p) => p.streak || null, desc: true },
       ...teams.map((t) => ({ label: t, cell: (p) => (p.teams[t] ? fmtNum(p.teams[t]) : "–"), sort: (p) => p.teams[t] || null, desc: true })),
-      ...kinds.map((k) => ({ label: activityLabel(k), cell: (p) => fmtNum((p.activity || {})[k] || 0), sort: (p) => (p.activity || {})[k] || null, desc: true })),
+      ...killTypes.map((t) => stat(`${t} kills`, (p) => (c(p).kills_by || {})[t])),
+      stat("Total kills", (p) => c(p).kills),
+      stat("Relics", (p) => c(p).relics),
+      stat("Ships lost", (p) => c(p).lost),
       { label: "Last White Star", cell: (p) => (p.last_played ? fmtDay(p.last_played) : "–"), sort: (p) => p.last_played, desc: true },
     ], players, "No member White Stars yet.", { col: 2, dir: -1 }),
   ];
@@ -696,12 +701,10 @@ async function viewMatch(wid, cid) {
       h("div", {}, h("span", { class: "big" }, t.relics.ours !== null && t.relics.ours !== undefined ? `${t.relics.ours}–${t.relics.theirs}` : "–"), h("span", {}, "Relics delivered")),
       m.xp_gained ? h("div", {}, h("span", { class: "big" }, `+${fmtNum(m.xp_gained)}`), h("span", {}, "XP")) : null),
     h("h2", {}, `Our pilots (${m.players.filter((p) => p.in_roster).length})`),
-    table(["Pilot", "Relics", "Points", "Kills", ...killTypes.map((t) => `${moduleName(t)} kills`), "Ships lost", "Ships and modules"],
+    table(["Pilot", "Points", ...killTypes.map((t) => `${moduleName(t)} kills`), "Ships lost", "Ships and modules"],
       m.players.map((p) => [
         [playerLink(p.player_id, p.name), p.in_roster ? "" : h("span", { class: "muted" }, " (not on the start roster)")],
-        p.relics ? h("b", {}, String(p.relics)) : h("span", { class: "muted" }, "0"),
         p.points ? h("b", {}, String(p.points)) : h("span", { class: "muted" }, "0"),
-        p.kills ? h("b", {}, String(p.kills)) : "0",
         ...killTypes.map((t) => ((p.kill_ships || {})[t] ? String(p.kill_ships[t]) : h("span", { class: "muted" }, "0"))),
         shipCount(p.lost, p.lost_ships, false),
         (p.ships || []).length

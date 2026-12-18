@@ -368,18 +368,13 @@ def ws_member_stats(store: Any) -> dict[str, Any]:
             if m.get("team") in ("A", "B"):
                 t = team_names[cid][0 if m["team"] == "A" else 1]
                 p["teams"][t] = p["teams"].get(t, 0) + 1
-    kinds: dict[str, int] = {}
-    for e in store.white_star_activity(5000):
-        for who in e.get("players") or []:
-            kind = f"{e['event_type']}:{who['role']}"
-            kinds[kind] = kinds.get(kind, 0) + 1
-            member = players.get(who["player_id"])
-            if member is not None:
-                counts = member.setdefault("activity", {})
-                counts[kind] = counts.get(kind, 0) + 1
+    activity = store.white_star_activity(5000)
+    for pid, combat in ws_match.combat_totals(activity).items():
+        if pid in players:
+            players[pid]["combat"] = combat
     return {
         "players": sorted(players.values(), key=lambda p: (-p["played"], search.fold(p["name"]))),
-        "activity_kinds": sorted(kinds),
+        "kill_types": ws_match.KILL_TYPES,
         "team_names": list(
             dict.fromkeys(n for pair in team_names.values() for n in pair if n not in ("WS1", "WS2"))
         ),
