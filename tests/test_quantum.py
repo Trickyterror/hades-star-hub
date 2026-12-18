@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from hshub import quantum
 from hshub.channel_events import process
 from hshub.handlers.api import route
 from hshub.models import PayloadError, parse_webhook_white_star
@@ -175,3 +176,62 @@ def test_rushes_count_only_this_round(store: Any) -> None:
         ev("QuantumStarFlareupRushed", "1", "b", 24),
     ]
     assert [r["name"] for r in round_rushes(events, TITANS)] == ["a"]
+
+
+def test_flareup_ended_keeps_hydrogen_left_and_moves_the_next_flareup() -> None:
+    from hshub.handlers import api
+    from hshub.store import MemoryStore
+
+    corp = {"CorporationID": "c" * 64, "CorporationName": "Sample Corp A"}
+    store = MemoryStore()
+    store.record_quantum_star_event(
+        quantum.parse_quantum_star(
+            {
+                "EventType": "QuantumStarFlareupSchedule",
+                "Corporation": corp,
+                "Timestamp": "2026-12-17T10:00:00Z",
+                "InFlareup": True,
+                "CurrentFlareupEnd": "2026-12-17T16:40:38Z",
+                "NextFlareupStart": "2026-12-17T10:00:00Z",
+                "GateMembers": [],
+            }
+        )
+    )
+    ev = quantum.parse_quantum_star(
+        {
+            "EventType": "QuantumStarFlareupEnded",
+            "FlareupEnd": "2026-12-17T16:40:38.5881225Z",
+            "NextFlareupStart": "2026-12-27T16:40:38.5881225Z",
+            "BasesNotDestroyed": [],
+            "HydrogenRemaining": [
+                {"Player": {"PlayerID": "a" * 64, "PlayerName": "Aurora"}, "Hydrogen": 58500},
+                {"Player": {"PlayerID": "b" * 64, "PlayerName": "Cygnus"}, "Hydrogen": 60000},
+                {"Player": {"PlayerID": "nope"}, "Hydrogen": 1},
+            ],
+            "Corporation": corp,
+            "Timestamp": "2026-12-17T16:40:38.5881225Z",
+        }
+    )
+    assert [r["name"] for r in ev.entry()["hydrogen"]] == ["Cygnus", "Aurora"]  # most first
+    assert "HydrogenRemaining" not in ev.details
+    store.record_quantum_star_event(ev)
+    status = api.corp_quantum_star(store, "c" * 64)["status"]  # type: ignore[index]
+    assert status["in_flareup"] is False and status["next_flareup_start"].startswith("2026-12-27T16:40:38")
+    assert [r["hydrogen"] for r in status["last_flareup"]["hydrogen"]] == [60000, 58500]
+
+
+def test_artifact_boost_keeps_the_yield_bonus() -> None:
+    ev = quantum.parse_quantum_star(
+        {
+            "Player": {"PlayerID": "a" * 64, "PlayerName": "Aurora"},
+            "ArtifactType": "Shield",
+            "ArtifactLevel": 6,
+            "YieldBonusBefore": 25,
+            "YieldBonusAfter": 50,
+            "QuantumStarID": "b" * 64,
+            "Corporation": {"CorporationID": "c" * 64, "CorporationName": "Sample Corp A"},
+            "EventType": "QuantumStarArtifactBoosted",
+            "Timestamp": "2026-12-17T16:19:36.4420167Z",
+        }
+    )
+    assert ev.details["YieldBonusBefore"] == 25 and ev.details["YieldBonusAfter"] == 50

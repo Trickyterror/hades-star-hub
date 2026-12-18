@@ -386,8 +386,26 @@ def _qs_corp(
 ) -> dict[str, Any]:
     cid = s["corporation_id"]
     members = sorted(s.get("gate_members") or [], key=lambda m: search.fold(m["name"]) or m["name"])
+    ended = next(
+        (e for e in events if e["corporation_id"] == cid and e["event_type"] == "QuantumStarFlareupEnded"),
+        None,
+    )
+    if ended and ended["at"] > s.get("updated", ""):  # a flare-up ended since the last schedule post
+        s = {
+            **s,
+            "in_flareup": False,
+            "current_flareup_end": None,
+            "next_flareup_start": ended.get("next_flareup_start") or s.get("next_flareup_start"),
+        }
     return {
         **s,
+        "last_flareup": {
+            "ended": (ended.get("details") or {}).get("FlareupEnd") or ended["at"],
+            "hydrogen": ended.get("hydrogen") or [],
+            "bases_left": (ended.get("details") or {}).get("BasesNotDestroyed") or [],
+        }
+        if ended
+        else None,
         "name": names.get(cid) or cid[:8],
         "art": art.get(cid),
         "gate_members": [{**m, "known": m["player_id"] in known} for m in members],

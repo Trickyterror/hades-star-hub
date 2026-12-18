@@ -135,7 +135,7 @@ def test_poll_live_imports_then_skips_unchanged(store: Any) -> None:
     archived: list[str] = []
     fetch = FakeFeed(FEED)
     stats = poll_live(store, "https://example.test/live.json", fetch, lambda u, b: archived.append(u))
-    assert stats == {"matches": 4, "changed": 4, "rejected": 0, "skipped_unchanged": 0}
+    assert stats == {"matches": 4, "changed": 4, "rejected": 0, "skipped_unchanged": 0, "transports": 0}
     assert store.get_state(LIVE_STATE_KEY) == T1 and archived == [T1]
     stats = poll_live(store, "https://example.test/live.json", fetch, lambda u, b: archived.append(u))
     assert stats["skipped_unchanged"] == 1 and archived == [T1]

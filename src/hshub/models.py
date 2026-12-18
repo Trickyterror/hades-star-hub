@@ -222,12 +222,20 @@ class Badge:
 
 
 @dataclass(frozen=True)
+class LivePlayer:
+    player_id: str
+    name: str
+    ships: tuple[tuple[str, int], ...]  # (ShipType, ShipLevel)
+
+
+@dataclass(frozen=True)
 class LiveSide:
     corporation: Corporation
     badge: Badge | None
     score: int
     level: int | None
     xp: int | None
+    players: tuple[LivePlayer, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -273,6 +281,7 @@ def _live_side(raw: dict[str, Any], n: int) -> LiveSide:
         return None if v is None else _int(v, key, 0, hi)
 
     return LiveSide(
+        players=_live_players(raw.get(f"Corporation{n}Players")),
         corporation=Corporation(
             _hex64(raw.get(f"Corporation{n}Id"), f"Corporation{n}Id"),
             _name(raw.get(f"Corporation{n}Name"), f"Corporation{n}Name"),
@@ -282,6 +291,27 @@ def _live_side(raw: dict[str, Any], n: int) -> LiveSide:
         level=opt(f"Corporation{n}Level", 1000),
         xp=opt(f"Corporation{n}XP", 10**12),
     )
+
+
+def _live_players(raw: Any) -> tuple[LivePlayer, ...]:
+    """Corporation{n}Players: each player's ships. Bad entries are skipped, not fatal."""
+    out = []
+    for p in raw[:60] if isinstance(raw, list) else []:
+        if not (isinstance(p, dict) and isinstance(p.get("PlayerID"), str) and HEX64.match(p["PlayerID"])):
+            continue
+        raw_ships: list[Any] = p["Ships"] if isinstance(p.get("Ships"), list) else []
+        ships = tuple(
+            (str(sh["ShipType"])[:32], sh["ShipLevel"])
+            for sh in raw_ships[:10]
+            if isinstance(sh, dict)
+            and isinstance(sh.get("ShipType"), str)
+            and isinstance(sh.get("ShipLevel"), int)
+            and not isinstance(sh.get("ShipLevel"), bool)
+            and 0 < sh["ShipLevel"] <= 100
+        )
+        name = p.get("PlayerName")
+        out.append(LivePlayer(p["PlayerID"], name.strip()[:64] if isinstance(name, str) else "?", ships))
+    return tuple(out)
 
 
 SLOT_TEAMS = {0: "A", 1: "B"}  # the game's slot -> our team key (A = WS1/Kronos, B = WS2/Gaia)
