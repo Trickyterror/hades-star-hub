@@ -33,6 +33,7 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
     names = dict(roster)
     enemies: dict[str, dict[str, Any]] = {}
     lost_ships: dict[str, Counter[str]] = {pid: Counter() for pid in roster}
+    fits: dict[str, dict[str, dict[str, Any]]] = {}  # player -> ship -> latest fit
     scores = []
     relics = {"ours": None, "theirs": None}
     for e in posts:
@@ -55,6 +56,16 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
         elif t == "WhiteStarShipWarpedOut" and owner and _ours(e):
             names.setdefault(owner["player_id"], owner["name"])
             stats.setdefault(owner["player_id"], Counter())["warps"] += 1
+        elif t == "WhiteStarShipWarpedIn" and owner and _ours(e):
+            names.setdefault(owner["player_id"], owner["name"])
+            stats.setdefault(owner["player_id"], Counter())["entries"] += 1
+        if t.startswith("WhiteStarShip") and owner and _ours(e) and e.get("modules"):
+            ship = str(d.get("ShipType") or "Ship")
+            fits.setdefault(owner["player_id"], {})[ship] = {
+                "ship": ship,
+                "level": d.get("ShipLevel"),
+                "modules": e["modules"],
+            }  # the latest post wins
         elif t == "WhiteStarRelicDelivered":
             if isinstance(e.get("our_score"), int):
                 scores.append({"at": e["at"], "ours": e["our_score"], "theirs": e.get("opponent_score")})
@@ -71,6 +82,8 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
                 "kills": c["kills"],
                 "lost": c["lost"],
                 "warps": c["warps"],
+                "entries": c["entries"],
+                "ships": sorted((fits.get(pid) or {}).values(), key=lambda f: f["ship"]),
                 "lost_ships": dict(lost_ships.get(pid) or {}),
             }
             for pid, c in stats.items()

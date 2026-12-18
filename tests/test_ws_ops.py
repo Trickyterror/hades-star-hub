@@ -361,35 +361,36 @@ def test_player_module_usage(store: Any) -> None:
 
     me = {"PlayerID": P[0][0], "PlayerName": "Pilot 1"}
 
-    def lost(ts: str, ship: str, mods: list[dict[str, Any]]) -> None:
-        process(
-            store,
-            live(
-                "WhiteStarShipDestroyed",
-                ts,
-                IsOurShip=True,
-                Player=me,
-                ShipType=ship,
-                ShipLevel=6,
-                Modules=mods,
-            ),
-        )
+    def post(kind: str, ts: str, ship: str, mods: list[dict[str, Any]], wid: str = WID) -> None:
+        fields = {"IsOurShip": True, "Player": me, "ShipType": ship, "ShipLevel": 6, "Modules": mods}
+        process(store, live(f"WhiteStarShip{kind}", ts, WhiteStarID=wid, **fields))
 
     def mod(name: str, level: int, qt: str | None = None, ql: int = 0) -> dict[str, Any]:
         return {"Name": name, "Level": level, "QuantumType": qt, "QuantumLevel": ql}
 
-    lost("2026-12-16T10:00:00Z", "Battleship", [mod("ChainRay", 12), mod("AlphaShield", 12)])
-    lost(
+    other = "9" * 64
+    post(
+        "WarpedIn", "2026-12-16T09:00:00Z", "Battleship", [mod("ChainRay", 12), mod("AlphaShield", 12)], other
+    )
+    post(
+        "Destroyed",
+        "2026-12-16T10:00:00Z",
+        "Battleship",
+        [mod("ChainRay", 12), mod("AlphaShield", 12)],
+        other,
+    )
+    post(
+        "Destroyed",
         "2026-12-17T10:00:00Z",
         "Battleship",
-        [mod("ChainRay", 13), mod("RocketDrone", 13, "Dark", 1), {"Name": "x y"}],
+        [mod("ChainRay", 13), mod("RocketDrone", 13, "Dark", 1)],
     )
-    lost("2026-12-17T11:00:00Z", "Transport", [mod("Teleport", 14)])
+    post("WarpedOut", "2026-12-17T11:00:00Z", "Transport", [mod("Teleport", 14), {"Name": "x y"}])
     use = module_usage(store.white_star_activity(100), P[0][0])
-    assert use["ships_seen"] == 3 and use["since"].startswith("2026-12-16T10:00")
+    assert use["ships_seen"] == 3 and use["since"].startswith("2026-12-16T09:00")  # trips, not posts
     rows = [(r["ship"], r["module"], r["times"], r["level"], r.get("quantum")) for r in use["modules"]]
     assert rows == [
-        ("Battleship", "ChainRay", 2, 13, None),  # most used, at its latest level
+        ("Battleship", "ChainRay", 2, 13, None),  # in 2 White Stars, at its latest level
         ("Battleship", "RocketDrone", 1, 13, "Dark"),
         ("Battleship", "AlphaShield", 1, 12, None),
         ("Transport", "Teleport", 1, 14, None),

@@ -64,10 +64,31 @@ def now_utc() -> datetime:
     return datetime.now(UTC)
 
 
+def one_per_match(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The live file can move a match's StartTime by a few seconds between updates, which
+    leaves older copies stored under the old start: keep each solar system's newest copy."""
+    best: dict[Any, dict[str, Any]] = {}
+    for w in rows:
+        key = (w.get("solar_system_id") or w.get("match_id") or id(w), w["corporation"]["corporation_id"])
+        if key not in best or (w.get("feed_updated") or "", w["start_time"]) > (
+            best[key].get("feed_updated") or "",
+            best[key]["start_time"],
+        ):
+            best[key] = w
+    return [
+        w
+        for w in rows
+        if best.get(
+            (w.get("solar_system_id") or w.get("match_id") or id(w), w["corporation"]["corporation_id"])
+        )
+        is w
+    ]
+
+
 def active_white_stars_for(store: Any, corp_id: str) -> list[dict[str, Any]]:
     """In-progress White Stars: the live feed when it has any (it has levels), else the
     corp's own channel (start messages without an end)."""
-    live = [w for w in store.corp_live_white_stars(corp_id, 5) if still_running(w)]
+    live = one_per_match([w for w in store.corp_live_white_stars(corp_id, 10) if still_running(w)])
     channel = [w for w in store.corp_channel_active_white_stars(corp_id) if still_running(w)]
     if not live:
         return channel
@@ -88,7 +109,7 @@ def active_white_stars_for(store: Any, corp_id: str) -> list[dict[str, Any]]:
 def all_active_white_stars(store: Any, limit: int) -> list[dict[str, Any]]:
     """Every in-progress White Star: the live feed's, plus those our corps' channel reports for
     any featured corp the feed doesn't cover (the White Stars page and the corp cards agree)."""
-    rows = [w for w in store.active_white_stars(limit) if still_running(w)]
+    rows = one_per_match([w for w in store.active_white_stars(limit + 20) if still_running(w)])
     covered = {side["corporation_id"] for w in rows for side in (w["corporation"], w["opponent"])}
     for cid in featured_ids():
         if cid not in covered:

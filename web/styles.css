@@ -314,3 +314,4 @@ h3.sub { color: var(--muted); font-size: .85rem; text-transform: uppercase; lett
 
 .timeline { list-style: none; padding: 0; margin: 0; display: grid; gap: .35rem; }
 .timeline li { padding: .35rem .6rem; border-left: 2px solid var(--line); }
+.fits { display: grid; gap: .2rem; font-size: .85rem; min-width: 16rem; }
