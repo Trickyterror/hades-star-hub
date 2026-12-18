@@ -105,9 +105,10 @@ function liveTable(rows, perspective) {
          w.head_to_head && (w.head_to_head.win + w.head_to_head.loss + w.head_to_head.draw)
            ? h("b", {}, wld(w.head_to_head))
            : h("span", { class: "muted" }, "first meeting"),
-         fmtDay(w.start_time),
+         matchLink(w.white_star_id, w.corporation.corporation_id, fmtDay(w.start_time)),
          h("span", { title: fmtDate(w.scheduled_end) }, fmtRelative(w.scheduled_end))]
-      : [`${w.corporation.name} (${levelText(w.corporation)})`, `${w.opponent.name} (${levelText(w.opponent)})`,
+      : [`${w.corporation.name} (${levelText(w.corporation)})`,
+         matchLink(w.white_star_id, w.corporation.corporation_id, `${w.opponent.name} (${levelText(w.opponent)})`),
          fmtDay(w.start_time), h("span", { title: fmtDate(w.scheduled_end) }, fmtRelative(w.scheduled_end))]),
     "No White Stars in progress.");
 }
@@ -259,6 +260,9 @@ function teamCards(teams) {
 
 const corpLink = (id, name) => h("a", { href: `#/corp/${id}` }, name);
 const playerLink = (id, name) => h("a", { href: `#/player/${id}` }, name);
+// A White Star match page, when we have the corp channel's record of it.
+const matchHref = (wid, cid) => (HEX64.test(wid || "") && HEX64.test(cid || "") ? `#/whitestar/${wid}/${cid}` : null);
+const matchLink = (wid, cid, text) => { const href = matchHref(wid, cid); return href ? h("a", { href }, text) : text; };
 const resultBadge = (r) => h("span", { class: `badge ${r}` }, r.toUpperCase());
 
 // The corp's recent White Stars, with a button that loads its whole history, by year.
@@ -298,11 +302,12 @@ function wsTable(rows, perspective, teamNames) {
   return table(
     withXp ? [...head, "XP", "Players"] : head,
     rows.map((w) => {
+      const linked = w.source === "channel" || w.source === undefined;
       const cells = [
         fmtDay(w.ended_at),
         perspective ? resultBadge(w.result) : w.corporation_name,
         `${w.score} – ${w.opponent_score}`,
-        w.opponent_name,
+        linked ? matchLink(w.match_id, w.corporation_id, w.opponent_name) : w.opponent_name,
       ];
       if (withTeam) cells.splice(1, 0, w.team ? h("span", { class: "badge team" }, teamNames[w.team] || w.team) : "–");
       if (withXp) {
@@ -326,7 +331,7 @@ function homeNow(c) {
     live.length
       ? live.map((w) => h("div", { class: "corp-now-row" },
           h("span", { class: "badge running" }, ((c.teams || []).find((t) => t.team === w.team) || {}).name || "White Star"),
-          h("span", {}, ` vs ${w.opponent.name}`),
+          h("span", {}, " vs ", matchLink(w.white_star_id, c.corporation_id, w.opponent.name)),
           h("span", { class: "muted", title: fmtDate(w.scheduled_end) }, ` · ends ${fmtRelative(w.scheduled_end)}`)))
       : h("div", { class: "corp-now-row muted" }, "No White Star running"),
     q
@@ -528,7 +533,8 @@ function playerWhiteStars(ws) {
     table(["Ended", "Corporation", "Opponent", "Score", "Result"],
       ws.matches.map((m) => [
         m.ended_at ? fmtDay(m.ended_at) : h("span", { class: "muted", title: "From the tracking sheet; no date was recorded" }, m.period || "–"),
-        m.corporation_name || "–", m.opponent_name, `${m.score}–${m.opponent_score}`, resultBadge(m.result)]),
+        m.corporation_name || "–", matchLink(m.white_star_id, m.corporation_id, m.opponent_name),
+        `${m.score}–${m.opponent_score}`, resultBadge(m.result)]),
       "No White Stars recorded for this player."),
   ];
 }
@@ -591,6 +597,72 @@ function wsMembersTable(data) {
       ...kinds.map((k) => ({ label: activityLabel(k), cell: (p) => fmtNum((p.activity || {})[k] || 0), sort: (p) => (p.activity || {})[k] || null, desc: true })),
       { label: "Last White Star", cell: (p) => (p.last_played ? fmtDay(p.last_played) : "–"), sort: (p) => p.last_played, desc: true },
     ], players, "No member White Stars yet.", { col: 2, dir: -1 }),
+  ];
+}
+
+// ---- One White Star match ---------------------------------------------------------------
+const shipText = (d) => `${splitWords(String(d.ShipType || "ship"))}${d.ShipLevel ? ` L${d.ShipLevel}` : ""}`;
+function matchPost(e) {
+  const d = e.details || {};
+  const who = (role) => (e.players || []).find((p) => p.role === role);
+  const pl = (p, fallback) => (p ? playerLink(p.player_id, p.name) : fallback);
+  const owner = who("Player"), hit = who("LastDamagedBy");
+  if (e.event_type === "WhiteStarShipDestroyed") {
+    return d.IsOurShip
+      ? ["💥 ", h("b", {}, pl(owner, "One of ours")), `'s ${shipText(d)} destroyed`, hit ? [" by ", pl(hit)] : ""]
+      : ["🎯 ", hit ? [h("b", {}, pl(hit)), " destroyed "] : "Destroyed ", pl(owner, "an enemy"), `'s ${shipText(d)}`];
+  }
+  if (e.event_type === "WhiteStarShipWarpedOut") {
+    return ["🌀 ", d.IsOurShip ? h("b", {}, pl(owner, "One of ours")) : ["Enemy ", pl(owner, "?")], `'s ${shipText(d)} warped out`];
+  }
+  if (e.event_type === "WhiteStarRelicDelivered") {
+    return ["🔷 Relic delivered", e.our_score !== undefined ? ` · score ${e.our_score} – ${e.opponent_score}` : "",
+      d.OurRelicsDelivered !== undefined ? h("span", { class: "muted" }, ` (relics ${d.OurRelicsDelivered} – ${d.OpponentRelicsDelivered})`) : ""];
+  }
+  return [splitWords(e.event_type.replace(/^WhiteStar/, ""))];
+}
+
+async function viewMatch(wid, cid) {
+  const data = await api(`/api/whitestars/${wid}/${cid}`);
+  if (!data) return [h("h1", {}, "White Star not found"), h("p", { class: "muted" }, "Only White Stars posted in our corps' channels have a match page.")];
+  const m = data.match;
+  const done = Boolean(m.ended_at);
+  const result = done ? (m.score > m.opponent_score ? "win" : m.score < m.opponent_score ? "loss" : "draw") : null;
+  const t = m.totals;
+  return [
+    h("p", { class: "muted" }, corpLink(m.corporation_id, m.corporation_name), " › White Star"),
+    h("h1", {}, `${m.team_name || "White Star"} vs `, m.opponent_id ? corpLink(m.opponent_id, m.opponent_name) : m.opponent_name),
+    h("p", {},
+      done ? [resultBadge(result), ` ${m.score} – ${m.opponent_score} · ended ${fmtDate(m.ended_at)}`]
+        : [h("span", { class: "badge running" }, "In progress"), m.scheduled_end ? ` · ends ${fmtDate(m.scheduled_end)} (${fmtRelative(m.scheduled_end)})` : ""],
+      m.started_at ? ` · started ${fmtDate(m.started_at)}` : "",
+      m.is_underdog ? [" · ", h("span", { class: "badge" }, "Underdog")] : ""),
+    h("div", { class: "stats" },
+      h("div", {}, h("span", { class: "big" }, done ? `${m.score}–${m.opponent_score}` : "–"), h("span", {}, "Score")),
+      h("div", {}, h("span", { class: "big" }, fmtNum(t.kills)), h("span", {}, "Enemy ships destroyed")),
+      h("div", {}, h("span", { class: "big" }, fmtNum(t.lost)), h("span", {}, "Ships lost")),
+      h("div", {}, h("span", { class: "big" }, t.relics.ours !== null && t.relics.ours !== undefined ? `${t.relics.ours}–${t.relics.theirs}` : "–"), h("span", {}, "Relics delivered")),
+      m.xp_gained ? h("div", {}, h("span", { class: "big" }, `+${fmtNum(m.xp_gained)}`), h("span", {}, "XP")) : null),
+    h("h2", {}, `Our pilots (${m.players.filter((p) => p.in_roster).length})`),
+    table(["Pilot", "Kills", "Ships lost", "Warp-outs"],
+      m.players.map((p) => [
+        [playerLink(p.player_id, p.name), p.in_roster ? "" : h("span", { class: "muted" }, " (not on the start roster)")],
+        p.kills ? h("b", {}, String(p.kills)) : "0",
+        p.lost ? h("span", { title: Object.entries(p.lost_ships).map(([s, n]) => `${splitWords(s)} ×${n}`).join(", ") }, String(p.lost)) : "0",
+        String(p.warps)]),
+      "No roster was posted for this White Star."),
+    t.kills + t.lost === 0 && m.players.length
+      ? h("p", { class: "muted small" }, "Kills are known from Dec 17, 2026, when the game began naming who destroyed each ship.")
+      : null,
+    m.enemies.length ? [
+      h("h2", {}, `Enemy pilots seen${m.opponent_participants ? ` (${m.opponent_participants} in the match)` : ""}`),
+      table(["Pilot", "Kills on us", "Ships they lost"],
+        m.enemies.map((p) => [playerLink(p.player_id, p.name), p.kills ? h("b", {}, String(p.kills)) : "0", String(p.lost)]), ""),
+    ] : null,
+    h("h2", {}, "Timeline"),
+    data.activity.length
+      ? h("ul", { class: "timeline" }, data.activity.map((e) => h("li", {}, h("span", { class: "muted" }, `${fmtDate(e.at)}  `), matchPost(e))))
+      : h("p", { class: "muted" }, "No posts from this White Star yet."),
   ];
 }
 
@@ -984,6 +1056,7 @@ async function render() {
     let nodes;
     if (parts[0] === "corp" && HEX64.test(parts[1] || "")) nodes = await viewCorp(parts[1]);
     else if (parts[0] === "player" && HEX64.test(parts[1] || "")) nodes = await viewPlayer(parts[1]);
+    else if (parts[0] === "whitestar" && HEX64.test(parts[1] || "") && HEX64.test(parts[2] || "")) nodes = await viewMatch(parts[1], parts[2]);
     else if (parts[0] === "whitestars") nodes = await viewWhiteStars();
     else if (parts[0] === "redstars" && /^\d{4}-\d{2}-\d{2}$/.test(parts[1] || "")) nodes = await viewRedStarEvent(parts[1]);
     else if (parts[0] === "redstars") nodes = await viewRedStars();

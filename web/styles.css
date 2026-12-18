@@ -311,3 +311,6 @@ h3.sub { color: var(--muted); font-size: .85rem; text-transform: uppercase; lett
 .corp-now-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem; }
 .corp-now-row .badge { margin-right: .3rem; }
 .badge.qs { background: rgba(120, 160, 255, .18); color: #a9c4ff; }
+
+.timeline { list-style: none; padding: 0; margin: 0; display: grid; gap: .35rem; }
+.timeline li { padding: .35rem .6rem; border-left: 2px solid var(--line); }

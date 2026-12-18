@@ -191,6 +191,9 @@ class Store(Protocol):
     def white_star_activity(self, limit: int) -> list[dict[str, Any]]:
         """Live White Star posts across our corps, newest first."""
 
+    def channel_white_star(self, white_star_id: str, corp_id: str) -> dict[str, Any] | None:
+        """One match from the corp channel, as stored."""
+
     def quantum_star_events(self, limit: int) -> list[dict[str, Any]]:
         """Quantum Star activity across corps, newest first."""
 
@@ -876,6 +879,10 @@ class MemoryStore:
             return False
         self.ws_activity[key] = json.loads(json.dumps(ev.entry()))
         return True
+
+    def channel_white_star(self, white_star_id: str, corp_id: str) -> dict[str, Any] | None:
+        m = self.channel_ws.get(f"{white_star_id}#{corp_id}")
+        return json.loads(json.dumps(m)) if m else None
 
     def white_star_activity(self, limit: int) -> list[dict[str, Any]]:
         rows = sorted(self.ws_activity.items(), key=lambda kv: (kv[0][1], kv[0][0]), reverse=True)

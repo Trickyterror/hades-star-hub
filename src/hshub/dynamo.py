@@ -956,6 +956,10 @@ class DynamoStore:
             )
         return True
 
+    def channel_white_star(self, white_star_id: str, corp_id: str) -> dict[str, Any] | None:
+        res = self.db.get_item(TableName=self.table, Key=_key(f"WSW#{white_star_id}#{corp_id}", "WSW"))
+        return _plain(res["Item"]) if "Item" in res else None
+
     def white_star_activity(self, limit: int) -> list[dict[str, Any]]:
         return [json.loads(r["data"]) for r in self._gsi("GSI1", "WSACT", limit=limit, newest_first=True)]
 

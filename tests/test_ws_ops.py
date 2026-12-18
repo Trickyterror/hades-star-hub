@@ -395,3 +395,52 @@ def test_player_module_usage(store: Any) -> None:
         ("Transport", "Teleport", 1, 14, None),
     ]
     assert module_usage(store.white_star_activity(100), P[1][0])["modules"] == []
+
+
+def test_match_page(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hshub.handlers import api
+
+    monkeypatch.setenv("WS_CORPS", json.dumps([{"id": T, "slots": ["Kronos", "Gaia"]}]))
+    process(store, started())
+    me = {"PlayerID": P[0][0], "PlayerName": "Pilot 1"}
+    foe = {"PlayerID": "f" * 64, "PlayerName": "Foe"}
+    for ts, ours, owner, by in (
+        ("2026-12-16T10:00:00Z", False, foe, me),
+        ("2026-12-16T11:00:00Z", False, foe, me),
+        ("2026-12-16T12:00:00Z", True, me, foe),
+    ):
+        process(
+            store,
+            live(
+                "WhiteStarShipDestroyed",
+                ts,
+                IsOurShip=ours,
+                Player=owner,
+                ShipType="Battleship",
+                ShipLevel=6,
+                LastDamagedBy=by,
+            ),
+        )
+    process(
+        store,
+        live(
+            "WhiteStarRelicDelivered",
+            "2026-12-16T13:00:00Z",
+            OurRelicsDelivered=1,
+            OpponentRelicsDelivered=0,
+            OurScore=3,
+            OpponentScore=0,
+        ),
+    )
+    status, body = api.route(f"/api/whitestars/{WID}/{T}", {}, store)
+    assert status == 200
+    m = body["match"]
+    assert (m["team_name"], m["opponent_name"], m["ended_at"]) == ("Kronos", "Italian Warrior", None)
+    assert m["scheduled_end"] == "2026-12-20T22:40:04Z"
+    top = m["players"][0]
+    assert (top["name"], top["kills"], top["lost"], top["lost_ships"]) == ("Pilot 1", 2, 1, {"Battleship": 1})
+    assert [p["name"] for p in m["players"]] == ["Pilot 1", "Pilot 2", "Pilot 3"]
+    assert m["enemies"] == [{"player_id": "f" * 64, "name": "Foe", "kills": 1, "lost": 2}]
+    assert m["totals"] == {"kills": 2, "lost": 1, "relics": {"ours": 1, "theirs": 0}}
+    assert len(body["activity"]) == 4
+    assert api.route(f"/api/whitestars/{'0' * 64}/{T}", {}, store)[0] == 404
