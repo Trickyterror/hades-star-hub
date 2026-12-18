@@ -327,3 +327,6 @@ table.grid .grid-empty { color: var(--muted, #6b7280); opacity: .45; }
 table.grid .grid-hit { font-weight: 700; border-radius: 4px; }
 table.grid .grid-hit.good { background: rgba(59, 165, 93, .22); }
 table.grid .grid-hit.bad { background: rgba(214, 40, 48, .22); }
+.corp-tile.qs.soon { border-color: #f0b232; box-shadow: 0 0 0 2px rgba(240, 178, 50, .55), 0 0 22px rgba(240, 178, 50, .35); }
+.corp-tile.qs.soon .qs-status .big { color: #f5c451; }
+.badge.soon { background: rgba(240, 178, 50, .22); color: #f5c451; border: 1px solid rgba(240, 178, 50, .6); font-weight: 700; }

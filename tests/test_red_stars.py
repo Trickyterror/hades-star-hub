@@ -220,6 +220,12 @@ def test_members_tab(
 
     status, body = route(f"/api/players/{MENEMYR}", {}, store)
     assert [e["season"] for e in body["red_star_events"]] == [58, 36]
+    p = body["player"]
+    assert (p["solo_runs"], p["shared_runs"]) == (m.get("solo_red_stars", 0), m.get("shared_red_stars", 0))
+    assert (
+        sum(s["solo_runs"] + s["shared_runs"] for s in p["stats"].values())
+        == p["solo_runs"] + p["shared_runs"]
+    )
 
 
 def test_combined_seasons_are_labelled(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:

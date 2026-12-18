@@ -358,9 +358,11 @@ class DynamoStore:
             for p in contributors:
                 items.append(self._stats_op(p["player_id"], "ALL", runs=1, **{crew: 1}))
                 if pts is not None:
-                    items.append(self._stats_op(p["player_id"], label, runs=1, pts_sum=pts, pts_n=1))
+                    items.append(
+                        self._stats_op(p["player_id"], label, runs=1, pts_sum=pts, pts_n=1, **{crew: 1})
+                    )
                 else:
-                    items.append(self._stats_op(p["player_id"], label, runs=1))
+                    items.append(self._stats_op(p["player_id"], label, runs=1, **{crew: 1}))
             if not self._tx(items):
                 return
             run["counted"] = True
@@ -1471,7 +1473,13 @@ class DynamoStore:
             return None
         stats = {r["SK"][6:]: stats_view(r) for r in rows if r["SK"].startswith("STATS#")}
         total = stats.pop("ALL", {"runs": 0})
-        return {**_strip(prof), "total_runs": total["runs"], "stats": dict(sorted(stats.items()))}
+        return {
+            **_strip(prof),
+            "total_runs": total["runs"],
+            "solo_runs": total.get("solo_runs", 0),
+            "shared_runs": total.get("shared_runs", 0),
+            "stats": dict(sorted(stats.items())),
+        }
 
     def find_player(self, name: str) -> list[dict[str, Any]]:
         return [_strip(p) for p in self._gsi("GSI2", f"PNAME#{name_key(name)}", limit=10)]
