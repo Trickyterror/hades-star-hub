@@ -481,6 +481,7 @@ async function viewPlayer(id) {
     h("h1", {}, p.name),
     h("p", {}, "Corporation: ", corpLink(p.corporation_id, p.corporation_name || "view"), ` · ${fmtNum(p.total_runs)} Red Stars tracked`),
     playerWhiteStars(data.white_stars),
+    playerModules(data.ws_modules),
     h("h2", {}, "Red Stars"),
     table(["Star", "Runs", "Avg time", "Avg points", "Best"],
       levels.map(([label, s]) => [label, fmtNum(s.runs), fmtDur(s.avg_duration_s), fmtNum(s.avg_points), fmtNum(s.best_points)]),
@@ -489,6 +490,28 @@ async function viewPlayer(id) {
     table(["Season", "Event", "Corporation", "Points", "Runs"],
       (data.red_star_events || []).map((e) => [playerSeasonText(e), eventLink({ event: e.event, ends: addDay(e.event) }), e.corporation_name || "–", h("b", {}, fmtNum(e.points)), fmtNum(e.runs)]),
       "No Red Star Event points recorded."),
+  ];
+}
+
+// "ChainRayDrone" -> "Chain Ray Drone"
+const moduleName = (n) => String(n).replace(/([a-z])([A-Z0-9])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+
+function playerModules(m) {
+  if (!m || !m.modules.length) return null;
+  const ships = [...new Set(m.modules.map((r) => r.ship))];
+  return [
+    h("h2", {}, "White Star modules"),
+    h("p", { class: "muted" },
+      `From ${fmtNum(m.ships_seen)} destroyed ship${m.ships_seen === 1 ? "" : "s"} since ${fmtDay(m.since)}: `,
+      "the modules fitted most often, and the level last seen."),
+    ships.map((ship) => [
+      h("h3", { class: "sub" }, moduleName(ship)),
+      table(["Module", "Times fitted", "Last level", "Quantum"],
+        m.modules.filter((r) => r.ship === ship).map((r) => [
+          moduleName(r.module), fmtNum(r.times), h("b", { title: `Seen ${fmtDate(r.at)}` }, String(r.level)),
+          r.quantum ? `${r.quantum} ${r.quantum_level}` : h("span", { class: "muted" }, "–")]),
+        ""),
+    ]),
   ];
 }
 

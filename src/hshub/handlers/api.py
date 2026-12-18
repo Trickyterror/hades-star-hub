@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .. import corp_names, rse_board, runtime, search, ws_teams
+from .. import corp_names, rse_board, runtime, search, ws_activity, ws_teams
 from ..models import HEX64
 from ..store import name_key, rse_event_for_season, rse_season
 
@@ -647,6 +647,7 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
                 "player": {**p, "corporation_name": names.get(p["corporation_id"])},
                 "red_star_events": rse,
                 "white_stars": store.player_white_stars(m.group(1)),
+                "ws_modules": ws_activity.module_usage(store.white_star_activity(5000), m.group(1)),
             }
         if name == "player_search":
             q = qs.get("name", "")[:64]
