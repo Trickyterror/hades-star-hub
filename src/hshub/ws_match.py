@@ -83,6 +83,8 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
     enemies: dict[str, dict[str, Any]] = {}
     lost_ships: dict[str, Counter[str]] = {pid: Counter() for pid in roster}
     kill_ships: dict[str, Counter[str]] = {}  # our pilot -> enemy ship types destroyed
+    grid_kills: dict[str, Counter[str]] = {}  # our pilot -> enemy pilot -> ships of theirs destroyed
+    grid_losses: dict[str, Counter[str]] = {}  # our pilot -> enemy pilot -> ships of ours they destroyed
     fits: dict[str, dict[str, dict[str, Any]]] = {}  # player -> ship -> latest fit
     scores = []
     relics = {"ours": None, "theirs": None}
@@ -97,6 +99,7 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
                 if hit:
                     foe = enemies.setdefault(hit["player_id"], {"name": hit["name"], "kills": 0, "lost": 0})
                     foe["kills"] += 1
+                    grid_losses.setdefault(owner["player_id"], Counter())[hit["player_id"]] += 1
             else:
                 foe = enemies.setdefault(owner["player_id"], {"name": owner["name"], "kills": 0, "lost": 0})
                 foe["lost"] += 1
@@ -104,6 +107,7 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
                     names.setdefault(hit["player_id"], hit["name"])
                     stats.setdefault(hit["player_id"], Counter())["kills"] += 1
                     kill_ships.setdefault(hit["player_id"], Counter())[str(d.get("ShipType") or "Ship")] += 1
+                    grid_kills.setdefault(hit["player_id"], Counter())[owner["player_id"]] += 1
         elif t == "WhiteStarShipWarpedOut" and owner and _ours(e):
             names.setdefault(owner["player_id"], owner["name"])
             stats.setdefault(owner["player_id"], Counter())["warps"] += 1
@@ -177,6 +181,10 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
         "totals": {"kills": kills, "lost": lost, "relics": relics},
         "scores": scores,
         "relic_credits": credits,
+        "grid": {
+            "kills": {k: dict(v) for k, v in grid_kills.items()},
+            "losses": {k: dict(v) for k, v in grid_losses.items()},
+        },
         "unclaimed_relics": sum(c["relics"] for c in credits if not c["player"]),
         "posts": len(posts),
     }

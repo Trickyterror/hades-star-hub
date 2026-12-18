@@ -89,7 +89,7 @@ def test_only_our_kronos_starts_are_followed(store: Any) -> None:
     assert op["kind"] == "start"
 
 
-def test_a_whole_kronos_match(store: Any) -> None:
+def test_a_whole_kronos_match(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     linked(store)
     process(store, started())
     rest = FakeRest()
@@ -175,12 +175,17 @@ def test_a_whole_kronos_match(store: Any) -> None:
     process(store, live("WhiteStarEnded", "2026-12-17T08:00:00Z", OurScore=30, OpponentScore=12, Result="Win",
                         Opponent={"CorporationID": ENEMY, "CorporationName": "Italian Warrior"},
                         XPGained=100, StartTime="2026-12-15T22:40:04Z"))  # fmt: skip
+    monkeypatch.setenv("SITE_URL", "https://site.example")
     rest = FakeRest()
     send(store, rest, "2026-12-17T08:01:00+00:00")
     (nova,) = rest.posts()
-    assert nova["content"].startswith("🌟 **Nova!** 🏆 Victory against **Italian Warrior**: **30–12**")
+    lines = nova["content"].split("\n")
+    assert lines[0] == "🌟 **Nova!** 🏆 **Kronos** beat **Italian Warrior** **30–12** (by 18)!"
+    assert lines[1] == "📊 First time we've met **Italian Warrior**."
     assert "Most destroyed enemy: **Foe** (1 time)" in nova["content"]
     assert "Enemy ships destroyed: 1 · 💥 Ships we lost: 1" in nova["content"]
+    assert f"📈 Full match stats: <https://site.example/#/whitestar/{WID}/{T}>" in lines
+    assert ("PATCH", "/channels/555") in [(m, p) for m, p, _ in rest.calls]  # archived
     rest = FakeRest()
     send(store, rest, "2026-12-18T08:01:00+00:00")
     assert [(m, p) for m, p, _ in rest.calls] == [
@@ -444,6 +449,7 @@ def test_match_page(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     assert [p["name"] for p in m["players"]] == ["Pilot 1", "Pilot 2", "Pilot 3"]
     assert m["enemies"] == [{"player_id": "f" * 64, "name": "Foe", "kills": 1, "lost": 2}]
     assert m["totals"] == {"kills": 2, "lost": 1, "relics": {"ours": 1, "theirs": 0}}
+    assert m["grid"] == {"kills": {P[0][0]: {"f" * 64: 2}}, "losses": {P[0][0]: {"f" * 64: 1}}}
     assert len(body["activity"]) == 4
     assert api.route(f"/api/whitestars/{'0' * 64}/{T}", {}, store)[0] == 404
 
@@ -479,3 +485,33 @@ def test_relics_credited_to_the_transport_that_warped_out(store: Any) -> None:
     acts = [e for e in store.white_star_activity(100) if e["white_star_id"] == WID]
     credits = [(c["player"] and c["player"]["name"], c["relics"], c["points"]) for c in relic_credits(acts)]
     assert credits == [("Pilot 1", 2, 2), (None, 3, 3), ("Pilot 2", 2, 4)]
+
+
+def test_closing_post_record_and_runs() -> None:
+    state = {"white_star_id": WID, "team": "Kronos", "opponent": "Internationals", "score": [14, 9]}
+    match = {"team": "A", "opponent_id": ENEMY}
+
+    def row(
+        i: int, result: str, team: str = "A", opp: str | None = ENEMY, name: str = "Internationals"
+    ) -> dict[str, Any]:
+        return {"match_id": f"m{i}", "ended_at": f"2026-12-{i:02d}T00:00:00Z", "result": result, "team": team,
+                "opponent_id": opp, "opponent_name": name}  # fmt: skip
+
+    history = [
+        row(1, "loss"),  # vs them
+        row(3, "win", opp=None, name="INTERNATIONALS"),  # from the sheet: no id, same name
+        row(5, "loss", opp="x" * 64, name="Someone"),
+        row(7, "win", opp="x" * 64, name="Someone"),
+        row(8, "win", team="B", opp="y" * 64, name="Other"),
+        {**row(9, "win"), "match_id": WID},  # this match
+    ]
+    lines = ws_ops.result_lines(state, match, history)
+    assert lines[0] == "🌟 **Nova!** 🏆 **Kronos** beat **Internationals** **14–9** (by 5)!"
+    assert (
+        lines[1] == "📊 Against **Internationals**: 2–1–0 all time (won–lost–drawn) · "
+        "our 2nd win in a row against them."
+    )
+    assert lines[2] == "🔥 Kronos's run: 2 wins in a row."  # Gaia's win on the 8th isn't Kronos's
+    lost = ws_ops.result_lines({**state, "score": [9, 9]}, match, history[:-1])  # not recorded yet
+    assert lost[0] == "🌟 **Nova!** **Kronos** drew with **Internationals** **9–9**."
+    assert len(lost) == 2
