@@ -315,3 +315,7 @@ h3.sub { color: var(--muted); font-size: .85rem; text-transform: uppercase; lett
 .timeline { list-style: none; padding: 0; margin: 0; display: grid; gap: .35rem; }
 .timeline li { padding: .35rem .6rem; border-left: 2px solid var(--line); }
 .fits { display: grid; gap: .2rem; font-size: .85rem; min-width: 16rem; }
+.mod { display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap; }
+.mod-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none;
+  border-radius: 50%; background: color-mix(in srgb, var(--mod) 18%, transparent); border: 1px solid color-mix(in srgb, var(--mod) 45%, transparent); }
+.mod-list { display: inline-flex; flex-wrap: wrap; gap: .25rem .7rem; }
