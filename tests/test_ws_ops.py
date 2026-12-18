@@ -440,6 +440,7 @@ def test_match_page(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     assert m["scheduled_end"] == "2026-12-20T22:40:04Z"
     top = m["players"][0]
     assert (top["name"], top["kills"], top["lost"], top["lost_ships"]) == ("Pilot 1", 2, 1, {"Battleship": 1})
+    assert top["kill_ships"] == {"Battleship": 2}
     assert [p["name"] for p in m["players"]] == ["Pilot 1", "Pilot 2", "Pilot 3"]
     assert m["enemies"] == [{"player_id": "f" * 64, "name": "Foe", "kills": 1, "lost": 2}]
     assert m["totals"] == {"kills": 2, "lost": 1, "relics": {"ours": 1, "theirs": 0}}

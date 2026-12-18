@@ -33,6 +33,7 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
     names = dict(roster)
     enemies: dict[str, dict[str, Any]] = {}
     lost_ships: dict[str, Counter[str]] = {pid: Counter() for pid in roster}
+    kill_ships: dict[str, Counter[str]] = {}  # our pilot -> enemy ship types destroyed
     fits: dict[str, dict[str, dict[str, Any]]] = {}  # player -> ship -> latest fit
     scores = []
     relics = {"ours": None, "theirs": None}
@@ -53,6 +54,7 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
                 if hit:
                     names.setdefault(hit["player_id"], hit["name"])
                     stats.setdefault(hit["player_id"], Counter())["kills"] += 1
+                    kill_ships.setdefault(hit["player_id"], Counter())[str(d.get("ShipType") or "Ship")] += 1
         elif t == "WhiteStarShipWarpedOut" and owner and _ours(e):
             names.setdefault(owner["player_id"], owner["name"])
             stats.setdefault(owner["player_id"], Counter())["warps"] += 1
@@ -85,6 +87,7 @@ def match_view(m: dict[str, Any], activity: list[dict[str, Any]], team_name: str
                 "entries": c["entries"],
                 "ships": sorted((fits.get(pid) or {}).values(), key=lambda f: f["ship"]),
                 "lost_ships": dict(lost_ships.get(pid) or {}),
+                "kill_ships": dict((kill_ships.get(pid) or Counter()).most_common()),
             }
             for pid, c in stats.items()
         ),
