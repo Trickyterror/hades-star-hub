@@ -26,7 +26,8 @@ def main() -> None:
         o["Key"]
         for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=f"discord/{channel}/")
         for o in page.get("Contents", [])
-        if "WhiteStarShipDestroyed" in o["Key"] and o["LastModified"].isoformat() >= "2026-12-14"
+        if any(t in o["Key"] for t in ("WhiteStarShipDestroyed", "WhiteStarShipWarped"))
+        and o["LastModified"].isoformat() >= "2026-12-14"
     ]
 
     def get(k: str) -> Any:
@@ -52,7 +53,7 @@ def main() -> None:
             if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
             missing += 1
-    print(f"{len(keys)} destroyed posts, {len(posts)} with modules: {done} updated, {missing} not stored")
+    print(f"{len(keys)} ship posts, {len(posts)} with modules: {done} updated, {missing} not stored")
 
 
 if __name__ == "__main__":

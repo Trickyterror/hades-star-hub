@@ -507,11 +507,11 @@ function playerModules(m) {
   return [
     h("h2", {}, "White Star modules"),
     h("p", { class: "muted" },
-      `From ${fmtNum(m.ships_seen)} destroyed ship${m.ships_seen === 1 ? "" : "s"} since ${fmtDay(m.since)}: `,
-      "the modules fitted most often, and the level last seen."),
+      `From their ships in ${fmtNum(m.ships_seen)} White Star trip${m.ships_seen === 1 ? "" : "s"} since ${fmtDay(m.since)}: `,
+      "the modules fitted most often (times = White Stars fitted), and the level last seen."),
     ships.map((ship) => [
       h("h3", { class: "sub" }, moduleName(ship)),
-      table(["Module", "Times fitted", "Last level", "Quantum"],
+      table(["Module", "White Stars fitted", "Last level", "Quantum"],
         m.modules.filter((r) => r.ship === ship).map((r) => [
           moduleName(r.module), fmtNum(r.times), h("b", { title: `Seen ${fmtDate(r.at)}` }, String(r.level)),
           r.quantum ? `${r.quantum} ${r.quantum_level}` : h("span", { class: "muted" }, "–")]),
@@ -612,6 +612,10 @@ function matchPost(e) {
       ? ["💥 ", h("b", {}, pl(owner, "One of ours")), `'s ${shipText(d)} destroyed`, hit ? [" by ", pl(hit)] : ""]
       : ["🎯 ", hit ? [h("b", {}, pl(hit)), " destroyed "] : "Destroyed ", pl(owner, "an enemy"), `'s ${shipText(d)}`];
   }
+  if (e.event_type === "WhiteStarShipWarpedIn") {
+    return ["🛬 ", d.IsOurShip ? h("b", {}, pl(owner, "One of ours")) : ["Enemy ", pl(owner, "?")], `'s ${shipText(d)} warped in`,
+      (e.modules || []).length ? h("span", { class: "muted" }, ` · ${e.modules.map((x) => `${moduleName(x.name)} ${x.level}`).join(", ")}`) : ""];
+  }
   if (e.event_type === "WhiteStarShipWarpedOut") {
     return ["🌀 ", d.IsOurShip ? h("b", {}, pl(owner, "One of ours")) : ["Enemy ", pl(owner, "?")], `'s ${shipText(d)} warped out`];
   }
@@ -644,12 +648,17 @@ async function viewMatch(wid, cid) {
       h("div", {}, h("span", { class: "big" }, t.relics.ours !== null && t.relics.ours !== undefined ? `${t.relics.ours}–${t.relics.theirs}` : "–"), h("span", {}, "Relics delivered")),
       m.xp_gained ? h("div", {}, h("span", { class: "big" }, `+${fmtNum(m.xp_gained)}`), h("span", {}, "XP")) : null),
     h("h2", {}, `Our pilots (${m.players.filter((p) => p.in_roster).length})`),
-    table(["Pilot", "Kills", "Ships lost", "Warp-outs"],
+    table(["Pilot", "Kills", "Ships lost", "Warp-ins", "Warp-outs", "Ships and modules"],
       m.players.map((p) => [
         [playerLink(p.player_id, p.name), p.in_roster ? "" : h("span", { class: "muted" }, " (not on the start roster)")],
         p.kills ? h("b", {}, String(p.kills)) : "0",
         p.lost ? h("span", { title: Object.entries(p.lost_ships).map(([s, n]) => `${splitWords(s)} ×${n}`).join(", ") }, String(p.lost)) : "0",
-        String(p.warps)]),
+        String(p.entries || 0), String(p.warps),
+        (p.ships || []).length
+          ? h("div", { class: "fits" }, p.ships.map((f) => h("div", {},
+              h("b", {}, `${moduleName(f.ship)}${f.level ? ` L${f.level}` : ""}: `),
+              h("span", { class: "muted" }, f.modules.map((x) => `${moduleName(x.name)} ${x.level}${x.quantum ? ` (${x.quantum} ${x.quantum_level})` : ""}`).join(", ")))))
+          : h("span", { class: "muted" }, "–")]),
       "No roster was posted for this White Star."),
     t.kills + t.lost === 0 && m.players.length
       ? h("p", { class: "muted small" }, "Kills are known from Dec 17, 2026, when the game began naming who destroyed each ship.")

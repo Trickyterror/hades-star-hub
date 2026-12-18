@@ -116,25 +116,31 @@ def parse_ws_activity(raw: Any) -> WhiteStarActivity:
     )
 
 
+SHIP_POSTS = ("WhiteStarShipWarpedIn", "WhiteStarShipWarpedOut", "WhiteStarShipDestroyed")  # carry Modules
+
+
 def module_usage(activity: list[dict[str, Any]], player_id: str) -> dict[str, Any]:
-    """A player's White Star modules, from their destroyed ships' posts: per ship and module, how
-    often it was fitted and its level (and quantum) the last time it was seen. Most used first."""
+    """A player's White Star modules, from their ships' posts (warped in, warped out, destroyed):
+    per ship and module, in how many White Stars it was fitted and its level (and quantum) the
+    last time it was seen. Most used first."""
     seen: dict[tuple[str, str], dict[str, Any]] = {}
-    ships = 0
+    trips: dict[tuple[str, str], set[str]] = {}  # (ship, module) -> White Stars
+    all_trips: set[tuple[str, str]] = set()
     first = None
     for e in activity:
-        if e.get("event_type") != "WhiteStarShipDestroyed" or not e.get("modules"):
+        if e.get("event_type") not in SHIP_POSTS or not e.get("modules"):
             continue
         if not any(p["role"] == "Player" and p["player_id"] == player_id for p in e.get("players", [])):
             continue
-        ships += 1
         first = min(first or e["at"], e["at"])
         ship = str((e.get("details") or {}).get("ShipType") or "Ship")
+        trip = str(e.get("white_star_id") or e["at"][:10])
+        all_trips.add((trip, ship))
         for m in e["modules"]:
-            row = seen.setdefault(
-                (ship, m["name"]), {"ship": ship, "module": m["name"], "times": 0, "at": ""}
-            )
-            row["times"] += 1
+            key = (ship, m["name"])
+            row = seen.setdefault(key, {"ship": ship, "module": m["name"], "times": 0, "at": ""})
+            trips.setdefault(key, set()).add(trip)
+            row["times"] = len(trips[key])
             if e["at"] >= row["at"]:  # the latest sighting's level
                 row.update(
                     at=e["at"],
@@ -143,4 +149,4 @@ def module_usage(activity: list[dict[str, Any]], player_id: str) -> dict[str, An
                     quantum_level=m.get("quantum_level"),
                 )
     rows = sorted(seen.values(), key=lambda r: (-r["times"], r["ship"], -r["level"], r["module"]))
-    return {"ships_seen": ships, "since": first, "modules": rows}
+    return {"ships_seen": len(all_trips), "since": first, "modules": rows}
