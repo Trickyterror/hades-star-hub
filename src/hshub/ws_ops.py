@@ -18,6 +18,7 @@ from typing import Any
 
 from .models import PayloadError, parse_ts
 from .search import fold
+from .store import name_key
 
 RETURN_AFTER = timedelta(hours=18)  # a destroyed ship may come back after this
 UNROLE_AFTER = timedelta(hours=24)  # members keep the role this long after nova
@@ -250,15 +251,89 @@ def welcome(state: dict[str, Any]) -> str:
     )
 
 
-def highlights(state: dict[str, Any]) -> str:
+def _nth(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def _run_of(rows: list[dict[str, Any]], result: str) -> int:
+    """How many of the newest rows in a row have this result."""
+    n = 0
+    for r in rows:
+        if r.get("result") != result:
+            break
+        n += 1
+    return n
+
+
+RESULT_WORD = {"win": ("win", "wins"), "loss": ("loss", "losses"), "draw": ("draw", "draws")}
+
+
+def result_lines(
+    state: dict[str, Any], match: dict[str, Any] | None, history: list[dict[str, Any]]
+) -> list[str]:
+    """The closing post's head: the result and margin, our record against this corp, and the
+    team's current run. `history`: the corp's finished White Stars, this one included."""
+    ours, theirs = state["score"]
+    team, opp = state.get("team") or "We", state["opponent"]
+    gap = abs(ours - theirs)
+    by = f" (by {gap})" if gap else ""
+    if ours > theirs:
+        head, result = f"🏆 **{team}** beat **{opp}** **{ours}–{theirs}**{by}!", "win"
+    elif ours < theirs:
+        head, result = f"**{team}** lost to **{opp}** **{ours}–{theirs}**{by}.", "loss"
+    else:
+        head, result = f"**{team}** drew with **{opp}** **{ours}–{theirs}**.", "draw"
+    lines = [f"🌟 **Nova!** {head}"]
+    rows = sorted(history, key=lambda r: (r.get("ended_at") or "", r.get("match_id") or ""), reverse=True)
+    wid = state["white_star_id"]
+    if not any(r.get("match_id") == wid for r in rows):  # not recorded yet: count it in
+        rows.insert(0, {"match_id": wid, "result": result, "team": (match or {}).get("team"),
+                        "opponent_id": (match or {}).get("opponent_id"), "opponent_name": opp})  # fmt: skip
+    opp_id = (match or {}).get("opponent_id")
+    same = name_key(opp)
+    met = [
+        r
+        for r in rows
+        if (opp_id and r.get("opponent_id") == opp_id) or name_key(r.get("opponent_name") or "") == same
+    ]
+    if len(met) <= 1:
+        lines.append(f"📊 First time we've met **{opp}**.")
+    else:
+        w = sum(r["result"] == "win" for r in met)
+        lo = sum(r["result"] == "loss" for r in met)
+        d = sum(r["result"] == "draw" for r in met)
+        run = _run_of(met, result)
+        streak = f" · our {_nth(run)} {RESULT_WORD[result][0]} in a row against them" if run >= 2 else ""
+        lines.append(f"📊 Against **{opp}**: {w}–{lo}–{d} all time (won–lost–drawn){streak}.")
+    letter = (match or {}).get("team")
+    if letter:
+        mine = [r for r in rows if r.get("team") == letter]
+        run = _run_of(mine, result)
+        if run >= 2:
+            lines.append(f"🔥 {team}'s run: {run} {RESULT_WORD[result][1]} in a row.")
+    return lines
+
+
+def highlights(
+    state: dict[str, Any],
+    head: list[str] | None = None,
+    courier: dict[str, Any] | None = None,
+    url: str | None = None,
+) -> str:
     ours, theirs = state["score"]
     result = {"Win": "🏆 Victory", "Loss": "Defeat", "Draw": "Draw"}.get(str(state.get("result")), "Final")
     lines = [
-        f"🌟 **Nova!** {result} against **{state['opponent']}**: **{ours}–{theirs}**",
+        *(head or [f"🌟 **Nova!** {result} against **{state['opponent']}**: **{ours}–{theirs}**"]),
         f"📦 Relics delivered: us {state['relics'][0]} · them {state['relics'][1]}",
         f"🎯 Enemy ships destroyed: {sum(state['kills'].values())} · 💥 Ships we lost: "
         f"{sum(state['losses'].values())} · Warped out: {state['warps']}",
     ]
+    if courier:
+        n = courier["relics"]
+        lines.append(
+            f"🚚 Top courier: **{courier['name']}** "
+            f"({n} relic{'s' if n != 1 else ''}, +{courier['points']} points)"
+        )
     if state.get("killers"):
         name, n = max(state["killers"].items(), key=lambda kv: (kv[1], kv[0]))
         lines.append(f"⚔️ Most kills: **{name}** ({n})")
@@ -268,5 +343,7 @@ def highlights(state: dict[str, Any]) -> str:
     if state["losses"]:
         name, n = max(state["losses"].items(), key=lambda kv: (kv[1], kv[0]))
         lines.append(f"🛡️ In the thick of it: **{name}** (lost {n} ship{'s' if n != 1 else ''})")
-    lines.append("Thanks everyone, great fight! The role comes off in 24 hours.")
+    if url:
+        lines.append(f"📈 Full match stats: <{url}>")
+    lines.append("Thanks everyone, great fight! The role comes off in 24 hours, and this thread is archived.")
     return "\n".join(lines)

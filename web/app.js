@@ -678,6 +678,33 @@ function shipCount(n, byShip, bold) {
     parts.length ? h("div", { class: "muted small" }, parts.join(" · ")) : null);
 }
 
+// Who beat whom: our pilots down the side, enemy pilots across the top. The game credits the
+// pilot who landed the final hit.
+function battleGrid(m) {
+  const g = m.grid || { kills: {}, losses: {} };
+  const ourIds = m.players.map((p) => p.player_id).filter((id) => g.kills[id] || g.losses[id]);
+  if (!ourIds.length) return null;
+  const involved = new Set(ourIds.flatMap((id) => [...Object.keys(g.kills[id] || {}), ...Object.keys(g.losses[id] || {})]));
+  const foes = m.enemies.filter((e) => involved.has(e.player_id));
+  const ourName = Object.fromEntries(m.players.map((p) => [p.player_id, p.name]));
+  const grid = (which, cls) => h("div", { class: "table-wrap" }, h("table", { class: "grid" },
+    h("thead", {}, h("tr", {}, h("th", {}, ""), foes.map((e) => h("th", { class: "grid-foe" }, h("span", {}, playerLink(e.player_id, e.name)))))),
+    h("tbody", {}, ourIds.filter((id) => Object.keys(g[which][id] || {}).length).map((id) => h("tr", {},
+      h("th", {}, playerLink(id, ourName[id])),
+      foes.map((e) => {
+        const n = (g[which][id] || {})[e.player_id] || 0;
+        return h("td", { class: n ? `grid-hit ${cls}` : "grid-empty" }, n ? String(n) : "·");
+      }))))));
+  const anyKills = ourIds.some((id) => Object.keys(g.kills[id] || {}).length);
+  const anyLosses = ourIds.some((id) => Object.keys(g.losses[id] || {}).length);
+  return [
+    h("h2", {}, "Who beat whom"),
+    h("p", { class: "muted small" }, "Ships destroyed, by the pilot who landed the final hit."),
+    anyKills ? [h("h3", { class: "sub" }, "Our kills: enemy ships each of our pilots destroyed"), grid("kills", "good")] : null,
+    anyLosses ? [h("h3", { class: "sub" }, "Our losses: who destroyed each of our pilots' ships"), grid("losses", "bad")] : null,
+  ];
+}
+
 async function viewMatch(wid, cid) {
   const data = await api(`/api/whitestars/${wid}/${cid}`);
   if (!data) return [h("h1", {}, "White Star not found"), h("p", { class: "muted" }, "Only White Stars posted in our corps' channels have a match page.")];
@@ -722,6 +749,7 @@ async function viewMatch(wid, cid) {
     t.kills + t.lost === 0 && m.players.length
       ? h("p", { class: "muted small" }, "Kills are known from Dec 17, 2026, when the game began naming who destroyed each ship.")
       : null,
+    battleGrid(m),
     m.enemies.length ? [
       h("h2", {}, `Enemy pilots seen${m.opponent_participants ? ` (${m.opponent_participants} in the match)` : ""}`),
       table(["Pilot", "Kills on us", "Ships they lost"],

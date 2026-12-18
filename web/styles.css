@@ -319,3 +319,11 @@ h3.sub { color: var(--muted); font-size: .85rem; text-transform: uppercase; lett
 .mod-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none;
   border-radius: 50%; background: color-mix(in srgb, var(--mod) 18%, transparent); border: 1px solid color-mix(in srgb, var(--mod) 45%, transparent); }
 .mod-list { display: inline-flex; flex-wrap: wrap; gap: .25rem .7rem; }
+table.grid th, table.grid td { text-align: center; padding: .3rem .45rem; }
+table.grid tbody th { text-align: left; white-space: nowrap; }
+table.grid .grid-foe { vertical-align: bottom; height: 7.5rem; white-space: nowrap; }
+table.grid .grid-foe span { display: inline-block; writing-mode: vertical-rl; transform: rotate(180deg); font-weight: 400; }
+table.grid .grid-empty { color: var(--muted, #6b7280); opacity: .45; }
+table.grid .grid-hit { font-weight: 700; border-radius: 4px; }
+table.grid .grid-hit.good { background: rgba(59, 165, 93, .22); }
+table.grid .grid-hit.bad { background: rgba(214, 40, 48, .22); }

@@ -664,6 +664,7 @@ class HsHubStack(cdk.Stack):
                 "TSL_TOKEN_SECRET_ARN": tsl_token.secret_arn,
                 "DISCORD_GUILD_ID": cfg.discord_guild_id,
                 "WS_ASSET_URL": f"{site_url}/assets",  # the welcome's banner and emblem
+                "SITE_URL": site_url,  # the closing post links the match page
             },
         )
         table.grant_read_write_data(ws_ops_fn)

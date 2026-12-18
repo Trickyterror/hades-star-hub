@@ -12,7 +12,7 @@ import urllib.parse
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .. import runtime, welcome, ws_ops
+from .. import runtime, welcome, ws_match, ws_ops
 from ..whitestar import TRANSPORTS_KEY
 from . import welcome as welcome_handler
 from .ws_signups import Rest
@@ -135,7 +135,45 @@ class Sender:
                 return True
             return self.post(state["thread"], op["data"]["text"])
         if kind == "nova":
-            return self.post(state["thread"], ws_ops.highlights(state))
+            return self.nova(state)
+        return True
+
+    def nova(self, state: dict[str, Any]) -> bool:
+        """The closing post (result, record against them, the team's run, top courier, the
+        match page), then archive the thread. Read-only parts failing never block the post."""
+        wid, cid = state["white_star_id"], state["corporation_id"]
+        head, courier, url = None, None, None
+        try:
+            match = self.store.channel_white_star(wid, cid)
+            history = self.store.corp_white_stars(cid, 1000)
+            head = ws_ops.result_lines(state, match, history)
+            posts = [
+                e
+                for e in self.store.white_star_activity(5000)
+                if e.get("white_star_id") == wid and e["corporation_id"] == cid
+            ]
+            totals: dict[str, dict[str, Any]] = {}
+            for c in ws_match.relic_credits(posts):
+                if c["player"]:
+                    t = totals.setdefault(
+                        c["player"]["player_id"], {"name": c["player"]["name"], "relics": 0, "points": 0}
+                    )
+                    t["relics"] += c["relics"]
+                    t["points"] += c["points"]
+            if totals:
+                courier = max(totals.values(), key=lambda t: (t["points"], t["relics"]))
+            site = os.environ.get("SITE_URL", "").rstrip("/")
+            url = f"{site}/#/whitestar/{wid}/{cid}" if site.startswith("https://") else None
+        except Exception:
+            runtime.log.exception("closing post details unavailable")
+        if not state.get("closed"):
+            if not self.post(state["thread"], ws_ops.highlights(state, head, courier, url)):
+                return False
+            state["closed"] = True
+            self.save(state)
+        status, body = self.rest.call("PATCH", f"/channels/{state['thread']}", {"archived": True})
+        if status >= 300:
+            runtime.log_event("ws_ops_archive_failed", status=status, error=json.dumps(body)[:300])
         return True
 
 
