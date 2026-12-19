@@ -18,50 +18,44 @@ BUTTON, ACTION_ROW, SUCCESS, DANGER = 2, 1, 3, 4
 EPHEMERAL = 1 << 6
 NO_MENTIONS: dict[str, list[str]] = {"parse": []}
 
+SHARE = {
+    "type": 5,
+    "name": "share",
+    "description": "Post the answer in the channel (default: just you)",
+    "required": False,
+}
+
+
+def _player_opt(name: str, description: str, required: bool = True) -> dict[str, Any]:
+    return {"type": 3, "name": name, "description": description, "required": required,
+            "autocomplete": True, "max_length": 100}  # fmt: skip
+
+
+def _corp_opt(name: str, description: str) -> dict[str, Any]:
+    return {"type": 3, "name": name, "description": description, "required": True,
+            "autocomplete": True, "max_length": 100}  # fmt: skip
+
+
+SERVER = [0]  # server channels only
 COMMANDS: list[dict[str, Any]] = [
     {
         "name": "player",
-        "description": "Red Star stats for a player",
-        "options": [
-            {"type": 3, "name": "name", "description": "In-game name", "required": True, "max_length": 64},
-            {
-                "type": 4,
-                "name": "level",
-                "description": "Only this star level",
-                "required": False,
-                "min_value": 1,
-                "max_value": 12,
-            },
-            {"type": 5, "name": "dark", "description": "Dark Red Star (default: true)", "required": False},
-        ],
+        "description": "A player's profile card (start typing to pick)",
+        "options": [_player_opt("name", "In-game name: pick from the list as you type"), SHARE],
     },
     {
         "name": "corp",
-        "description": "Corporation summary with recent White Stars",
-        "options": [
-            {
-                "type": 3,
-                "name": "name",
-                "description": "Corporation name",
-                "required": True,
-                "max_length": 64,
-            },
-        ],
+        "description": "A corporation: White Star record, matches in progress, Quantum Star",
+        "options": [_corp_opt("name", "Corporation: pick from the list as you type"), SHARE],
     },
     {"name": "site", "description": "Link to the stats website"},
+    {"name": "help", "description": "What the Titans Star Hub bot can do"},
     {
         "name": "link",
         "description": "Link your Discord account to your in-game player (an officer approves it)",
-        "contexts": [0],  # servers only: approval needs the server's officer roles
+        "contexts": SERVER,  # approval needs the server's officer roles
         "options": [
-            {
-                "type": 3,
-                "name": "player",
-                "description": "Your in-game name (pick from the list)",
-                "required": True,
-                "autocomplete": True,
-                "max_length": 100,
-            },
+            _player_opt("player", "Your in-game name (pick from the list)"),
             {
                 "type": 6,
                 "name": "member",
@@ -73,26 +67,69 @@ COMMANDS: list[dict[str, Any]] = [
     {
         "name": "unlink",
         "description": "Remove your link (or one account's); officers can unlink a member",
-        "contexts": [0],
+        "contexts": SERVER,
         "options": [
-            {
-                "type": 3,
-                "name": "player",
-                "description": "Only this game account (default: all of them)",
-                "required": False,
-                "autocomplete": True,
-                "max_length": 100,
-            },
+            _player_opt("player", "Only this game account (default: all of them)", required=False),
             {"type": 6, "name": "member", "description": "Officers: unlink this member", "required": False},
         ],
     },
-    {"name": "me", "description": "Your own Red Star stats (after /link)", "contexts": [0]},
+    {
+        "name": "me",
+        "description": "Your profile card (after /link)",
+        "contexts": SERVER,
+        "options": [
+            _player_opt("account", "One of your linked accounts (default: your main)", required=False),
+            SHARE,
+        ],
+    },
     {
         "name": "stats",
-        "description": "Red Star stats for a server member who has linked their player",
-        "contexts": [0],
-        "options": [{"type": 6, "name": "member", "description": "The member", "required": True}],
+        "description": "A server member's profile card (they need to have linked their player)",
+        "contexts": SERVER,
+        "options": [{"type": 6, "name": "member", "description": "The member", "required": True}, SHARE],
     },
+    {
+        "name": "compare",
+        "description": "Two players side by side",
+        "options": [_player_opt("player1", "First player"), _player_opt("player2", "Second player"), SHARE],
+    },
+    {
+        "name": "whitestar",
+        "description": "Our White Stars in progress",
+        "options": [SHARE],
+    },
+    {
+        "name": "flareup",
+        "description": "Next Quantum Star flare-ups, and bases left during one",
+        "options": [SHARE],
+    },
+    {
+        "name": "rse",
+        "description": "This Red Star Event season: your rank and points, or the top 10",
+        "contexts": SERVER,
+        "options": [{"type": 5, "name": "top", "description": "Show the top 10", "required": False}, SHARE],
+    },
+    {
+        "name": "vs",
+        "description": "Scout an opponent: our record against them and their recent results",
+        "options": [_corp_opt("corp", "Opponent corporation: pick from the list as you type"), SHARE],
+    },
+    {
+        "name": "tech",
+        "description": "A member's key modules and cargo slots (from tech.tsl.rocks)",
+        "contexts": SERVER,
+        "options": [
+            {"type": 6, "name": "member", "description": "The member (default: you)", "required": False},
+            SHARE,
+        ],
+    },
+    {
+        "name": "inactive",
+        "description": "Officers: members we haven't seen in a Red Star, White Star or Quantum Star lately",
+        "contexts": SERVER,
+        "default_member_permissions": "0",  # hidden except to admins; allow officer roles in Server Settings
+    },
+    {"name": "Titans stats", "type": 2, "contexts": SERVER},  # right-click a member → Apps
 ]
 
 

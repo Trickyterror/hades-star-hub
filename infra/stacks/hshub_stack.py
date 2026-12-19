@@ -709,6 +709,26 @@ class HsHubStack(cdk.Stack):
             targets=[targets.LambdaFunction(register_fn, retry_attempts=0)],
         )
 
+        # The slower slash commands: the interactions function says "thinking…" and invokes this
+        # asynchronously; it builds the answer and edits it in through the interaction's token.
+        commands_fn = fn(
+            "CommandsWorker",
+            "commands_worker.handler",
+            timeout=60,
+            memory=1024,
+            env={
+                "SITE_URL": site_url,
+                "FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids),
+                "WS_ASSET_URL": f"{site_url}/assets",
+                "TSL_TOKEN_SECRET_ARN": tsl_token.secret_arn,
+                "OFFICER_ROLE_IDS": ",".join(cfg.officer_role_ids),
+            },
+        )
+        table.grant_read_data(commands_fn)
+        tsl_token.grant_read(commands_fn)
+        commands_fn.grant_invoke(interactions_fn)
+        interactions_fn.add_environment("COMMANDS_WORKER", commands_fn.function_name)
+
         # ------------------------------------------------------------ alarms & budget
         topic = sns.Topic(self, "Alerts", display_name="Hades' Star Hub alerts", enforce_ssl=True)
         if cfg.alarm_email:
