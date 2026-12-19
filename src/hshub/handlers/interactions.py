@@ -8,7 +8,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .. import corp_names, discord, runtime, search
+from .. import commands, corp_names, discord, runtime, search
 from ..models import HEX64
 from ..store import name_key
 from . import welcome as welcome_handler
@@ -42,6 +42,14 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
     store = runtime.store()
     try:
         if kind == discord.AUTOCOMPLETE:
+            focused: dict[str, Any] = next(
+                (o for o in interaction.get("data", {}).get("options", []) if o.get("focused")), {}
+            )
+            if focused.get("name") in ("corp",) or interaction.get("data", {}).get("name") == "corp":
+                typed = str(focused.get("value", ""))
+                return runtime.respond(200, discord.autocomplete(commands.suggest_corps(store, typed)))
+            if interaction.get("data", {}).get("name") == "me":
+                return runtime.respond(200, suggest_own_accounts(store, interaction))
             return runtime.respond(200, suggest_players(store, interaction))
         custom_id = str(interaction.get("data", {}).get("custom_id", ""))
         if kind in (discord.MESSAGE_COMPONENT, ws_signups.MODAL_SUBMIT) and custom_id.startswith("ws:"):
@@ -58,6 +66,8 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
             return runtime.respond(400)
         name = interaction.get("data", {}).get("name")
         runtime.log_event("command", name=name)
+        if name in DEFERRED:
+            return runtime.respond(200, defer(name, interaction))
         reply = dispatch(
             name, discord.options(interaction), store, os.environ.get("SITE_URL", ""), interaction
         )
@@ -76,6 +86,11 @@ def dispatch(
 ) -> dict[str, Any]:
     if name == "site":
         return discord.message(site_url or "The website isn't configured yet.", ephemeral=True)
+    if name == "help":
+        return {
+            "type": discord.CHANNEL_MESSAGE,
+            "data": {**commands.help_reply(), "flags": discord.EPHEMERAL},
+        }
     if name in ("link", "unlink", "me", "stats"):
         return link_command(name, opts, store, site_url, interaction or {})
     query = str(opts.get("name", ""))[:64]
@@ -114,6 +129,61 @@ def dispatch(
         )
         return discord.message(discord.render_corp(shown["corp"], shown["ws"], site_url, shown["live"]))
     return discord.message("Unknown command.", ephemeral=True)
+
+
+# ---------------------------------------------------------------- slower commands
+
+DEFERRED = {"player", "corp", "me", "stats", "Titans stats", "compare", "whitestar", "flareup",
+            "rse", "vs", "tech", "inactive"}  # fmt: skip
+SERVER_ONLY = {"me", "stats", "Titans stats", "rse", "tech", "inactive"}
+DEFERRED_REPLY = 5  # "thinking…", edited later
+
+
+def defer(name: str, interaction: dict[str, Any]) -> dict[str, Any]:
+    """Check who may ask, then hand the request to the commands worker and say "thinking…"."""
+    opts = discord.options(interaction)
+    uid, _uname, roles = _invoker(interaction)
+    if name in SERVER_ONLY and not _in_our_server(interaction):
+        return discord.message("Use this command in the corp's Discord server.", ephemeral=True)
+    if name == "inactive" and not _is_officer(roles):
+        return discord.message("Only officers can see the activity list.", ephemeral=True)
+    data = interaction.get("data", {})
+    target = str(data.get("target_id") or opts.get("member") or "")
+    request = {
+        "name": name,
+        "opts": {k: v for k, v in opts.items() if k not in ("member", "share")},
+        "user": uid,
+        "target": target,
+        "target_name": _resolved_member(interaction, target) if target else "",
+        "app_id": str(interaction.get("application_id", "")),
+        "token": str(interaction.get("token", "")),
+    }
+    worker = os.environ.get("COMMANDS_WORKER", "")
+    if not worker or not invoke_worker(worker, request):
+        return discord.message(
+            "I couldn't look that up right now. Please try again in a minute.", ephemeral=True
+        )
+    private = not opts.get("share") or name == "inactive"
+    return {"type": DEFERRED_REPLY, "data": {"flags": discord.EPHEMERAL} if private else {}}
+
+
+def invoke_worker(function: str, request: dict[str, Any]) -> bool:
+    try:
+        import boto3
+
+        boto3.client("lambda").invoke(
+            FunctionName=function, InvocationType="Event", Payload=json.dumps(request).encode()
+        )
+        return True
+    except Exception:
+        runtime.log.exception("commands worker not invoked")
+        return False
+
+
+def suggest_own_accounts(store: Any, interaction: dict[str, Any]) -> dict[str, Any]:
+    uid, _n, _r = _invoker(interaction)
+    links = [v for v in store.player_links(uid) if v["status"] == "approved"]
+    return discord.autocomplete([(v["player_name"], v["player_id"]) for v in links])
 
 
 # ---------------------------------------------------------------- linking

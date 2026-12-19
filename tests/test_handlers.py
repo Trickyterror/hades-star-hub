@@ -178,37 +178,28 @@ def test_bad_or_stale_signature_rejected(signer: Any, kw: dict[str, Any]) -> Non
     assert signer({"type": 1}, **kw)["statusCode"] == 401
 
 
-def test_player_command(signer: Any) -> None:
-    resp = signer(
-        {
-            "type": 2,
-            "data": {
-                "name": "player",
-                "options": [{"name": "name", "value": "menemyr"}, {"name": "level", "value": 10}],
-            },
-        }
-    )
-    data = json.loads(resp["body"])["data"]
-    assert "**Menemyr**" in data["content"] and "DRS10" in data["content"]
-    assert data["allowed_mentions"] == {"parse": []}  # names can never ping @everyone
+@pytest.fixture
+def handed_off(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    from hshub.handlers import interactions
+
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setenv("COMMANDS_WORKER", "worker-fn")
+    monkeypatch.setattr(interactions, "invoke_worker", lambda _f, req: sent.append(req) or True)
+    return sent
 
 
-def test_unknown_player_is_ephemeral(signer: Any) -> None:
-    data = json.loads(
-        signer({"type": 2, "data": {"name": "player", "options": [{"name": "name", "value": "@everyone"}]}})[
-            "body"
-        ]
-    )["data"]
-    assert data["flags"] == 64 and data["allowed_mentions"] == {"parse": []}
+def test_player_command_is_answered_by_the_worker(signer: Any, handed_off: list[dict[str, Any]]) -> None:
+    resp = signer({"type": 2, "token": "tok", "application_id": "1", "data": {
+        "name": "player", "options": [{"name": "name", "value": "menemyr"}]}})  # fmt: skip
+    assert json.loads(resp["body"]) == {"type": 5, "data": {"flags": 64}}  # "thinking…", just for you
+    assert handed_off[0]["opts"] == {"name": "menemyr"} and handed_off[0]["token"] == "tok"
 
 
-def test_corp_command(signer: Any) -> None:
-    data = json.loads(
-        signer(
-            {"type": 2, "data": {"name": "corp", "options": [{"name": "name", "value": "three kitties"}]}}
-        )["body"]
-    )["data"]
-    assert "three kitties" in data["content"] and "0W / 0L / 0D" in data["content"]
+def test_shared_answers_go_to_the_channel(signer: Any, handed_off: list[dict[str, Any]]) -> None:
+    resp = signer({"type": 2, "data": {"name": "corp", "options": [
+        {"name": "name", "value": "three kitties"}, {"name": "share", "value": True}]}})  # fmt: skip
+    assert json.loads(resp["body"]) == {"type": 5, "data": {}}
+    assert handed_off[0]["opts"] == {"name": "three kitties"}
 
 
 # ------------------------------------------------------------------------- read API
