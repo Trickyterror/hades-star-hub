@@ -113,8 +113,18 @@ def all_active_white_stars(store: Any, limit: int) -> list[dict[str, Any]]:
     rows = one_per_match([w for w in store.active_white_stars(limit + 20) if still_running(w)])
     covered = {side["corporation_id"] for w in rows for side in (w["corporation"], w["opponent"])}
     for cid in featured_ids():
+        channel = [w for w in store.corp_channel_active_white_stars(cid) if still_running(w)]
         if cid not in covered:
-            rows += [w for w in store.corp_channel_active_white_stars(cid) if still_running(w)]
+            rows += channel
+            continue
+        # Our corps' rows from the feed get their match page (the feed has no WhiteStarID).
+        by_opp = {w["opponent"]["corporation_id"]: w["white_star_id"] for w in channel}
+        for i, w in enumerate(rows):
+            sides = (w["corporation"]["corporation_id"], w["opponent"]["corporation_id"])
+            if cid in sides and not w.get("white_star_id"):
+                other = sides[1] if sides[0] == cid else sides[0]
+                if other in by_opp:
+                    rows[i] = {**w, "white_star_id": by_opp[other], "match_corp_id": cid}
     return sorted(rows, key=lambda w: w["start_time"], reverse=True)[:limit]
 
 

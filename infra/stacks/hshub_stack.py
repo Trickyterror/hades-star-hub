@@ -124,6 +124,7 @@ class Config:
     corp_display_names_json: str = "{}"  # corp id -> the name the hub shows (Titans o Terror)
     ws_threads_json: str = "[]"  # White Star match threads: corp, slot, team name, role, channel
     welcome_json: str = "{}"  # new-member welcome: channels, roles, corps (hshub/welcome.py)
+    qs_alerts_json: str = "[]"  # Quantum Star flare-up alerts: corp, channel, optional role
 
 
 RED_STAR_SOURCES = ("discord-channel", "webhook-relay")
@@ -159,7 +160,15 @@ def load_config(scope: Construct) -> Config:
         ),
         ws_threads_json=json.dumps(c.get("wsThreads", []), separators=(",", ":"), ensure_ascii=False),
         welcome_json=json.dumps(c.get("welcome", {}), separators=(",", ":"), ensure_ascii=False),
+        qs_alerts_json=json.dumps(c.get("qsAlerts", []), separators=(",", ":")),
     )
+    for a in json.loads(cfg.qs_alerts_json):
+        if not (
+            re.fullmatch(r"[0-9a-f]{64}", str(a.get("corp", "")))
+            and str(a.get("channel", "")).isdigit()
+            and str(a.get("role", "0") or "0").isdigit()
+        ):
+            raise ValueError("qsAlerts needs a 64-hex corp, a numeric channel and an optional numeric role")
     w = json.loads(cfg.welcome_json)
     if w:
         flat = [
@@ -665,12 +674,13 @@ class HsHubStack(cdk.Stack):
                 "DISCORD_GUILD_ID": cfg.discord_guild_id,
                 "WS_ASSET_URL": f"{site_url}/assets",  # the welcome's banner and emblem
                 "SITE_URL": site_url,  # the closing post links the match page
+                "QS_ALERTS": cfg.qs_alerts_json,
             },
         )
         table.grant_read_write_data(ws_ops_fn)
         bot_token.grant_read(ws_ops_fn)
         tsl_token.grant_read(ws_ops_fn)
-        if json.loads(cfg.ws_threads_json) or json.loads(cfg.welcome_json):
+        if json.loads(cfg.ws_threads_json) or json.loads(cfg.welcome_json) or json.loads(cfg.qs_alerts_json):
             events.Rule(
                 self,
                 "WsOpsSchedule",

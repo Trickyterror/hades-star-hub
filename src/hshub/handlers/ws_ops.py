@@ -12,7 +12,7 @@ import urllib.parse
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .. import runtime, welcome, ws_match, ws_ops
+from .. import qs_alerts, runtime, welcome, ws_match, ws_ops
 from ..whitestar import TRANSPORTS_KEY
 from . import welcome as welcome_handler
 from .ws_signups import Rest
@@ -177,6 +177,57 @@ class Sender:
         return True
 
 
+def run_qs_alerts(store: Any, rest: Rest, now: datetime) -> int:
+    """Post the flare-up alerts that are due for each configured corp. Returns how many."""
+    posted = 0
+    states = {s["corporation_id"]: s for s in store.quantum_star_states()}
+    events: list[dict[str, Any]] | None = None
+    for cfg in qs_alerts.configs():
+        qs = states.get(cfg["corp"])
+        if not qs:
+            continue
+        if events is None:
+            events = store.quantum_star_events(1000)
+        mine = [e for e in events if e["corporation_id"] == cfg["corp"]]
+        key = qs_alerts.STATE_PREFIX + cfg["corp"]
+        alert = store.ws_boards(key) or {}
+        if qs.get("in_flareup"):  # who to ping for bases still standing
+            qs = {
+                **qs,
+                "gate_members": [
+                    {**m, "discord_id": store.player_link_holder(m["player_id"])}
+                    for m in qs.get("gate_members") or []
+                ],
+            }
+        due, new = qs_alerts.plan(alert, qs, mine, now, cfg["role"])
+        sent = set(new["sent"]) - {m["key"] for m in due}
+        for m in due:
+            status, body = rest.call(
+                "POST",
+                f"/channels/{cfg['channel']}/messages",
+                {
+                    "content": m["content"][:2000],
+                    "allowed_mentions": {"parse": [], "users": m["users"][:100], "roles": m["roles"]},
+                },
+            )
+            if status >= 300:
+                runtime.log_event(
+                    "qs_alert_failed", key=m["key"], status=status, error=json.dumps(body)[:300]
+                )
+                continue
+            sent.add(m["key"])
+            posted += 1
+        if sorted(sent) != sorted(alert.get("sent") or []) or new.get("end") != alert.get("end"):
+            store.ws_save_boards(key, {"end": new.get("end"), "sent": sorted(sent)})
+    for e in events or []:  # the game's base posts are new: log their shape as they arrive
+        if (
+            e["event_type"] == qs_alerts.BASE_DESTROYED
+            and e["at"] >= (now - timedelta(minutes=2)).isoformat()
+        ):
+            runtime.log_event("qs_base_destroyed_seen", players=json.dumps(e.get("players"))[:300])
+    return posted
+
+
 def run_due(store: Any, sender: Sender, now: datetime) -> dict[str, int]:
     stats = {"done": 0, "retry": 0, "dropped": 0}
     # Opening threads first: messages due at the same time need the thread.
@@ -220,6 +271,11 @@ def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
                 runtime.log.exception("welcome poll failed")
         if ws_ops.configs():
             stats.update(run_due(store, Sender(store, Rest(token), guild), datetime.now(UTC)))
+        if qs_alerts.configs():  # Quantum Star flare-up alerts
+            try:
+                stats["qs_alerts"] = run_qs_alerts(store, Rest(token), datetime.now(UTC))
+            except Exception:
+                runtime.log.exception("qs alerts failed")
         if any(stats.values()):
             runtime.log_event("ws_ops", **stats)
         return stats
