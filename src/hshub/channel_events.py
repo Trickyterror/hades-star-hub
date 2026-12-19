@@ -15,7 +15,7 @@ import logging
 from collections import Counter
 from typing import Any
 
-from . import ws_ops
+from . import control, ws_ops
 from .models import (
     RED_STAR_EVENTS,
     WHITE_STAR_EVENTS,
@@ -99,6 +99,7 @@ def process(store: Any, raw: dict[str, Any]) -> str:
 def follow(store: Any, raw: dict[str, Any]) -> None:
     """Match threads (ws_ops): never let them get in the way of storing the post."""
     try:
-        ws_ops.on_post(store, raw)
+        if ws_ops.configs() and control.enabled(store, "ws_threads"):
+            ws_ops.on_post(store, raw)
     except Exception:
         log.exception("ws_ops failed for %s", raw.get("EventType"))

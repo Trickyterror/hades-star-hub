@@ -16,7 +16,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .. import corp_names, discord, runtime
+from .. import control, corp_names, discord, runtime
 from .. import ws_signups as ws
 
 API = "https://discord.com/api/v10"
@@ -864,6 +864,8 @@ def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
     if not channel.isdigit() or token is None:
         return {"skipped": "not configured"}
     store = runtime.store()
+    if not control.enabled(store, "ws_boards"):
+        return {"skipped": "switched off on the control panel"}
     owner = f"ws-{time.time_ns()}"
     for _attempt in range(10 if event.get("refresh") else 1):
         if store.acquire_lease("ws-boards", owner, 50):

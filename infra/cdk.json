@@ -162,7 +162,10 @@
           "channel": "1566604636268404846"
         }
       ],
-      "alertChannelId": "1218971925045575842"
+      "alertChannelId": "1218971925045575842",
+      "controlRoleIds": [
+        "1448473352527151295"
+      ]
     },
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
     "@aws-cdk/core:checkSecretUsage": true,

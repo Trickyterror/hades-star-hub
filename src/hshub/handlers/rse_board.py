@@ -13,7 +13,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .. import corp_names, rse_board, runtime
+from .. import control, corp_names, rse_board, runtime
 from ..store import rse_event_for_season
 from .ws_signups import Rest
 
@@ -123,6 +123,8 @@ def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
     if not channel.isdigit() or token is None:
         return {"skipped": "not configured"}
     store = runtime.store()
+    if not control.enabled(store, "rse_board"):
+        return {"skipped": "switched off on the control panel"}
     owner = f"rse-{time.time_ns()}"
     if not store.acquire_lease("rse-board", owner, 110):
         return {"skipped": "busy"}

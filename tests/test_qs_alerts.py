@@ -82,7 +82,7 @@ def test_a_whole_flareup() -> None:
     t = t2 + timedelta(hours=2)
     r.events += [down(i, t) for i in range(16, 24)]
     assert r.tick(t + timedelta(minutes=1), flaring()) == ["break2"]
-    assert "Take a 8-hour break" in r.posted[-1]["content"]
+    assert "Break for 8 hours." in r.posted[-1]["content"]
     assert r.tick(t + timedelta(hours=7), flaring()) == []
     assert r.tick(t + timedelta(hours=8), flaring()) == ["resume2"]
 

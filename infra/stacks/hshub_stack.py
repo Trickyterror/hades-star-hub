@@ -126,6 +126,7 @@ class Config:
     welcome_json: str = "{}"  # new-member welcome: channels, roles, corps (hshub/welcome.py)
     qs_alerts_json: str = "[]"  # Quantum Star flare-up alerts: corp, channel, optional role
     alert_channel_id: str = ""  # Discord channel for alarm alerts
+    control_role_ids: tuple[str, ...] = ()  # roles allowed on the /control panel (4H)
 
 
 RED_STAR_SOURCES = ("discord-channel", "webhook-relay")
@@ -137,6 +138,7 @@ def load_config(scope: Construct) -> Config:
         region=c.get("region", "us-east-2"),
         alarm_email=c.get("alarmEmail", ""),
         alert_channel_id=str(c.get("alertChannelId", "")),
+        control_role_ids=tuple(str(r) for r in c.get("controlRoleIds", [])),
         monthly_budget_usd=int(c.get("monthlyBudgetUsd", 10)),
         discord_app_id=str(c.get("discordAppId", "0")),
         discord_public_key=c.get("discordPublicKey", ""),
@@ -218,6 +220,8 @@ def load_config(scope: Construct) -> Config:
             or len(corp.get("slots", ["", ""])) != 2
         ):
             raise ValueError("each wsCorps entry needs a 64-hex id and two slot names")
+    if not all(r.isdigit() for r in cfg.control_role_ids):
+        raise ValueError("controlRoleIds must be numeric Discord role ids")
     if cfg.alert_channel_id and not cfg.alert_channel_id.isdigit():
         raise ValueError("alertChannelId must be a numeric Discord channel id")
     if not all(x == "" or x.isdigit() for x in snowflakes):
@@ -580,6 +584,7 @@ class HsHubStack(cdk.Stack):
                 "LINK_CHANNEL_ID": cfg.link_approval_channel_id,
                 "OFFICER_ROLE_IDS": ",".join(cfg.officer_role_ids),
                 "BOT_TOKEN_SECRET_ARN": bot_token.secret_arn,
+                "CONTROL_ROLE_IDS": ",".join(cfg.control_role_ids),  # 4H: the control panel
             },
         )
         # Writes: Discord<->player links. Token: to post link requests for officers to approve.
@@ -844,6 +849,7 @@ class HsHubStack(cdk.Stack):
                 env={"BOT_TOKEN_SECRET_ARN": bot_token.secret_arn, "ALERT_CHANNEL_ID": cfg.alert_channel_id},
             )
             bot_token.grant_read(alert_fn)
+            table.grant_read_data(alert_fn)  # the control panel's 'failure alerts' switch
             topic.add_subscription(subs.LambdaSubscription(alert_fn))
 
         if cfg.alarm_email:

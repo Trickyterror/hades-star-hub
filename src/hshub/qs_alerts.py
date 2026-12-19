@@ -21,6 +21,8 @@ import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from .control import human
+
 BASE_DESTROYED = "QuantumStarBaseDestroyed"
 # (bases down in total, break before going on)
 STEPS = [
@@ -69,7 +71,12 @@ def owner_of(e: dict[str, Any]) -> dict[str, str] | None:
 
 
 def plan(
-    alert: dict[str, Any], qs: dict[str, Any], events: list[dict[str, Any]], now: datetime, role: str = ""
+    alert: dict[str, Any],
+    qs: dict[str, Any],
+    events: list[dict[str, Any]],
+    now: datetime,
+    role: str = "",
+    schedule: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """alert: what was sent this round ({"end", "sent"}); qs: the corp's Quantum Star state;
     events: its posts (any order). Returns (messages due: {"key", "content", "users"}, alert)."""
@@ -92,6 +99,16 @@ def plan(
             alert["sent"] = []  # a different flare-up
         alert["end"] = end.isoformat()
     sent = set(alert["sent"])
+    sched = schedule or {}
+    steps = [
+        (int(b), timedelta(seconds=int(r)))
+        for b, r in sched.get("steps") or [(b, r.total_seconds()) for b, r in STEPS]
+    ]
+    warnings = sorted(
+        (int(w) for w in sched.get("warnings", [WARN_EARLY.total_seconds(), WARN_LATE.total_seconds()])),
+        reverse=True,
+    )
+    last_call = timedelta(seconds=int(sched.get("last_call", LAST_CALL.total_seconds())))
     out: list[dict[str, Any]] = []
     ping = {"roles": [role]} if role else {}
     mention = f"<@&{role}> " if role else ""
@@ -102,17 +119,17 @@ def plan(
 
     if end is None:  # waiting for it
         if start and now < start:
-            if now >= start - WARN_LATE:
-                sent.add("4h")  # too late for the 4-hour warning
-                say(
-                    "15m",
-                    f"{mention}⏳ **Flare-up in 15 minutes** ({_when(start)}). Get to your gates, Titans!",
+            due = [w for w in warnings if now >= start - timedelta(seconds=w)]
+            if due:
+                soonest = min(due)
+                sent.update(warn_key(w) for w in due if w != soonest)  # skipped: too late for them
+                ready = (
+                    "Get to your gates, Titans!" if soonest <= 1800 else "Plan your hydrogen and be ready."
                 )
-            elif now >= start - WARN_EARLY:
+                icon = "⏳" if soonest <= 1800 else "🛰️"
                 say(
-                    "4h",
-                    f"{mention}🛰️ **Flare-up in 4 hours**: it begins {_when(start)}. "
-                    "Plan your hydrogen and be ready.",
+                    warn_key(soonest),
+                    f"{mention}{icon} **Flare-up in {human(soonest)}**: it begins {_when(start)}. {ready}",
                 )
         return out, {**alert, "sent": sorted(sent)}
 
@@ -129,31 +146,34 @@ def plan(
     total = len(members) or None
     say(
         "start",
-        f"{mention}🔥 **Flare-up is ON!** Take down the first **8 bases**, then we break for an hour. "
-        f"It ends {_when(end)}.",
+        f"{mention}🔥 **Flare-up is ON!** Take down the first **{steps[0][0]} bases**, then we break "
+        f"for {human(int(steps[0][1].total_seconds()))}. It ends {_when(end)}.",
     )
     if total and count >= total:
-        sent.update(f"{k}{i}" for i in range(len(STEPS)) for k in ("break", "resume"))
+        sent.update(f"{k}{i}" for i in range(len(steps)) for k in ("break", "resume"))
         sent.add("lastcall")
         say("all", f"{mention}✅ **All {total} bases destroyed!** Outstanding work, Titans. 🌌")
         return out, {**alert, "sent": sorted(sent)}
-    for i, (need, rest) in enumerate(STEPS):
+    for i, (need, rest) in enumerate(steps):
         if count < need:
             break
-        later = i + 1 < len(STEPS) and count >= STEPS[i + 1][0]
+        later = i + 1 < len(steps) and count >= steps[i + 1][0]
         at = _t(downs[need - 1]["at"]) or begun
         resume = at + rest
-        hours = "1-hour" if rest == timedelta(hours=1) else f"{int(rest.total_seconds() // 3600)}-hour"
         if later or now >= resume + timedelta(hours=1):  # long past: don't announce it late
             sent.update({f"break{i}", f"resume{i}"})
             continue
-        say(f"break{i}", f"⏸️ **{need} bases down!** Take a {hours} break. Battle resumes {_when(resume)}.")
+        say(
+            f"break{i}",
+            f"⏸️ **{need} bases down!** Break for {human(int(rest.total_seconds()))}. "
+            f"Battle resumes {_when(resume)}.",
+        )
         if now >= resume:
-            if i + 1 < len(STEPS):
-                nxt = STEPS[i + 1][0]
+            if i + 1 < len(steps):
+                nxt = steps[i + 1][0]
                 say(
                     f"resume{i}",
-                    f"{mention}▶️ **Battle back on!** Take down the next 8 bases ({nxt} in all), "
+                    f"{mention}▶️ **Battle back on!** Take down the next {nxt - need} bases ({nxt} in all), "
                     "then we break again.",
                 )
             else:
@@ -165,17 +185,23 @@ def plan(
                     + " ".join(f"<@{u}>" for u in users),
                     users,
                 )
-    if now >= end - LAST_CALL and standing and count >= STEPS[-1][0]:
+    if last_call and now >= end - last_call and standing and count >= steps[-1][0]:
         users = _linked(standing)
         say(
             "lastcall",
-            f"⏰ **One hour left** in the flare-up (ends {_when(end)}). Bases still standing: "
+            f"⏰ **{human(int(last_call.total_seconds()))} left** in the flare-up (ends {_when(end)}). "
+            "Bases still standing: "
             + ", ".join(m["name"] for m in standing)
             + ". "
             + " ".join(f"<@{u}>" for u in users),
             users,
         )
     return out, {**alert, "sent": sorted(sent)}
+
+
+def warn_key(seconds: int) -> str:
+    """Kept as the original keys for the defaults, so a deploy doesn't repeat a warning."""
+    return {14400: "4h", 900: "15m"}.get(seconds, f"warn{seconds}")
 
 
 def _linked(members: list[dict[str, Any]]) -> list[str]:
