@@ -147,13 +147,44 @@ def test_only_approvers_approve_and_approval_gives_roles(env: list[Any]) -> None
     assert "declined" in r["data"]["content"] and not env
 
 
-def test_visitor_gets_guest_role_and_4h_is_pinged(env: list[Any]) -> None:
+def visit(who: str, corp: str, nick: str = "") -> dict[str, Any]:
+    i = press(f"wel:g:{NEWBIE}", who)
+    i["type"] = 5
+    i["data"]["components"] = [{"type": 1, "components": [{"type": 4, "custom_id": "corp", "value": corp}]}]
+    if nick:
+        i["member"]["nick"] = nick
+    return i
+
+
+def test_visitor_names_their_corp_then_gets_guest_role_tag_and_4h_ping(env: list[Any]) -> None:
     r = wh.handle(MemoryStore(), press(f"wel:v:{NEWBIE}", NEWBIE))
+    assert r["type"] == 9 and r["data"]["custom_id"] == f"wel:g:{NEWBIE}" and not env
+    r = wh.handle(MemoryStore(), visit(NEWBIE, "  Titans ", nick="Tricky"))
     assert ("PUT", f"/guilds/{GUILD}/members/{NEWBIE}/roles/{GUEST}", None) in env
+    assert ("PATCH", f"/guilds/{GUILD}/members/{NEWBIE}", {"nick": "Tricky [Titans]"}) in env
     (ping,) = [c[2] for c in env if c[0] == "POST"]
     assert ping["content"].startswith(f"<@&{HELPER}>") and ping["allowed_mentions"]["roles"] == [HELPER]
+    assert "visiting from **Titans**" in ping["content"]
     text = json.dumps(r["data"])
+    assert r["type"] == 7 and "**Tricky [Titans]**" in text
     assert "Guest" in text and "<#90002>" in text and "<#90003>" in text and "<#90004>" in text
+    env.clear()
+    assert wh.handle(MemoryStore(), visit(NEWBIE, "[]@#"))["data"]["flags"] == 64 and not env
+
+
+def test_nicknames() -> None:
+    assert welcome.clean_corp("<@&1> [Space]  `Pirates`") == "&1 Space Pirates"
+    assert welcome.guest_nick("Tricky [Old]", "Titans") == "Tricky [Titans]"
+    long = welcome.guest_nick("A" * 40, "Nebulae Traders")
+    assert long == "A" * 14 + " [Nebulae Traders]" and len(long) == 32
+    assert welcome.untagged("Tricky [Titans]") == "Tricky" and welcome.untagged("Tricky") == "Tricky"
+
+
+def test_going_back_removes_the_tag(env: list[Any]) -> None:
+    i = press(f"wel:b:{NEWBIE}", NEWBIE, [GUEST])
+    i["member"]["nick"] = "Tricky [Titans]"
+    wh.handle(MemoryStore(), i)
+    assert ("PATCH", f"/guilds/{GUILD}/members/{NEWBIE}", {"nick": "Tricky"}) in env
 
 
 def test_something_else_pings_4h(env: list[Any]) -> None:
@@ -178,8 +209,10 @@ def test_red_star_roles_set_exactly_what_was_picked(env: list[Any]) -> None:
 
 
 def test_every_answer_can_be_changed_and_going_back_drops_guest(env: list[Any]) -> None:
-    for action in ("v", "o"):
-        r = wh.handle(MemoryStore(), press(f"wel:{action}:{NEWBIE}", NEWBIE))
+    for r in (
+        wh.handle(MemoryStore(), visit(NEWBIE, "Titans")),
+        wh.handle(MemoryStore(), press(f"wel:o:{NEWBIE}", NEWBIE)),
+    ):
         assert r["data"]["components"][-1]["components"][0]["custom_id"] == f"wel:b:{NEWBIE}"
     member = welcome.member_welcome(CFG, NEWBIE, "ToT")
     assert member["components"][-1]["components"][0]["label"] == "Change my answer"

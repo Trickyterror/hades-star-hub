@@ -12,7 +12,7 @@ import os
 from typing import Any
 
 from .. import discord, runtime, welcome
-from .ws_signups import Rest
+from .ws_signups import Rest, modal_values
 
 API = "https://discord.com/api/v10"
 STATE = "welcome"  # the last join message seen (store.ws_boards)
@@ -145,9 +145,12 @@ def handle(store: Any, interaction: dict[str, Any], site_url: str = "") -> dict[
 
     if action == "m":
         return _update(welcome.pick_corp(cfg, uid))
-    if action == "b":  # change their answer: a visitor going back gives up the Guest role
+    if action == "b":  # change their answer: a visitor going back gives up the Guest role and tag
         if who != uid or cfg["guest_role"] in roles:
             _quick("DELETE", f"/guilds/{guild}/members/{uid}/roles/{cfg['guest_role']}")
+            name = who_name if who == uid else _member_name(guild, uid)
+            if welcome.untagged(name) != name:
+                _quick("PATCH", f"/guilds/{guild}/members/{uid}", {"nick": welcome.untagged(name) or None})
         return _update(welcome.back(cfg, uid))
     if action == "c":
         if welcome.corp(cfg, key) is None:
@@ -163,10 +166,19 @@ def handle(store: Any, interaction: dict[str, Any], site_url: str = "") -> dict[
         )
         runtime.log_event("welcome_member", corp=key, posted=posted)
         return _update(welcome.member_welcome(cfg, uid, key, site_url))
-    if action == "v":
+    if action == "v":  # first, which corp are they from?
+        return welcome.visit_modal(uid)
+    if action == "g":  # the answer: Guest role, "Name [Corp]" nickname, and 4H says hello
+        got = modal_values(interaction.get("data", {}))
+        corp_name = welcome.clean_corp(got.get("corp", ""))
+        if not corp_name:
+            return discord.message("Please type your corporation's name.", ephemeral=True)
         ok = _add_role(guild, uid, cfg["guest_role"])
-        _quick("POST", f"/channels/{cfg['channel']}/messages", welcome.helper_ping(cfg, uid, "v"))
-        return _update(welcome.guest_welcome(cfg, uid, ok))
+        nick = welcome.guest_nick(who_name if who == uid else _member_name(guild, uid), corp_name)
+        nick_ok = _quick("PATCH", f"/guilds/{guild}/members/{uid}", {"nick": nick})[0] < 300
+        _quick("POST", f"/channels/{cfg['channel']}/messages", welcome.helper_ping(cfg, uid, "v", corp_name))
+        runtime.log_event("welcome_guest", nick_ok=nick_ok)
+        return _update(welcome.guest_welcome(cfg, uid, ok, corp_name, nick, nick_ok))
     if action == "o":
         _quick("POST", f"/channels/{cfg['channel']}/messages", welcome.helper_ping(cfg, uid, "o"))
         return _update(welcome.other_welcome(uid))

@@ -115,6 +115,7 @@ def diagnose_server(guild_id: str, channel_id: str, token: str) -> dict[str, Any
             "send": bool(perms & ((1 << 11) | (1 << 3))),
             "embed_links": bool(perms & ((1 << 14) | (1 << 3))),
             "manage_roles": bool(perms & ((1 << 28) | (1 << 3))),
+            "manage_nicknames": bool(perms & ((1 << 27) | (1 << 3))),
         }
     return out
 

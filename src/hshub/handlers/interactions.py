@@ -57,7 +57,7 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
             return runtime.respond(200, ws_signups.handle(store, interaction))
         if kind in (discord.MESSAGE_COMPONENT, ws_signups.MODAL_SUBMIT) and custom_id.startswith("ctl:"):
             return runtime.respond(200, control_press(store, interaction, custom_id))
-        if kind == discord.MESSAGE_COMPONENT and custom_id.startswith("wel:"):
+        if kind in (discord.MESSAGE_COMPONENT, ws_signups.MODAL_SUBMIT) and custom_id.startswith("wel:"):
             return runtime.respond(
                 200, welcome_handler.handle(store, interaction, os.environ.get("SITE_URL", ""))
             )

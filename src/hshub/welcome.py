@@ -6,8 +6,9 @@ with a Titan-branded welcome and asks what brings them here:
 - **I joined one of our corps**: they pick ToT, 3K, NT or RA, get the corp's welcome (important
   channels, how to link their in-game player, how to enter their tech) and the officers get an
   Approve/Decline request in their channel. Approving gives the Titans Members role and the corp's.
-- **Visiting from another corp**: the Guest role, the artifact market, Red Star searches and Red
-  Star roles (pick them here, or in the roles channel), and a ping to 4H.
+- **Visiting from another corp**: they say which corp they're from, get the Guest role and a
+  nickname tagged with it ("Tricky [Titans]"), the artifact market, Red Star searches and Red Star
+  roles (pick them here, or in the roles channel), and a ping to 4H.
 - **Something else**: they're asked how we can help, and 4H is pinged.
 
 This module builds the messages and reads the buttons; handlers/welcome.py talks to Discord.
@@ -23,7 +24,10 @@ from typing import Any
 
 BRAND = "Titans Star Hub · Ф Titans o Terror"
 RED, GOLD, GREEN, BLUE = 0xD62830, 0xF0B232, 0x3BA55D, 0x5B8DEF
-ACTION_ROW, BUTTON, STRING_SELECT = 1, 2, 3
+ACTION_ROW, BUTTON, STRING_SELECT, TEXT_INPUT = 1, 2, 3, 4
+MODAL = 9
+NICK_MAX = 32  # Discord's nickname limit
+CORP_MAX = 20
 PRIMARY, SECONDARY, SUCCESS, DANGER = 1, 2, 3, 4
 JOIN_MESSAGE = 7  # Discord's "user joined" system message
 NONE = "none"  # the Red Star menu's "no roles" choice
@@ -208,10 +212,62 @@ def member_welcome(cfg: dict[str, Any], uid: str, key: str, site_url: str = "") 
     }
 
 
-def guest_welcome(cfg: dict[str, Any], uid: str, role_ok: bool) -> dict[str, Any]:
+def visit_modal(uid: str) -> dict[str, Any]:
+    """Asks a visitor which corp they're from."""
+    box = {
+        "type": TEXT_INPUT,
+        "custom_id": "corp",
+        "label": "Your corporation's name",
+        "style": 1,
+        "min_length": 1,
+        "max_length": CORP_MAX,
+        "required": True,
+        "placeholder": "e.g. Titans",
+    }
+    return {
+        "type": MODAL,
+        "data": {
+            "custom_id": f"wel:g:{uid}",
+            "title": "🛸 Which corp are you visiting from?",
+            "components": [_row(box)],
+        },
+    }
+
+
+_TAG = re.compile(r"\s*\[[^\[\]]*\]\s*$")
+
+
+def clean_corp(text: str) -> str:
+    """A corp name safe to show in a nickname: no brackets, mentions or markdown, one line."""
+    text = re.sub(r"[\[\]<>@#`*_~|\\]", "", text)
+    return " ".join(text.split())[:CORP_MAX].strip()
+
+
+def untagged(name: str) -> str:
+    """A nickname without a trailing "[Corp]" tag."""
+    return _TAG.sub("", name).strip()
+
+
+def guest_nick(name: str, corp_name: str) -> str:
+    """Their name tagged with their corp, within Discord's 32 characters: "Tricky [Titans]"."""
+    tag = f" [{corp_name}]"
+    base = untagged(name)[: NICK_MAX - len(tag)].rstrip() or "Guest"
+    return f"{base}{tag}"[:NICK_MAX]
+
+
+def guest_welcome(
+    cfg: dict[str, Any], uid: str, role_ok: bool, corp_name: str = "", nick: str = "", nick_ok: bool = True
+) -> dict[str, Any]:
     role = (
         "You now have the **Guest** role." if role_ok else "Someone from 4H will give you the **Guest** role."
     )
+    if nick and nick_ok:
+        role += f" Your nickname here is now **{nick}**, so everyone knows you fly with **{corp_name}**."
+    elif nick:
+        role += (
+            f" Please set your server nickname to **{nick}** (click your name → Edit Server Profile), "
+            "so everyone knows which corp you fly with."
+        )
     body = (
         f"<@{uid}>, welcome, traveller! {role} Make yourself at home:\n\n"
         f"💎 **Titan Art Market**: trade artifacts in {ch(cfg, 'art_market')}\n"
@@ -242,11 +298,12 @@ def other_welcome(uid: str) -> dict[str, Any]:
     }
 
 
-def helper_ping(cfg: dict[str, Any], uid: str, kind: str) -> dict[str, Any]:
+def helper_ping(cfg: dict[str, Any], uid: str, kind: str, corp_name: str = "") -> dict[str, Any]:
     """A short message pinging 4H (an edited message doesn't notify, so this is a new one)."""
     role = cfg["helper_role"]
+    where = f"**{corp_name}**" if corp_name else "another corp"
     text = {
-        "v": f"<@&{role}>: <@{uid}> is visiting from another corp. Could someone say hello and "
+        "v": f"<@&{role}>: <@{uid}> is visiting from {where}. Could someone say hello and "
         "help with any questions?",
         "o": f"<@&{role}>: <@{uid}> needs a hand. Someone will be with you soon, <@{uid}>!",
     }[kind]
@@ -296,7 +353,7 @@ def approved_note(cfg: dict[str, Any], uid: str, key: str) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- buttons
 
-_ID = re.compile(r"^wel:([mvobdcax]):(?:([A-Za-z0-9]{1,8}):)?(\d{5,25})$")
+_ID = re.compile(r"^wel:([mvgobdcax]):(?:([A-Za-z0-9]{1,8}):)?(\d{5,25})$")
 
 
 def parse(custom_id: str) -> tuple[str, str, str] | None:
