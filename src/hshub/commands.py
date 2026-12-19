@@ -80,9 +80,22 @@ def featured() -> list[str]:
 
 
 def corp_label(store: Any, cid: str | None) -> str:
+    """The name the hub shows for a corp: our corps' display names (Titans o Terror)."""
+    from .corp_names import display_names
     from .handlers.api import _corp_names
 
-    return _corp_names(store).get(cid or "", "?") if cid else "?"
+    if not cid:
+        return "?"
+    return display_names().get(cid) or _corp_names(store).get(cid, "?")
+
+
+def corp_shown(store: Any, name: str, cid: str | None = None) -> str:
+    """A corp name as the hub shows it: ours by display name, others as the game has them."""
+    from .corp_names import display_names, known_names
+
+    if cid and cid in display_names():
+        return display_names()[cid]
+    return known_names(store).get(name_key(name), name)
 
 
 # ---------------------------------------------------------------- one player
@@ -243,7 +256,7 @@ def corp_reply(store: Any, cid: str) -> dict[str, Any]:
     corp = store.get_corp(cid)
     if corp is None:
         return text("I don't know that corporation yet.")
-    name = corp_label(store, cid) if cid in featured() else corp["name"]
+    name = corp_shown(store, corp["name"], cid)
     rec = corp.get("white_star_record", {})
     e = embed(f"🏛️ {name}", RED, f"Level **{corp['level']}**" if corp.get("level") is not None else "",
               f"{site()}/#/corp/{cid}" if site() and corp.get("tracked") else None)  # fmt: skip
@@ -256,7 +269,7 @@ def corp_reply(store: Any, cid: str) -> dict[str, Any]:
         e["fields"].append(
             field(
                 "Recent results",
-                "\n".join(result_line(w) + f" · {when(w['ended_at'], 'd')}" for w in recent),
+                "\n".join(result_line(w, store) + f" · {when(w['ended_at'], 'd')}" for w in recent),
                 False,
             )
         )
@@ -269,9 +282,14 @@ def corp_reply(store: Any, cid: str) -> dict[str, Any]:
     return reply([e], f"{site()}/#/corp/{cid}" if site() and corp.get("tracked") else None)
 
 
-def result_line(w: dict[str, Any]) -> str:
+def result_line(w: dict[str, Any], store: Any = None) -> str:
     mark = {"win": "🏆", "loss": "❌"}.get(w["result"], "➖")
-    return f"{mark} {w['score']}–{w['opponent_score']} vs {esc(w['opponent_name'])}"
+    opp = (
+        corp_shown(store, w["opponent_name"], w.get("opponent_id"))
+        if store is not None
+        else w["opponent_name"]
+    )
+    return f"{mark} {w['score']}–{w['opponent_score']} vs {esc(opp)}"
 
 
 def live_line(store: Any, cid: str, w: dict[str, Any]) -> str:
@@ -285,7 +303,8 @@ def live_line(store: Any, cid: str, w: dict[str, Any]) -> str:
         else ""
     )
     url = f"{site()}/#/whitestar/{w['white_star_id']}/{cid}" if site() and w.get("white_star_id") else None
-    vs = f"[{esc(w['opponent']['name'])}]({url})" if url else f"**{esc(w['opponent']['name'])}**"
+    opp = esc(corp_shown(store, w["opponent"]["name"], w["opponent"].get("corporation_id")))
+    vs = f"[{opp}]({url})" if url else f"**{opp}**"
     return f"**{team}** vs {vs}{score} · ends {when(w.get('scheduled_end'))}"
 
 
@@ -304,8 +323,8 @@ def whitestar_reply(store: Any) -> dict[str, Any]:
 
 def vs_reply(store: Any, opp: str) -> dict[str, Any]:
     corp = store.get_corp(opp)
-    name = corp["name"] if corp else None
-    if not name:
+    name = corp_shown(store, corp["name"], opp) if corp else None
+    if not corp or not name:
         return text("I don't know that corporation yet.")
     key = name_key(name)
     e = embed(
@@ -334,7 +353,7 @@ def vs_reply(store: Any, opp: str) -> dict[str, Any]:
         e["fields"].append(
             field(
                 "Their recent results",
-                "\n".join(result_line(w) for w in recent),
+                "\n".join(result_line(w, store) for w in recent),
                 False,
             )
         )
@@ -448,11 +467,38 @@ def tech_reply(store: Any, discord_id: str, tech: list[dict[str, Any]], display:
     return reply([e])
 
 
+ROSTER_FRESH = timedelta(days=30)  # a Quantum Star gate list this recent is the corp's roster
+RECENT = timedelta(days=60)  # without one: who ran a Red Star for the corp lately
+
+
+def current_members(store: Any, now: datetime) -> list[dict[str, Any]]:
+    """Who is in our corps now. The game's Quantum Star gate-member list is the corp's own
+    roster; a corp without a recent one falls back to members seen in the last 60 days."""
+    from .handlers.api import featured_ids
+
+    states = {s["corporation_id"]: s for s in store.quantum_star_states()}
+    out: list[dict[str, Any]] = []
+    for cid in featured_ids():
+        known = {m["player_id"]: m for m in store.corp_members(cid)}
+        qs = states.get(cid) or {}
+        gate = qs.get("gate_members") or []
+        fresh = _t(qs.get("updated")) and now - _t(qs.get("updated")) <= ROSTER_FRESH  # type: ignore[operator]
+        label = corp_label(store, cid)
+        if gate and fresh:
+            for g in gate:
+                m = known.get(g["player_id"]) or store.get_player(g["player_id"]) or {}
+                out.append({**m, "player_id": g["player_id"], "name": g["name"], "corp": label})
+        else:
+            for m in known.values():
+                last = _t(m.get("last_run_at"))
+                if last and now - last <= RECENT:
+                    out.append({**m, "corp": label})
+    return out
+
+
 def inactive_reply(store: Any, now: datetime | None = None) -> dict[str, Any]:
     """Our members by how long since we last saw them do anything: a Red Star, a White Star,
     a Quantum Star action or a White Star signup."""
-    from .handlers.api import featured_ids
-
     now = now or datetime.now(UTC)
     seen: dict[str, tuple[str, str]] = {}  # player -> (iso time, what)
 
@@ -460,11 +506,9 @@ def inactive_reply(store: Any, now: datetime | None = None) -> dict[str, Any]:
         if pid and at and (pid not in seen or at > seen[pid][0]):
             seen[pid] = (at, what)
 
-    members = []
-    for cid in featured_ids():
-        for m in store.corp_members(cid):
-            members.append({**m, "corp": corp_label(store, cid)})
-            mark(m["player_id"], m.get("last_run_at"), "Red Star")
+    members = current_members(store, now)
+    for m in members:
+        mark(m["player_id"], m.get("last_run_at"), "Red Star")
     ids = [m["player_id"] for m in members]
     for pid in ids:
         ws = store.player_white_stars(pid)["matches"]
@@ -504,8 +548,9 @@ def inactive_reply(store: Any, now: datetime | None = None) -> dict[str, Any]:
     e["fields"].append(
         field(
             "How this is worked out",
-            "Last Red Star, White Star or Quantum Star action we saw. Mining, trading and Blue Stars "
-            "aren't in the game's posts, so someone who only does those shows as inactive.",
+            "Members: the corp's Quantum Star gate list (or, without one, anyone seen in 60 days). "
+            "Last seen: their last Red Star, White Star or Quantum Star action. Mining, trading and "
+            "Blue Stars aren't in the game's posts, so someone who only does those shows as inactive.",
             False,
         )
     )
