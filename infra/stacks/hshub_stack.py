@@ -125,6 +125,7 @@ class Config:
     ws_threads_json: str = "[]"  # White Star match threads: corp, slot, team name, role, channel
     welcome_json: str = "{}"  # new-member welcome: channels, roles, corps (hshub/welcome.py)
     qs_alerts_json: str = "[]"  # Quantum Star flare-up alerts: corp, channel, optional role
+    alert_channel_id: str = ""  # Discord channel for alarm alerts
 
 
 RED_STAR_SOURCES = ("discord-channel", "webhook-relay")
@@ -135,6 +136,7 @@ def load_config(scope: Construct) -> Config:
     cfg = Config(
         region=c.get("region", "us-east-2"),
         alarm_email=c.get("alarmEmail", ""),
+        alert_channel_id=str(c.get("alertChannelId", "")),
         monthly_budget_usd=int(c.get("monthlyBudgetUsd", 10)),
         discord_app_id=str(c.get("discordAppId", "0")),
         discord_public_key=c.get("discordPublicKey", ""),
@@ -216,6 +218,8 @@ def load_config(scope: Construct) -> Config:
             or len(corp.get("slots", ["", ""])) != 2
         ):
             raise ValueError("each wsCorps entry needs a 64-hex id and two slot names")
+    if cfg.alert_channel_id and not cfg.alert_channel_id.isdigit():
+        raise ValueError("alertChannelId must be a numeric Discord channel id")
     if not all(x == "" or x.isdigit() for x in snowflakes):
         raise ValueError(
             "discordGuildId, linkApprovalChannelId and officerRoleIds must be numeric Discord IDs"
@@ -711,7 +715,9 @@ class HsHubStack(cdk.Stack):
             topic.add_subscription(subs.EmailSubscription(cfg.alarm_email))
         alarm_action = cw_actions.SnsAction(topic)
 
-        def alarm(name: str, metric: cw.IMetric, threshold: float = 1, periods: int = 1) -> None:
+        def alarm(
+            name: str, metric: cw.IMetric, threshold: float = 1, periods: int = 1, what: str = ""
+        ) -> None:
             a = cw.Alarm(
                 self,
                 name,
@@ -720,25 +726,72 @@ class HsHubStack(cdk.Stack):
                 evaluation_periods=periods,
                 comparison_operator=cw.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
                 treat_missing_data=cw.TreatMissingData.NOT_BREACHING,
+                alarm_description=what or None,  # the Discord alert's plain-words name for it
             )
             a.add_alarm_action(alarm_action)
+            a.add_ok_action(alarm_action)  # so the channel hears when it recovers
 
         five_min = Duration.minutes(5)
-        for name, f in (("Api", api_fn), ("Interactions", interactions_fn)):
-            alarm(f"{name}Errors", f.metric_errors(period=five_min, statistic="Sum"))
+        alarm(
+            "ApiErrors", api_fn.metric_errors(period=five_min, statistic="Sum"), what="The website's data API"
+        )
+        alarm(
+            "InteractionsErrors",
+            interactions_fn.metric_errors(period=five_min, statistic="Sum"),
+            what="The Discord bot's slash commands and buttons",
+        )
         # The channel poller runs every minute; a brief Discord hiccup is retried next
         # minute, so only alarm on a sustained failure (5+ errors in 15 minutes).
-        alarm("ChannelPollErrors", channel_fn.metric_errors(period=Duration.minutes(15), statistic="Sum"), 5)
+        alarm(
+            "ChannelPollErrors",
+            channel_fn.metric_errors(period=Duration.minutes(15), statistic="Sum"),
+            5,
+            what="Reading the game's posts from the webhook channel",
+        )
         alarm(
             "WhiteStarPollErrors",
             poll_fn.metric_errors(period=Duration.hours(1), statistic="Sum"),
             threshold=2,
+            what="Fetching the public White Star match files",
         )
         alarm(
             "WhiteStarLiveErrors",
             live_fn.metric_errors(period=Duration.hours(1), statistic="Sum"),
             threshold=3,
+            what="Reading the live White Star file",
         )
+        for name, f, what in (
+            ("WsBoards", ws_fn, "The White Star signup boards"),
+            ("WsOps", ws_ops_fn, "Kronos threads, the new-member welcome and flare-up alerts"),
+            ("RseBoard", rse_fn, "The Red Star Event scoreboard"),
+        ):
+            alarm(
+                f"{name}Errors", f.metric_errors(period=Duration.minutes(15), statistic="Sum"), 5, what=what
+            )
+        # Errors a job catches and logs (so the rest of its run goes on) don't fail the
+        # function; count their tracebacks and alarm when they keep happening.
+        for name, f, what in (
+            ("ChannelPoll", channel_fn, "Reading the game's posts from the webhook channel"),
+            ("Api", api_fn, "The website's data API"),
+            ("WsBoards", ws_fn, "The White Star signup boards"),
+            ("WsOps", ws_ops_fn, "Kronos threads, the new-member welcome and flare-up alerts"),
+            ("RseBoard", rse_fn, "The Red Star Event scoreboard"),
+        ):
+            caught = logs.MetricFilter(
+                self,
+                f"{name}Tracebacks",
+                log_group=f.log_group,
+                metric_namespace="HadesStarHub",
+                metric_name=f"{name}Tracebacks",
+                filter_pattern=logs.FilterPattern.any_term("Traceback"),
+                metric_value="1",
+            )
+            alarm(
+                f"{name}TracebacksAlarm",
+                caught.metric(period=Duration.minutes(30), statistic="Sum"),
+                5,
+                what=f"{what} (errors it caught and logged)",
+            )
         if ingest_fn is not None:
             alarm("IngestErrors", ingest_fn.metric_errors(period=five_min, statistic="Sum"))
             # Handled failures inside ingest (store/archive) are logged, not thrown, so the
@@ -755,7 +808,23 @@ class HsHubStack(cdk.Stack):
                 metric_value="1",
             )
             alarm("IngestFailuresAlarm", ingest_failures.metric(period=five_min, statistic="Sum"))
-        alarm("Api5xx", http_api.metric_server_error(period=five_min), threshold=5)
+        alarm(
+            "Api5xx",
+            http_api.metric_server_error(period=five_min),
+            threshold=5,
+            what="The website's data API",
+        )
+
+        # Every alarm change, posted to the officers' channel.
+        if cfg.alert_channel_id:
+            alert_fn = fn(
+                "AlertNotifier",
+                "alerts.handler",
+                timeout=20,
+                env={"BOT_TOKEN_SECRET_ARN": bot_token.secret_arn, "ALERT_CHANNEL_ID": cfg.alert_channel_id},
+            )
+            bot_token.grant_read(alert_fn)
+            topic.add_subscription(subs.LambdaSubscription(alert_fn))
 
         if cfg.alarm_email:
             budgets.CfnBudget(
