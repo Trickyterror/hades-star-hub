@@ -8,7 +8,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .. import commands, corp_names, discord, runtime, search
+from .. import commands, control, corp_names, discord, runtime, search
 from ..models import HEX64
 from ..store import name_key
 from . import welcome as welcome_handler
@@ -55,6 +55,8 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
         if kind in (discord.MESSAGE_COMPONENT, ws_signups.MODAL_SUBMIT) and custom_id.startswith("ws:"):
             runtime.log_event("ws", action=custom_id[:5])
             return runtime.respond(200, ws_signups.handle(store, interaction))
+        if kind in (discord.MESSAGE_COMPONENT, ws_signups.MODAL_SUBMIT) and custom_id.startswith("ctl:"):
+            return runtime.respond(200, control_press(store, interaction, custom_id))
         if kind == discord.MESSAGE_COMPONENT and custom_id.startswith("wel:"):
             return runtime.respond(
                 200, welcome_handler.handle(store, interaction, os.environ.get("SITE_URL", ""))
@@ -86,6 +88,12 @@ def dispatch(
 ) -> dict[str, Any]:
     if name == "site":
         return discord.message(site_url or "The website isn't configured yet.", ephemeral=True)
+    if name == "control":
+        asked = interaction or {}
+        _uid, _u, roles = _invoker(asked)
+        if not _in_our_server(asked) or not set(roles) & control.role_ids():
+            return discord.message("The control panel is for the 4H role.", ephemeral=True)
+        return {"type": discord.CHANNEL_MESSAGE, "data": {**control.panel(store), "flags": discord.EPHEMERAL}}
     if name == "help":
         return {
             "type": discord.CHANNEL_MESSAGE,
@@ -129,6 +137,38 @@ def dispatch(
         )
         return discord.message(discord.render_corp(shown["corp"], shown["ws"], site_url, shown["live"]))
     return discord.message("Unknown command.", ephemeral=True)
+
+
+# ---------------------------------------------------------------- the 4H control panel
+
+
+def control_press(store: Any, interaction: dict[str, Any], custom_id: str) -> dict[str, Any]:
+    """A switch, the schedule form or its submission. 4H only, checked on every press."""
+    uid, _u, roles = _invoker(interaction)
+    if not _in_our_server(interaction) or not set(roles) & control.role_ids():
+        return discord.message("The control panel is for the 4H role.", ephemeral=True)
+    action = custom_id.split(":")[1] if ":" in custom_id else ""
+    if action == "t":
+        feature = custom_id.split(":", 2)[2]
+        if feature not in control.FEATURES:
+            return discord.message("Unknown feature.", ephemeral=True)
+        control.toggle(store, feature, uid)
+        runtime.log_event("control", who=uid, toggled=feature)
+    elif action == "qs":
+        return control.plan_modal(store)
+    elif action == "qr":
+        control.reset_plan(store, uid)
+        runtime.log_event("control", who=uid, reset="qs_plan")
+    elif action == "qsm":
+        got = ws_signups.modal_values(interaction.get("data", {}))
+        try:
+            control.save_plan(store, got.get("steps", ""), got.get("warnings", ""), got.get("last", ""), uid)
+        except ValueError as exc:
+            return discord.message(f"Not saved: {exc}.", ephemeral=True)
+        runtime.log_event("control", who=uid, saved="qs_plan")
+    elif action != "r":
+        return discord.message("Unknown control.", ephemeral=True)
+    return {"type": discord.UPDATE_MESSAGE, "data": control.panel(store)}
 
 
 # ---------------------------------------------------------------- slower commands

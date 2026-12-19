@@ -11,7 +11,7 @@ import os
 from datetime import datetime
 from typing import Any
 
-from .. import runtime
+from .. import control, runtime
 from .ws_signups import Rest
 
 
@@ -41,6 +41,12 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, int]:
     channel = os.environ.get("ALERT_CHANNEL_ID", "")
     token = runtime.secret("BOT_TOKEN_SECRET_ARN")
     if token is None or not channel.isdigit():
+        return {"skipped": 1}
+    try:
+        on = control.enabled(runtime.store(), "failure_alerts")
+    except Exception:
+        on = True  # if the switch can't be read, still say something is wrong
+    if not on:
         return {"skipped": 1}
     rest = Rest(token)
     posted = 0

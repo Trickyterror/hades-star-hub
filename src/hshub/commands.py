@@ -569,6 +569,7 @@ HELP = [
     ("/rse [top]", "This Red Star Event season: your rank, or the top 10"),
     ("/tech @member", "A member's key modules and cargo slots"),
     ("/inactive", "Officers: who's been quiet lately"),
+    ("/control", "4H: switch features on and off, set the Quantum Star schedule"),
     ("/link /unlink", "Link your Discord to your in-game player"),
     ("/site", "The website"),
 ]

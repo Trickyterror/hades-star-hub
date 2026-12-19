@@ -12,7 +12,7 @@ import urllib.parse
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .. import qs_alerts, runtime, welcome, ws_match, ws_ops
+from .. import control, qs_alerts, runtime, welcome, ws_match, ws_ops
 from ..whitestar import TRANSPORTS_KEY
 from . import welcome as welcome_handler
 from .ws_signups import Rest
@@ -177,7 +177,7 @@ class Sender:
         return True
 
 
-def run_qs_alerts(store: Any, rest: Rest, now: datetime) -> int:
+def run_qs_alerts(store: Any, rest: Rest, now: datetime, schedule: dict[str, Any] | None = None) -> int:
     """Post the flare-up alerts that are due for each configured corp. Returns how many."""
     posted = 0
     states = {s["corporation_id"]: s for s in store.quantum_star_states()}
@@ -199,7 +199,7 @@ def run_qs_alerts(store: Any, rest: Rest, now: datetime) -> int:
                     for m in qs.get("gate_members") or []
                 ],
             }
-        due, new = qs_alerts.plan(alert, qs, mine, now, cfg["role"])
+        due, new = qs_alerts.plan(alert, qs, mine, now, cfg["role"], schedule)
         sent = set(new["sent"]) - {m["key"] for m in due}
         for m in due:
             status, body = rest.call(
@@ -263,17 +263,20 @@ def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
         return {"skipped": "busy"}
     try:
         stats: dict[str, int] = {}
-        cfg = welcome.config()
+        settings = control.load(store)  # the 4H control panel's switches
+        cfg = welcome.config() if control.enabled(store, "welcome", settings) else {}
         if cfg:  # new members in the recruitment channel
             try:
                 stats["welcomed"] = welcome_handler.poll(store, Rest(token), cfg)
             except Exception:
                 runtime.log.exception("welcome poll failed")
-        if ws_ops.configs():
+        if ws_ops.configs() and control.enabled(store, "ws_threads", settings):
             stats.update(run_due(store, Sender(store, Rest(token), guild), datetime.now(UTC)))
-        if qs_alerts.configs():  # Quantum Star flare-up alerts
+        if qs_alerts.configs() and control.enabled(store, "qs_alerts", settings):  # flare-up alerts
             try:
-                stats["qs_alerts"] = run_qs_alerts(store, Rest(token), datetime.now(UTC))
+                stats["qs_alerts"] = run_qs_alerts(
+                    store, Rest(token), datetime.now(UTC), control.qs_plan(settings)
+                )
             except Exception:
                 runtime.log.exception("qs alerts failed")
         if any(stats.values()):
