@@ -1,0 +1,172 @@
+"""Flare-up alerts: warnings, the base-count breaks, the final push and the last call."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from hshub import qs_alerts
+
+START = datetime(2026, 12, 19, 17, 0, tzinfo=UTC)
+END = START + timedelta(hours=48)
+MEMBERS = [{"player_id": f"{i:064x}", "name": f"P{i}", "discord_id": f"9{i:03d}"} for i in range(1, 41)]
+
+
+def iso(d: datetime) -> str:
+    return d.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def waiting() -> dict[str, Any]:
+    return {
+        "in_flareup": False,
+        "next_flareup_start": iso(START),
+        "flareup_length_s": 48 * 3600,
+        "gate_members": MEMBERS,
+    }
+
+
+def flaring() -> dict[str, Any]:
+    return {**waiting(), "in_flareup": True, "current_flareup_end": iso(END)}
+
+
+def down(i: int, at: datetime) -> dict[str, Any]:
+    return {
+        "event_type": qs_alerts.BASE_DESTROYED,
+        "at": iso(at),
+        "players": [{"role": "Player", "player_id": MEMBERS[i]["player_id"], "name": MEMBERS[i]["name"]}],
+    }
+
+
+class Run:
+    """Ticks the planner like the minute job: whatever is due is posted and marked sent."""
+
+    def __init__(self) -> None:
+        self.alert: dict[str, Any] = {}
+        self.events: list[dict[str, Any]] = []
+        self.posted: list[dict[str, Any]] = []
+
+    def tick(self, now: datetime, qs: dict[str, Any]) -> list[str]:
+        due, self.alert = qs_alerts.plan(self.alert, qs, self.events, now, "777")
+        self.alert["sent"] = sorted(set(self.alert["sent"]) | {m["key"] for m in due})  # posted
+        self.posted += due
+        return [m["key"] for m in due]
+
+
+def test_a_whole_flareup() -> None:
+    r = Run()
+    assert r.tick(START - timedelta(hours=5), waiting()) == []
+    assert r.tick(START - timedelta(hours=3, minutes=59), waiting()) == ["4h"]
+    assert r.tick(START - timedelta(hours=3), waiting()) == []  # once
+    assert r.tick(START - timedelta(minutes=14), waiting()) == ["15m"]
+    assert r.posted[0]["roles"] == ["777"] and r.posted[0]["content"].startswith(
+        "<@&777> 🛰️ **Flare-up in 4 hours**"
+    )
+
+    # It begins (no schedule post yet: the start time and length say so).
+    assert r.tick(START + timedelta(minutes=1), waiting()) == ["start"]
+    t = START + timedelta(hours=2)
+    r.events += [down(i, t + timedelta(minutes=i)) for i in range(8)]
+    eighth = t + timedelta(minutes=7)
+    assert r.tick(t + timedelta(minutes=10), flaring()) == ["break0"]
+    assert f"Battle resumes <t:{qs_alerts.ts(eighth + timedelta(hours=1))}:t>" in r.posted[-1]["content"]
+    assert r.tick(eighth + timedelta(minutes=59), flaring()) == []
+    assert r.tick(eighth + timedelta(hours=1), flaring()) == ["resume0"]
+    assert "next 8 bases (16 in all)" in r.posted[-1]["content"]
+
+    t = eighth + timedelta(hours=3)
+    r.events += [down(i, t + timedelta(minutes=i)) for i in range(8, 16)]
+    assert r.tick(t + timedelta(minutes=20), flaring()) == ["break1"]
+    t2 = t + timedelta(minutes=15)
+    assert r.tick(t2 + timedelta(hours=1), flaring()) == ["resume1"]
+
+    t = t2 + timedelta(hours=2)
+    r.events += [down(i, t) for i in range(16, 24)]
+    assert r.tick(t + timedelta(minutes=1), flaring()) == ["break2"]
+    assert "Take a 8-hour break" in r.posted[-1]["content"]
+    assert r.tick(t + timedelta(hours=7), flaring()) == []
+    assert r.tick(t + timedelta(hours=8), flaring()) == ["resume2"]
+
+    t = t + timedelta(hours=9)
+    r.events += [down(i, t) for i in range(24, 32)]
+    assert r.tick(t + timedelta(minutes=1), flaring()) == ["break3"]
+    assert r.tick(t + timedelta(hours=1), flaring()) == ["resume3"]
+    final = r.posted[-1]
+    assert "Final push: defeat all remaining bases!" in final["content"] and "P33" in final["content"]
+    assert final["users"] == [m["discord_id"] for m in MEMBERS[32:]]  # the 8 still standing
+
+    r.events += [down(i, t + timedelta(hours=2)) for i in range(32, 38)]
+    assert r.tick(END - timedelta(minutes=59), flaring()) == ["lastcall"]
+    assert r.posted[-1]["users"] == ["9039", "9040"]
+    r.events += [down(i, END - timedelta(minutes=30)) for i in range(38, 40)]
+    assert r.tick(END - timedelta(minutes=20), flaring()) == ["all"]
+    assert r.tick(END + timedelta(minutes=10), flaring()) == []
+
+    # Half an hour after it ends, the next round starts clean.
+    nxt = {**waiting(), "next_flareup_start": iso(END + timedelta(days=10))}
+    assert r.tick(END + timedelta(days=10) - timedelta(hours=3), nxt) == ["4h"]
+
+
+def test_joining_mid_flareup_doesnt_replay_old_steps() -> None:
+    r = Run()
+    t = START + timedelta(hours=1)
+    r.events += [down(i, t + timedelta(hours=i // 8 * 3)) for i in range(20)]
+    # 20 down already, first two breaks long over: only the start and nothing stale.
+    assert r.tick(START + timedelta(hours=12), flaring()) == ["start"]
+    assert "break0" in r.alert["sent"] and "resume1" in r.alert["sent"]
+
+
+def test_late_warning_skips_the_four_hour_one() -> None:
+    r = Run()
+    assert r.tick(START - timedelta(minutes=10), waiting()) == ["15m"]
+    assert "4h" in r.alert["sent"]
+
+
+def test_configs(monkeypatch: Any) -> None:
+    monkeypatch.setenv("QS_ALERTS", '[{"corp": "c", "channel": "123"}, {"corp": "d", "channel": "x"}]')
+    assert qs_alerts.configs() == [{"corp": "c", "channel": "123", "role": ""}]
+    monkeypatch.setenv("QS_ALERTS", "nope")
+    assert qs_alerts.configs() == []
+
+
+def test_minute_job_posts_and_remembers(monkeypatch: Any) -> None:
+    from hshub import quantum
+    from hshub.handlers.ws_ops import run_qs_alerts
+    from hshub.store import MemoryStore
+
+    cid = "c" * 64
+    monkeypatch.setenv("QS_ALERTS", f'[{{"corp": "{cid}", "channel": "555", "role": "777"}}]')
+    store = MemoryStore()
+    store.record_quantum_star_event(
+        quantum.parse_quantum_star(
+            {
+                "EventType": "QuantumStarFlareupSchedule",
+                "Corporation": {"CorporationID": cid, "CorporationName": "Titans"},
+                "Timestamp": iso(START - timedelta(days=1)),
+                "InFlareup": False,
+                "NextFlareupStart": iso(START),
+                "FlareupLengthSeconds": 48 * 3600,
+                "GateMembers": [],
+            }
+        )
+    )
+
+    class Rest:
+        def __init__(self, status: int = 200) -> None:
+            self.status, self.calls = status, []  # type: ignore[var-annotated]
+
+        def call(self, method: str, path: str, payload: Any = None, files: Any = None) -> tuple[int, Any]:
+            self.calls.append((method, path, payload))
+            return self.status, {}
+
+    failing = Rest(500)
+    assert run_qs_alerts(store, failing, START - timedelta(hours=3)) == 0  # retried next minute
+    rest = Rest()
+    assert run_qs_alerts(store, rest, START - timedelta(hours=3)) == 1
+    ((_m, path, body),) = rest.calls
+    assert path == "/channels/555/messages" and body["allowed_mentions"] == {
+        "parse": [],
+        "users": [],
+        "roles": ["777"],
+    }
+    assert store.ws_boards(qs_alerts.STATE_PREFIX + cid)["sent"] == ["4h"]
+    assert run_qs_alerts(store, rest, START - timedelta(hours=2)) == 0

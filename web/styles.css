@@ -330,3 +330,6 @@ table.grid .grid-hit.bad { background: rgba(214, 40, 48, .22); }
 .corp-tile.qs.soon { border-color: #f0b232; box-shadow: 0 0 0 2px rgba(240, 178, 50, .55), 0 0 22px rgba(240, 178, 50, .35); }
 .corp-tile.qs.soon .qs-status .big { color: #f5c451; }
 .badge.soon { background: rgba(240, 178, 50, .22); color: #f5c451; border: 1px solid rgba(240, 178, 50, .6); font-weight: 700; }
+.corp-now-row.qs-soon { padding: .35rem .5rem; border-radius: 6px; background: rgba(240, 178, 50, .14);
+  border: 1px solid rgba(240, 178, 50, .6); box-shadow: 0 0 14px rgba(240, 178, 50, .25); }
+.corp-now-row.qs-soon b { color: #f5c451; }

@@ -155,7 +155,13 @@
           "art_market": "1272188348282179584",
           "chat": "1215955043791011843"
         }
-      }
+      },
+      "qsAlerts": [
+        {
+          "corp": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+          "channel": "1566604636268404846"
+        }
+      ]
     },
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
     "@aws-cdk/core:checkSecretUsage": true,

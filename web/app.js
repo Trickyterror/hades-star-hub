@@ -108,7 +108,7 @@ function liveTable(rows, perspective) {
          matchLink(w.white_star_id, w.corporation.corporation_id, fmtDay(w.start_time)),
          h("span", { title: fmtDate(w.scheduled_end) }, fmtRelative(w.scheduled_end))]
       : [`${w.corporation.name} (${levelText(w.corporation)})`,
-         matchLink(w.white_star_id, w.corporation.corporation_id, `${w.opponent.name} (${levelText(w.opponent)})`),
+         matchLink(w.white_star_id, w.match_corp_id || w.corporation.corporation_id, `${w.opponent.name} (${levelText(w.opponent)})`),
          fmtDay(w.start_time), h("span", { title: fmtDate(w.scheduled_end) }, fmtRelative(w.scheduled_end))]),
     "No White Stars in progress.");
 }
@@ -338,6 +338,10 @@ function homeNow(c) {
       ? flaring
         ? h("div", { class: "corp-now-row" }, h("span", { class: "badge flare" }, "Quantum Star"),
             h("span", {}, " flare-up on, ends "), countdown(q.current_flareup_end, "now"))
+        : q.next_flareup_start && new Date(q.next_flareup_start) - now < 24 * 3600 * 1000
+          ? h("div", { class: "corp-now-row qs-soon" }, h("span", { class: "badge soon" }, "⚠ Quantum Star"),
+              h("span", {}, " flare-up in under 24 hours: "), h("b", {}, countdown(q.next_flareup_start, "due now")),
+              h("span", { class: "muted" }, ` · ${fmtDate(q.next_flareup_start)}`))
         : q.next_flareup_start
           ? h("div", { class: "corp-now-row" }, h("span", { class: "badge qs" }, "Quantum Star"),
               h("span", {}, " next flare-up "), countdown(q.next_flareup_start, "due now"),
@@ -600,7 +604,7 @@ function featuredCard(f) {
       `${rec.win || 0}W · ${rec.loss || 0}L · ${rec.draw || 0}D`),
     live.length
       ? live.map((w) => h("div", { class: "corp-card-live" },
-          h("span", { class: "badge running" }, "In White Star"), ` vs ${w.opponent.name} `,
+          h("span", { class: "badge running" }, "In White Star"), " vs ", matchLink(w.white_star_id, c.corporation_id, w.opponent.name), " ",
           w.opponent.level !== null && w.opponent.level !== undefined ? `(L${w.opponent.level}) ` : "",
           h("span", { class: "muted", title: fmtDate(w.scheduled_end) }, `ends ${fmtRelative(w.scheduled_end)}`)))
       : h("div", { class: "corp-card-live muted" }, "Not in a White Star"),
