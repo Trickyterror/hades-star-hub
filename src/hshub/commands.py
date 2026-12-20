@@ -11,7 +11,7 @@ import os
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from . import qs_alerts, quantum, rse_board, search, welcome, ws_activity, ws_match, ws_ops
+from . import control, qs_alerts, quantum, rse_board, search, welcome, ws_activity, ws_match, ws_ops
 from .discord import esc
 from .store import name_key, rse_event_for_season
 
@@ -411,6 +411,107 @@ def flareup_reply(store: Any) -> dict[str, Any]:
     return reply([e], f"{site()}/#/quantumstars" if site() else None)
 
 
+PHASE_COLOR = {"combat": RED, "final": RED, "short_break": GOLD, "long_break": 0x5B8DEF, "done": 0x3BA55D}
+
+
+def _mins(seconds: int) -> str:
+    m = max(1, round(seconds / 60))
+    return f"{m} minute{'s' * (m != 1)}" + (f" ({m // 60}h {m % 60:02d}m)" if m >= 60 else "")
+
+
+def _bar(done: int, total: int, width: int = 12) -> str:
+    filled = round(width * done / total) if total else 0
+    return "▰" * filled + "▱" * (width - filled)
+
+
+def _chunks(title: str, lines: list[str]) -> list[dict[str, Any]]:
+    """Fields of at most 1024 characters, the first titled, the rest "(cont.)"."""
+    out: list[dict[str, Any]] = []
+    cur = ""
+    for ln in lines:
+        if cur and len(cur) + len(ln) + 1 > 1000:
+            out.append(field(title if not out else f"{title} (cont.)", cur, True))
+            cur = ""
+        cur = f"{cur}\n{ln}" if cur else ln
+    if cur or not out:
+        out.append(field(title if not out else f"{title} (cont.)", cur or "–", True))
+    return out
+
+
+def qsstatus_reply(store: Any, cid: str, schedule: dict[str, Any]) -> dict[str, Any]:
+    """The Titans' flare-up right now: the phase (combat, short break, long break), the minutes
+    of break left or the bases to go before the next break, bases killed, and each gate member's
+    base and how many artifacts they've had boosted at the ice planet."""
+    now = datetime.now(UTC)
+    raw = next((s for s in store.quantum_star_states() if s["corporation_id"] == cid), None)
+    url = f"{site()}/#/quantumstars" if site() else None
+    title = f"⚔️ {corp_label(store, cid)} · Quantum Star status"
+    if raw is None:
+        return reply([embed(title, RED, "No Quantum Star posts yet.")], url)
+    qs = quantum.effective(raw, now)
+    events = [e for e in store.quantum_star_events(1000) if e["corporation_id"] == cid]
+    p = qs_alerts.phase(qs, events, now, schedule)
+    ph, count, total = p["phase"], p["count"], p["total"]
+    steps = p["steps"]
+    if ph in ("waiting", "none"):
+        nxt = qs.get("next_flareup_start")
+        text = (
+            f"🛰️ **No flare-up running.** Next flare-up {when(nxt)} ({when(nxt, 'f')}). Stand ready, Titans."
+            if nxt and ph == "waiting"
+            else "🛰️ **No flare-up running**, and none is scheduled yet."
+        )
+        return reply([embed(title, GOLD, text)], url)
+    lines: list[str] = []
+    if ph == "combat":
+        lines.append(
+            f"🔥 **COMBAT** · Destroy **{p['need']} more base{'s' * (p['need'] != 1)}** to reach the "
+            f"next break at **{p['next_stop']}**, then we break for {control.human(p['next_break_s'])}."
+        )
+    elif ph in ("short_break", "long_break"):
+        label = "SHORT BREAK" if ph == "short_break" else "LONG BREAK"
+        icon = "⏸️" if ph == "short_break" else "🛌"
+        lines.append(
+            f"{icon} **{label}** · **{_mins(p['left_s'])}** left · battle resumes "
+            f"{when(p['resume'].isoformat())} ({when(p['resume'].isoformat(), 't')}). Hold your fire, Titans."
+        )
+    elif ph == "final":
+        to_go = f" · **{p['need']}** to go" if p.get("need") else ""
+        lines.append(f"⚡ **FINAL PUSH** · Defeat every remaining base{to_go}!")
+    else:
+        lines.append("✅ **All bases destroyed!** Outstanding work, Titans. 🌌")
+    shown_total = total or count
+    lines.append(
+        f"\n💥 **Bases killed: {count}/{shown_total}**  {_bar(count, shown_total)}" if shown_total else ""
+    )
+    if p.get("end"):
+        lines.append(f"⏳ Flare-up ends {when(p['end'].isoformat())} ({when(p['end'].isoformat(), 'f')})")
+    plan_txt = " · ".join(
+        ("✅ " if count >= n else "▫️ ") + f"{n} → {control.human(int(r.total_seconds()))}" for n, r in steps
+    )
+    e = embed(title, PHASE_COLOR.get(ph, RED), "\n".join(x for x in lines if x), url)
+    brand = welcome.asset_url("ws-brand.png")
+    if brand:
+        e["thumbnail"] = {"url": brand}
+    e["fields"] = [field("🗺️ Battle plan (bases down → break)", plan_txt + " · then the final push", False)]
+    flare = next((f for f in quantum.flareups(events, cid, now, qs) if f["status"] == "running"), None)
+    members = [m for m in (flare or {}).get("members") or [] if m["gate"]]
+    if members:
+        standing = [m for m in members if m["base"] != "defeated"]
+        beaten = sorted((m for m in members if m["base"] == "defeated"), key=lambda m: m["name"].casefold())
+
+        def line(m: dict[str, Any], mark: str) -> str:
+            return f"{mark} {esc(m['name'])} · 🧊 {m['boosted']}"
+
+        e["fields"] += _chunks(f"🛡️ Base still standing ({len(standing)})", [line(m, "🛡️") for m in standing])
+        e["fields"] += _chunks(f"✅ Base defeated ({len(beaten)})", [line(m, "✅") for m in beaten])
+        boosted = sum(m["boosted"] for m in members)
+        e["fields"].append(
+            field("🧊 Ice planet", f"**{boosted}** artifacts boosted in all · 🧊 by a name: theirs", False)
+        )
+    e["fields"] = e["fields"][:25]
+    return reply([e], url)
+
+
 def rse_reply(store: Any, pid: str | None, top: bool) -> dict[str, Any]:
     season = rse_board.season_on(date.today())
     rows = [r for r in store.red_star_event_players(rse_event_for_season(season), 2000) if r["points"] > 0]
@@ -570,6 +671,7 @@ HELP = [
     ("/flareup", "Next Quantum Star flare-ups, and bases left during one"),
     ("/rse [top]", "This Red Star Event season: your rank, or the top 10"),
     ("/tech @member", "A member's key modules and cargo slots"),
+    ("/qsstatus", "The Quantum Star flare-up now: phase, bases killed, who's still standing"),
     ("/inactive", "Officers: who's been quiet lately"),
     ("/control", "4H: switch features on and off, set the Quantum Star schedule"),
     ("/link /unlink", "Link your Discord to your in-game player"),
