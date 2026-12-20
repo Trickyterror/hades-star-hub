@@ -947,15 +947,6 @@ function qsCard(c) {
                   h("span", {}, ` ${c.hours_rushed - rushes.reduce((t, r) => t + r.hours, 0)}h`))
               : null)
         : h("p", { class: "muted small" }, "No rushes this round.")),
-    c.last_flareup && c.last_flareup.hydrogen.length
-      ? h("details", { class: "members" },
-          h("summary", {}, h("span", {}, "Hydrogen left after last flare-up"),
-            h("b", {}, fmtNum(c.last_flareup.hydrogen.reduce((t, r) => t + r.hydrogen, 0)))),
-          h("ul", { class: "rushes" }, c.last_flareup.hydrogen.map((r) => h("li", {},
-            playerLink(r.player_id, r.name), h("span", { class: "muted" }, ` ${fmtNum(r.hydrogen)}`)))),
-          h("p", { class: "muted small" }, `Flare-up ended ${fmtDate(c.last_flareup.ended)}`,
-            c.last_flareup.bases_left.length ? ` · bases not destroyed: ${c.last_flareup.bases_left.join(", ")}` : ""))
-      : null,
     h("details", { class: "members" },
       h("summary", {}, h("span", {}, "Gate members"), h("b", {}, fmtNum(members.length))),
       h("ul", {}, members.map((m) => h("li", {}, m.known ? playerLink(m.player_id, m.name) : m.name)))),
@@ -964,48 +955,50 @@ function qsCard(c) {
 
 function flareupTable(cid, list) {
   if (!list || !list.length) return h("p", { class: "muted small" }, "No flare-ups recorded yet. They appear once the game posts one running or ending.");
-  return table(["Flare-up", "Status", "Bases defeated", "Rushed before it", "Hydrogen left", "Artifact posts"],
+  return table(["Flare-up", "Status", "Bases defeated", "Rushed before it", "Ice planet boosts", "Red planet credits"],
     list.map((f) => [
       h("a", { href: `#/flareup/${cid}/${f.id}` }, f.status === "running" ? `Ends ${fmtDate(f.end)}` : fmtDate(f.end)),
       f.status === "running" ? h("span", { class: "badge flare" }, "On now") : h("span", { class: "badge" }, "Ended"),
       f.totals && f.totals.bases ? `${fmtNum(f.totals.defeated)} / ${fmtNum(f.totals.bases)}` : f.totals && f.totals.defeated ? fmtNum(f.totals.defeated) : "–",
       f.rushed_hours ? `${f.rushed_hours}h` : "–",
-      f.hydrogen.length ? fmtNum(f.hydrogen.reduce((t, r) => t + r.hydrogen, 0)) : "–",
-      fmtNum(f.artifacts)]), "");
+      f.totals && f.totals.boosted ? fmtNum(f.totals.boosted) : "–",
+      f.totals && f.totals.credits ? fmtNum(f.totals.credits) : "–"]), "");
 }
 
-const BASE_LABEL = { defeated: "✅ Defeated", standing: "🛡️ Still standing", unknown: "–" };
+const BASE_LABEL = { defeated: "✅ Defeated", standing: "🛡️ Yes, still standing", unknown: "–" };
 
-// Each member's flare-up: their base, artifacts, ice planet boosts and shipments, with totals.
+// Each member's flare-up: whether their base is left to defeat, their ice planet boosts and red
+// planet credits, and the artifacts they carried, with totals.
 function flareupMembers(f) {
   const rows = f.members || [];
   if (!rows.length) return h("p", { class: "muted" }, "No member posts for this flare-up yet.");
   const t = f.totals || {};
   const n = (v) => (v ? fmtNum(v) : "–");
-  const ended = f.status !== "running";
+  const boostList = (r) => (r.boosts || []).length
+    ? h("ul", { class: "boosts" }, r.boosts.map((b) => h("li", {},
+        `${b.type || "Artifact"} ${b.level || ""}`.trim(), h("span", { class: "muted" }, ` · ${fmtNum(b.before)}% → ${fmtNum(b.after)}%`))))
+    : null;
   const cols = [
     { label: "Member", cell: (r) => playerLink(r.player_id, r.name), sort: (r) => r.name },
-    { label: "Base", sort: (r) => ({ standing: 0, defeated: 1 }[r.base] ?? 2),
+    { label: "Base left to defeat", sort: (r) => ({ standing: 0, defeated: 1 }[r.base] ?? 2),
       cell: (r) => h("span", { class: `base ${r.base}`, title: r.base_down_at ? `Defeated ${fmtDate(r.base_down_at)}` : "" },
         BASE_LABEL[r.base] || "–", r.base_down_at ? h("span", { class: "muted" }, ` ${fmtTime(r.base_down_at)}`) : null) },
-    { label: "Made quantum", cell: (r) => n(r.made_quantum), sort: (r) => r.made_quantum, desc: true },
-    { label: "Picked up", cell: (r) => n(r.picked_up), sort: (r) => r.picked_up, desc: true },
-    { label: "Dropped", cell: (r) => n(r.dropped), sort: (r) => r.dropped, desc: true },
-    { label: "Boosted at ice planet", cell: (r) => n(r.boosted), sort: (r) => r.boosted, desc: true },
-    { label: "Yield bonus gained", cell: (r) => (r.yield_gain ? `+${fmtNum(r.yield_gain)}` : "–"), sort: (r) => r.yield_gain, desc: true },
-    { label: "Shipments", cell: (r) => n(r.shipments), sort: (r) => r.shipments, desc: true },
-    { label: "Credits loaded", cell: (r) => n(r.credits), sort: (r) => r.credits, desc: true },
-    { label: "Rushed", cell: (r) => (r.rushed_hours ? `${r.rushed_hours}h` : "–"), sort: (r) => r.rushed_hours, desc: true },
-    ...(ended ? [{ label: "Hydrogen left", cell: (r) => (r.hydrogen == null ? "–" : fmtNum(r.hydrogen)), sort: (r) => r.hydrogen, desc: true }] : []),
+    { label: "Ice planet boosts", sort: (r) => r.boosted, desc: true,
+      cell: (r) => (r.boosted ? h("div", {}, h("b", {}, fmtNum(r.boosted)), boostList(r)) : "–") },
+    { label: "Red planet credits", sort: (r) => r.credits, desc: true,
+      cell: (r) => (r.credits ? h("span", {}, fmtNum(r.credits), r.shipments > 1 ? h("span", { class: "muted" }, ` (${r.shipments} loads)`) : null) : "–") },
+    { label: "Artifacts made quantum", cell: (r) => n(r.made_quantum), sort: (r) => r.made_quantum, desc: true },
+    { label: "Artifacts picked up", cell: (r) => n(r.picked_up), sort: (r) => r.picked_up, desc: true },
+    { label: "Artifacts dropped", cell: (r) => n(r.dropped), sort: (r) => r.dropped, desc: true },
+    { label: "Rushed before it", cell: (r) => (r.rushed_hours ? `${r.rushed_hours}h` : "–"), sort: (r) => r.rushed_hours, desc: true },
   ];
   const foot = [
     h("b", {}, `Totals · ${fmtNum(t.members || rows.length)} members`),
-    h("b", {}, `✅ ${fmtNum(t.defeated || 0)} defeated · 🛡️ ${fmtNum(t.standing || 0)} not destroyed`),
+    h("b", {}, `🛡️ ${fmtNum(t.standing || 0)} left · ✅ ${fmtNum(t.defeated || 0)} defeated`),
+    h("b", {}, n(t.boosted)),
+    h("b", {}, n(t.credits)),
     h("b", {}, n(t.made_quantum)), h("b", {}, n(t.picked_up)), h("b", {}, n(t.dropped)),
-    h("b", {}, n(t.boosted)), h("b", {}, t.yield_gain ? `+${fmtNum(t.yield_gain)}` : "–"),
-    h("b", {}, n(t.shipments)), h("b", {}, n(t.credits)),
     h("b", {}, f.rushed_hours ? `${f.rushed_hours}h` : "–"),
-    ...(ended ? [h("b", {}, t.hydrogen == null ? "–" : fmtNum(t.hydrogen))] : []),
   ];
   return sortableTable(`flareup-${f.id}`, cols, rows, "", { col: 1, dir: 1 }, foot);
 }
@@ -1014,7 +1007,6 @@ async function viewFlareup(cid, fid) {
   const data = await api(`/api/quantumstars/${cid}/flareups/${fid}`);
   if (!data) return [h("h1", {}, "Flare-up not found")];
   const f = data.flareup;
-  const totalH = f.hydrogen.reduce((t, r) => t + r.hydrogen, 0);
   const t = f.totals || {};
   const standing = (f.members || []).filter((r) => r.base === "standing");
   return [
@@ -1029,16 +1021,15 @@ async function viewFlareup(cid, fid) {
       : null,
     h("div", { class: "stats" },
       h("div", {}, h("span", { class: "big" }, t.bases ? `${fmtNum(t.defeated)} / ${fmtNum(t.bases)}` : fmtNum(t.defeated || 0)), h("span", {}, "Bases defeated")),
-      h("div", {}, h("span", { class: "big" }, fmtNum(t.standing || 0)), h("span", {}, f.status === "running" ? "Bases still standing" : "Bases not destroyed")),
+      h("div", {}, h("span", { class: "big" }, fmtNum(t.standing || 0)), h("span", {}, f.status === "running" ? "Bases left to defeat" : "Bases not destroyed")),
+      h("div", {}, h("span", { class: "big" }, fmtNum(t.boosted || 0)), h("span", {}, "Ice planet boosts")),
+      h("div", {}, h("span", { class: "big" }, fmtNum(t.credits || 0)), h("span", {}, "Red planet credits")),
       h("div", {}, h("span", { class: "big" }, fmtNum(t.made_quantum || 0)), h("span", {}, "Artifacts made quantum")),
-      h("div", {}, h("span", { class: "big" }, fmtNum(t.boosted || 0)), h("span", {}, "Boosted at the ice planet")),
-      h("div", {}, h("span", { class: "big" }, fmtNum(t.credits || 0)), h("span", {}, "Credits loaded")),
-      h("div", {}, h("span", { class: "big" }, f.rushed_hours ? `${f.rushed_hours}h` : "–"), h("span", {}, "Rushed before it")),
-      f.hydrogen.length ? h("div", {}, h("span", { class: "big" }, fmtNum(totalH)), h("span", {}, "Hydrogen left")) : null),
+      h("div", {}, h("span", { class: "big" }, f.rushed_hours ? `${f.rushed_hours}h` : "–"), h("span", {}, "Rushed before it"))),
     h("h2", {}, "Members"),
     flareupMembers(f),
     standing.length && f.status === "running"
-      ? [h("h3", { class: "sub" }, `Still to defeat their base (${standing.length})`),
+      ? [h("h3", { class: "sub" }, `Bases left to defeat (${standing.length})`),
          h("p", {}, standing.map((r, i) => [i ? ", " : "", playerLink(r.player_id, r.name)]))]
       : null,
     h("h2", {}, "Who rushed it"),
