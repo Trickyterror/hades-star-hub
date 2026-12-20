@@ -268,3 +268,54 @@ def warn_key(seconds: int) -> str:
 
 def _linked(members: list[dict[str, Any]]) -> list[str]:
     return [str(m["discord_id"]) for m in members if m.get("discord_id")]
+
+
+WRAP_PREFIX = "qswrap:"
+WRAP_WAIT = timedelta(hours=1)  # without the game's ended post, wrap up this long after the end
+WRAP_WINDOW = timedelta(hours=8)  # never wrap up a flare-up that ended longer ago than this
+
+
+def _big(n: int) -> str:
+    return f"{n / 1_000_000:.1f}M" if n >= 1_000_000 else f"{n:,}"
+
+
+def wrapup_due(flare: dict[str, Any] | None, last: dict[str, Any], now: datetime) -> bool:
+    """Whether to post the wrap-up for this flare-up now: it's over (the game's ended post, or an
+    hour past the end), it ended recently, and it isn't the one already wrapped up."""
+    if not flare or flare.get("status") != "ended":
+        return False
+    end = _t(flare["end"])
+    if end is None or now - end > WRAP_WINDOW:
+        return False
+    if not flare.get("ended_post") and now < end + WRAP_WAIT:
+        return False
+    done = _t(last.get("end"))
+    return not (done and abs(end - done) < timedelta(hours=6))  # its end can shift once posted
+
+
+def wrapup(flare: dict[str, Any], corp_name: str, url: str | None) -> str:
+    """The corp's totals for a flare-up that just ended."""
+    t = flare.get("totals") or {}
+    lines = [f"🏁 **Flare-up over · {corp_name}**", ""]
+    if t.get("bases"):
+        lines.append(f"💥 **{t['defeated']}/{t['bases']}** bases defeated")
+    elif t.get("defeated"):
+        lines.append(f"💥 **{t['defeated']}** bases defeated")
+    if t.get("boosted"):
+        lines.append(f"🧊 **{t['boosted']}** ice planet boosts")
+    if t.get("shipments"):
+        lines.append(
+            f"🚀 **{t['shipments']}** red planet shipments delivered · **{_big(t['credits'])}** credits"
+        )
+    if t.get("made_quantum"):
+        lines.append(f"✨ **{t['made_quantum']:,}** artifacts made quantum")
+    if t.get("picked_up") or t.get("dropped"):
+        lines.append(
+            f"📦 **{t.get('picked_up', 0)}** artifacts picked up · **{t.get('dropped', 0)}** dropped"
+        )
+    if flare.get("rushed_hours"):
+        lines.append(f"⏩ **{flare['rushed_hours']}h** rushed before it")
+    if len(lines) == 2:
+        lines.append("No base, boost or shipment posts came in for this one.")
+    lines += ["", "Well fought, Titans. ⚔️" + (f"\n{url}" if url else "")]
+    return "\n".join(lines)

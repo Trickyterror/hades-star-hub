@@ -196,3 +196,21 @@ def test_phase_follows_the_battle_plan() -> None:
     assert p["phase"] == "long_break" and p["left_s"] == 6 * 3600
     p = qs_alerts.phase(qs, [down(i, t) for i in range(33)], t + timedelta(hours=3))
     assert p["phase"] == "final"
+
+
+def test_wrapup_posts_corp_totals_once() -> None:
+    end = "2026-12-20T17:23:27Z"
+    flare = {
+        "id": "202612201723", "status": "ended", "end": end, "ended_post": None, "rushed_hours": 96,
+        "totals": {"defeated": 35, "bases": 36, "boosted": 76, "yield_gain": 21000, "shipments": 72,
+                   "credits": 10822327, "made_quantum": 712, "picked_up": 26, "dropped": 30},
+    }  # fmt: skip
+    t0 = datetime(2026, 12, 20, 17, 23, 27, tzinfo=UTC)
+    assert not qs_alerts.wrapup_due(flare, {}, t0 + timedelta(minutes=40))  # waiting for the ended post
+    assert qs_alerts.wrapup_due({**flare, "ended_post": {"x": 1}}, {}, t0 + timedelta(minutes=5))
+    assert qs_alerts.wrapup_due(flare, {}, t0 + timedelta(hours=1, minutes=1))
+    assert not qs_alerts.wrapup_due(flare, {"end": "2026-12-20T17:30:00Z"}, t0 + timedelta(hours=2))
+    assert not qs_alerts.wrapup_due(flare, {}, t0 + timedelta(hours=9))  # too long ago
+    text = qs_alerts.wrapup(flare, "Titans o Terror", "https://x/#/flareup/c/1")
+    assert "**35/36** bases defeated" in text and "**76** ice planet boosts" in text
+    assert "**72** red planet shipments delivered · **10.8M** credits" in text
