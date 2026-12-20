@@ -395,3 +395,35 @@ def test_player_history_lists_each_flareup_with_totals() -> None:
         quantum.player_history(events, "f" * 64, [state], datetime(2026, 12, 20, tzinfo=UTC))["flareups"]
         == []
     )
+
+
+def test_flareup_ended_post_schedules_the_next_one_and_keeps_the_members() -> None:
+    from hshub.channel_events import process
+    from hshub.store import MemoryStore
+
+    store = MemoryStore()
+    corp = {"CorporationID": "c" * 64, "CorporationName": "Sample Corp A"}
+    schedule = {
+        "EventType": "QuantumStarFlareupSchedule", "Corporation": corp, "QuantumStarID": "d" * 64,
+        "Timestamp": "2026-12-19T04:50:00Z", "InFlareup": False, "NextFlareupStart": "2026-12-19T17:23:27Z",
+        "CurrentFlareupEnd": None, "FlareupLengthSeconds": 86400, "HoursRushedThisRound": 24,
+        "GateMembers": [{"PlayerID": "a" * 64, "PlayerName": "Aurora"}],
+        "Stations": [{"GateOwner": {"PlayerID": "a" * 64, "PlayerName": "Aurora"}, "Artifacts": 2,
+                      "BoostedArtifacts": 0}],
+    }  # fmt: skip
+    ended = {
+        "EventType": "QuantumStarFlareupEnded", "Corporation": corp, "QuantumStarID": "d" * 64,
+        "Timestamp": "2026-12-20T17:23:59.3951357Z", "FlareupEnd": "2026-12-20T17:23:59.3951357Z",
+        "NextFlareupStart": "2026-12-30T17:23:59.3951357Z", "BasesNotDestroyed": ["Aurora"],
+        "HydrogenRemaining": [],
+    }  # fmt: skip
+    assert process(store, schedule) == "new" and process(store, ended) == "new"
+    (s,) = store.quantum_star_states()
+    assert s["next_flareup_start"].startswith("2026-12-30T17:23:59") and not s["in_flareup"]
+    assert s["gate_members"] == [{"player_id": "a" * 64, "name": "Aurora"}] and s["hours_rushed"] == 0
+    process(
+        store, {**schedule, "Timestamp": "2026-12-18T00:00:00Z", "NextFlareupStart": "2026-12-19T00:00:00Z"}
+    )
+    assert store.quantum_star_states()[0]["next_flareup_start"].startswith(
+        "2026-12-30"
+    )  # older post: no change
