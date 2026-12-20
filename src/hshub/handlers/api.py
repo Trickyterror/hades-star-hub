@@ -473,7 +473,7 @@ def _qs_corp(
 def quantum_stars(store: Any) -> dict[str, Any]:
     """Each corp's Quantum Star status (ours first, in order) and recent activity."""
     names, art = _corp_names(store), _ws_art()
-    states = {s["corporation_id"]: s for s in store.quantum_star_states()}
+    states = {s["corporation_id"]: quantum.effective(s, now_utc()) for s in store.quantum_star_states()}
     known = {p["player_id"] for p in searchable_players(store)}
     order = [c for c in featured_ids() if c in states] + sorted(c for c in states if c not in featured_ids())
     events = [
@@ -481,23 +481,30 @@ def quantum_stars(store: Any) -> dict[str, Any]:
         for e in store.quantum_star_events(500)
     ]
     corps = [
-        {**_qs_corp(states[cid], names, art, known, events), "flareups": flareup_list(events, cid)}
+        {
+            **_qs_corp(states[cid], names, art, known, events),
+            "flareups": flareup_list(events, cid, states[cid]),
+        }
         for cid in order
     ]
     return {"corps": corps, "events": events[:100]}
 
 
-def flareup_list(events: list[dict[str, Any]], cid: str) -> list[dict[str, Any]]:
-    """A corp's flare-ups for its card: the summary, without the posts behind them."""
+def flareup_list(
+    events: list[dict[str, Any]], cid: str, state: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """A corp's flare-ups for its card: the summary, without the posts and members behind them."""
     return [
-        {k: v for k, v in f.items() if k not in ("during", "rushes")} | {"artifacts": len(f["during"])}
-        for f in quantum.flareups(events, cid, now_utc())
+        {k: v for k, v in f.items() if k not in ("during", "rushes", "members")}
+        | {"artifacts": len(f["during"])}
+        for f in quantum.flareups(events, cid, now_utc(), state)
     ][:20]
 
 
 def corp_quantum_star(store: Any, cid: str) -> dict[str, Any] | None:
     """The corp page's Quantum Star section: its status, this round's rushes, its activity."""
     state = next((s for s in store.quantum_star_states() if s["corporation_id"] == cid), None)
+    state = quantum.effective(state, now_utc()) if state else None
     names = _corp_names(store)
     events = [
         {**e, "corporation_name": names.get(cid) or e.get("corporation_name")}
@@ -508,7 +515,7 @@ def corp_quantum_star(store: Any, cid: str) -> dict[str, Any] | None:
         return None
     known = {p["player_id"] for p in searchable_players(store)}
     status = _qs_corp(state, names, _ws_art(), known, events) if state else None
-    return {"status": status, "events": events[:30], "flareups": flareup_list(events, cid)}
+    return {"status": status, "events": events[:30], "flareups": flareup_list(events, cid, state)}
 
 
 def with_opponent_records(
@@ -746,7 +753,8 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return 200, ws_member_stats(store)
         if name == "qs_flareup":
             cid, fid = m.group(1), m.group(2)
-            all_f = quantum.flareups(store.quantum_star_events(2000), cid, now_utc())
+            state = next((s for s in store.quantum_star_states() if s["corporation_id"] == cid), None)
+            all_f = quantum.flareups(store.quantum_star_events(2000), cid, now_utc(), state)
             f = next((x for x in all_f if x["id"] == fid), None)
             if not f:
                 return 404, {"message": "flare-up not found"}

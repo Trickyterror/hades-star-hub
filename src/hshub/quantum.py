@@ -236,7 +236,109 @@ def flareup_id(end: datetime) -> str:
     return end.strftime("%Y%m%d%H%M")
 
 
-def flareups(events: list[dict[str, Any]], corp_id: str, now: datetime) -> list[dict[str, Any]]:
+BASE_DESTROYED = "QuantumStarBaseDestroyed"
+DEFAULT_LENGTH = timedelta(hours=24)
+
+
+def effective(state: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """A corp's Quantum Star status as of now. The game posts its schedule only now and then, so
+    a flare-up can begin with the last post still saying "next flare-up at ...": from then until
+    that start plus the flare-up's length, it's on, ending then (an estimate until the game posts)."""
+    if state.get("in_flareup") or not state.get("next_flareup_start"):
+        return state
+    start = _at(state["next_flareup_start"])
+    length_s = state.get("flareup_length_s")
+    length = timedelta(seconds=length_s) if isinstance(length_s, int) and length_s > 0 else DEFAULT_LENGTH
+    if not start <= now < start + length:
+        return state
+    return {**state, "in_flareup": True, "current_flareup_end": iso(start + length), "end_estimated": True}
+
+
+def _who(e: dict[str, Any]) -> dict[str, Any] | None:
+    """The member a post is about: its Player (else the first named player)."""
+    players = e.get("players") or []
+    return next((p for p in players if p.get("role") == "Player"), players[0] if players else None)
+
+
+def _num(v: Any) -> int:
+    return int(v) if isinstance(v, int | float) and not isinstance(v, bool) else 0
+
+
+def flareup_members(
+    during: list[dict[str, Any]],
+    gate: list[dict[str, Any]] | None,
+    hydrogen: list[dict[str, Any]],
+    bases_left: list[str],
+    rushes: list[dict[str, Any]],
+    ended: bool,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Each member's flare-up: their base (defeated, still standing, or not known), the artifacts
+    their base made quantum, artifacts carried (picked up, dropped), boosted at the ice planet,
+    shipments and credits loaded, hours rushed before it, and hydrogen left once it ended.
+    Members are the gate members, plus anyone the posts name. Returns (rows, totals)."""
+    rows: dict[str, dict[str, Any]] = {}
+
+    def row(pid: str, name: str) -> dict[str, Any]:
+        r = rows.get(pid)
+        if r is None:
+            r = rows[pid] = {
+                "player_id": pid, "name": name, "gate": False, "base": "unknown", "base_down_at": None,
+                "made_quantum": 0, "picked_up": 0, "dropped": 0, "boosted": 0, "yield_gain": 0,
+                "shipments": 0, "credits": 0, "rushed_hours": 0, "hydrogen": None,
+            }  # fmt: skip
+        return r
+
+    for m in gate or []:
+        row(m["player_id"], m["name"])["gate"] = True
+    for e in during:
+        p = _who(e)
+        if not p or not p.get("player_id"):
+            continue
+        r, d, t = row(p["player_id"], p.get("name") or "?"), e.get("details") or {}, e["event_type"]
+        if t == BASE_DESTROYED:
+            if r["base_down_at"] is None:  # the game can post a base twice: count it once
+                r["base_down_at"] = e["at"]
+                r["made_quantum"] += _num(d.get("ArtifactsMadeQuantum"))
+        elif t == "QuantumStarArtifactPickedUp":
+            r["picked_up"] += 1
+        elif t == "QuantumStarArtifactDropped":
+            r["dropped"] += 1
+        elif t == "QuantumStarArtifactBoosted":
+            r["boosted"] += 1
+            r["yield_gain"] += max(0, _num(d.get("YieldBonusAfter")) - _num(d.get("YieldBonusBefore")))
+        elif t == "QuantumStarShipmentLoaded":
+            r["shipments"] += 1
+            r["credits"] += _num(d.get("Credits"))
+    for h in hydrogen:
+        row(h["player_id"], h["name"])["hydrogen"] = h["hydrogen"]
+    for x in rushes:
+        if x.get("player_id"):
+            row(x["player_id"], x["name"])["rushed_hours"] = x["hours"]
+    left = {n.casefold() for n in bases_left}
+    for r in rows.values():
+        if r["base_down_at"]:
+            r["base"] = "defeated"
+        elif r["name"].casefold() in left or (r["gate"] and not ended):
+            r["base"] = "standing"
+        elif r["gate"] and ended and not bases_left:
+            r["base"] = "unknown"
+    out = sorted(rows.values(), key=lambda r: ({"standing": 0, "defeated": 1}.get(r["base"], 2),
+                                              r["base_down_at"] or "", r["name"].casefold()))  # fmt: skip
+    keys = ("made_quantum", "picked_up", "dropped", "boosted", "yield_gain", "shipments", "credits")
+    totals: dict[str, Any] = {k: sum(r[k] for r in out) for k in keys}
+    totals["members"] = len(out)
+    totals["defeated"] = sum(1 for r in out if r["base"] == "defeated")
+    # bases not destroyed: the game's own list once it ended; else gate members still standing
+    standing = sum(1 for r in out if r["base"] == "standing")
+    totals["standing"] = max(standing, len(bases_left)) if ended else standing
+    totals["bases"] = totals["defeated"] + totals["standing"]
+    totals["hydrogen"] = sum(r["hydrogen"] or 0 for r in out) if hydrogen else None
+    return out, totals
+
+
+def flareups(
+    events: list[dict[str, Any]], corp_id: str, now: datetime, state: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
     """The corp's flare-ups, newest first, each with what its posts say: when it started and
     ended, who rushed it in the round before, artifacts picked up or boosted during it, and (once
     it ended) the hydrogen each member had left and the bases not destroyed.
@@ -260,6 +362,18 @@ def flareups(events: list[dict[str, Any]], corp_id: str, now: datetime) -> list[
             ends.append(f)
         if e["event_type"] == ENDED:
             f["ended_post"], f["end"] = e, end
+    # A flare-up that has begun before the game posted its schedule again: known from the start
+    # announced last, and the flare-up's length.
+    announced_start = (state or {}).get("next_flareup_start") or next(
+        (e["next_flareup_start"] for e in reversed(mine) if e.get("next_flareup_start")), None
+    )
+    if announced_start:
+        start_at = _at(announced_start)
+        length_s = (state or {}).get("flareup_length_s")
+        length = timedelta(seconds=length_s) if isinstance(length_s, int) and length_s > 0 else DEFAULT_LENGTH
+        guess = start_at + length
+        if start_at <= now and not any(start_at < f["end"] <= guess + FLAREUP_MERGE for f in ends):
+            ends.append({"end": guess, "ended_post": None, "seen_running": None, "estimated": start_at})
     ends.sort(key=lambda f: f["end"])
     out = []
     prev_end: datetime | None = None
@@ -274,7 +388,7 @@ def flareups(events: list[dict[str, Any]], corp_id: str, now: datetime) -> list[
             and (prev_end is None or _at(e["at"]) >= prev_end)
             and timedelta(0) < end - _at(e["next_flareup_start"]) <= timedelta(days=3)
         ]
-        start = announced[-1] if announced else None
+        start = announced[-1] if announced else f.get("estimated")
         round_from = prev_end or end - ROUND_MAX
         rushes: dict[str, dict[str, Any]] = {}
         during: list[dict[str, Any]] = []
@@ -302,18 +416,28 @@ def flareups(events: list[dict[str, Any]], corp_id: str, now: datetime) -> list[
                 during.append(e)
         post = f["ended_post"]
         details = (post or {}).get("details") or {}
+        ended = bool(post) or now >= end + FLAREUP_SETTLE
+        bases_left = [str(n) for n in details.get("BasesNotDestroyed") or []]
+        hydrogen = (post or {}).get("hydrogen") or []
+        rush_list = sorted(rushes.values(), key=lambda r: (-r["hours"], r["name"]))
+        is_latest = f is ends[-1]
+        gate = (state or {}).get("gate_members") if is_latest else None
+        members, totals = flareup_members(during, gate, hydrogen, bases_left, rush_list, ended)
         out.append(
             {
                 "id": flareup_id(end),
                 "corporation_id": corp_id,
                 "start": iso(start) if start else None,
                 "end": iso(end),
-                "status": "ended" if post or now >= end + FLAREUP_SETTLE else "running",
-                "rushes": sorted(rushes.values(), key=lambda r: (-r["hours"], r["name"])),
+                "status": "ended" if ended else "running",
+                "estimated_end": bool(f.get("estimated")),
+                "rushes": rush_list,
                 "rushed_hours": sum(r["hours"] for r in rushes.values()),
                 "during": sorted(during, key=lambda e: e["at"]),
-                "hydrogen": (post or {}).get("hydrogen") or [],
-                "bases_left": details.get("BasesNotDestroyed") or [],
+                "hydrogen": hydrogen,
+                "bases_left": bases_left,
+                "members": members,
+                "totals": totals,
                 "next_flareup_start": (post or {}).get("next_flareup_start"),
                 "ended_post": bool(post),
             }

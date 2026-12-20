@@ -333,3 +333,8 @@ table.grid .grid-hit.bad { background: rgba(214, 40, 48, .22); }
 .corp-now-row.qs-soon { padding: .35rem .5rem; border-radius: 6px; background: rgba(240, 178, 50, .14);
   border: 1px solid rgba(240, 178, 50, .6); box-shadow: 0 0 14px rgba(240, 178, 50, .25); }
 .corp-now-row.qs-soon b { color: #f5c451; }
+
+/* Quantum Star flare-up: each member's base */
+.base.defeated { color: var(--win); }
+.base.standing { color: var(--gold, #f0b232); font-weight: 600; }
+table.sortable tfoot td { border-top: 2px solid var(--line, #2a3442); background: rgba(255, 255, 255, 0.03); }

@@ -139,9 +139,10 @@ def plan(
         (e for e in events if e["event_type"] == BASE_DESTROYED and (_t(e["at"]) or since) >= since),
         key=lambda e: e["at"],
     )
-    count = len(downs)
     members = qs.get("gate_members") or []
     gone = {o["player_id"] for o in (owner_of(e) for e in downs) if o}
+    # each member's base counts once, even if the game posts it twice
+    count = len(gone) + sum(1 for e in downs if owner_of(e) is None)
     standing = [m for m in members if m["player_id"] not in gone]
     total = len(members) or None
     say(

@@ -271,3 +271,74 @@ def test_flareups_from_posts() -> None:
     assert [h["hydrogen"] for h in old["hydrogen"]] == [60000, 58500]
     assert [e["event_type"] for e in old["during"]] == ["QuantumStarArtifactPickedUp"]
     assert quantum.flareups(events, "d" * 64, now) == []
+
+
+def _post(t: str, at: str, pid: str, name: str, **details: Any) -> dict[str, Any]:
+    return {
+        "event_type": f"QuantumStar{t}",
+        "corporation_id": "c" * 64,
+        "at": at,
+        "players": [{"role": "Player", "player_id": pid, "name": name}],
+        "details": details,
+    }
+
+
+def test_a_flareup_that_began_without_a_new_schedule_post_is_on_with_members() -> None:
+    from datetime import UTC, datetime
+
+    a, b, c = "a" * 64, "b" * 64, "e" * 64
+    state = {
+        "corporation_id": "c" * 64,
+        "in_flareup": False,
+        "next_flareup_start": "2026-12-19T17:23:27Z",
+        "flareup_length_s": 86400,
+        "gate_members": [{"player_id": a, "name": "Aurora"}, {"player_id": b, "name": "Cygnus"}],
+    }
+    events = [
+        _post("BaseDestroyed", "2026-12-19T22:00:00Z", a, "Aurora", ArtifactsMadeQuantum=25),
+        _post("BaseDestroyed", "2026-12-19T22:01:00Z", a, "Aurora", ArtifactsMadeQuantum=25),  # twice
+        _post(
+            "ArtifactBoosted", "2026-12-19T23:00:00Z", b, "Cygnus", YieldBonusBefore=100, YieldBonusAfter=200
+        ),
+        _post(
+            "ArtifactBoosted", "2026-12-19T23:05:00Z", b, "Cygnus", YieldBonusBefore=50, YieldBonusAfter=75
+        ),
+        _post("ShipmentLoaded", "2026-12-19T23:10:00Z", c, "Lyra", Credits=590981),
+        _post("ArtifactPickedUp", "2026-12-19T23:20:00Z", a, "Aurora", Boosted=False),
+        _post("ArtifactDropped", "2026-12-19T23:30:00Z", a, "Aurora", Boosted=False),
+    ]
+    now = datetime(2026, 12, 20, 2, 0, tzinfo=UTC)
+    (f,) = quantum.flareups(events, "c" * 64, now, state)
+    assert f["status"] == "running" and f["estimated_end"] and f["end"].startswith("2026-12-20T17:23:27")
+    assert f["start"].startswith("2026-12-19T17:23:27")
+    rows = {r["name"]: r for r in f["members"]}
+    assert rows["Aurora"]["base"] == "defeated" and rows["Aurora"]["made_quantum"] == 25
+    assert rows["Aurora"]["picked_up"] == 1 and rows["Aurora"]["dropped"] == 1
+    assert rows["Cygnus"]["base"] == "standing" and rows["Cygnus"]["boosted"] == 2
+    assert rows["Cygnus"]["yield_gain"] == 125
+    assert rows["Lyra"]["base"] == "unknown" and rows["Lyra"]["credits"] == 590981  # not on the gate list
+    t = f["totals"]
+    assert (t["defeated"], t["standing"], t["bases"], t["boosted"], t["credits"]) == (1, 1, 2, 2, 590981)
+    assert [r["name"] for r in f["members"]][:1] == ["Cygnus"]  # still standing first
+
+    on = quantum.effective(state, now)
+    assert (
+        on["in_flareup"]
+        and on["current_flareup_end"].startswith("2026-12-20T17:23:27")
+        and on["end_estimated"]
+    )
+    assert quantum.effective(state, datetime(2026, 12, 19, 17, 0, tzinfo=UTC)) is state  # not yet
+    assert not quantum.effective(state, datetime(2026, 12, 21, tzinfo=UTC)).get("in_flareup")  # over
+
+
+def test_ended_flareup_counts_the_games_bases_not_destroyed() -> None:
+    rows, totals = quantum.flareup_members(
+        [_post("BaseDestroyed", "2026-12-17T12:00:00Z", "a" * 64, "Aurora", ArtifactsMadeQuantum=20)],
+        None,
+        [{"player_id": "b" * 64, "name": "Cygnus", "hydrogen": 500}],
+        ["Cygnus", "Vega"],
+        [],
+        True,
+    )
+    assert {r["name"]: r["base"] for r in rows} == {"Aurora": "defeated", "Cygnus": "standing"}
+    assert (totals["defeated"], totals["standing"], totals["bases"], totals["hydrogen"]) == (1, 2, 3, 500)
