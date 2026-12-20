@@ -177,9 +177,11 @@ class Store(Protocol):
 
     def ws_delete_signup(self, corp_id: str, slot: int, cycle: int, discord_id: str) -> bool: ...
 
-    def record_quantum_star_event(self, ev: Any) -> bool:
+    def record_quantum_star_event(self, ev: Any, part: int = 0) -> bool:
         """Store a Quantum Star post in its corp's activity log and, for a schedule post newer
-        than the last, as the corp's Quantum Star status. Returns False for a duplicate."""
+        than the last, as the corp's Quantum Star status. Returns False for a duplicate.
+        part: the post's place in its Discord message. The game sends several posts with the
+        same time in one message (each artifact boosted on one ice planet visit)."""
 
     def quantum_star_states(self) -> list[dict[str, Any]]:
         """Each corp's latest Quantum Star status."""
@@ -850,11 +852,11 @@ class MemoryStore:
     def ws_delete_signup(self, corp_id: str, slot: int, cycle: int, discord_id: str) -> bool:
         return self.ws_rows.pop((corp_id, slot, cycle, discord_id), None) is not None
 
-    def record_quantum_star_event(self, ev: Any) -> bool:
+    def record_quantum_star_event(self, ev: Any, part: int = 0) -> bool:
         from .quantum import updates_state
 
         e = ev.entry()
-        key = (e["corporation_id"], f"{e['at']}#{e['event_type']}")
+        key = (e["corporation_id"], f"{e['at']}#{e['event_type']}" + (f"#{part}" if part else ""))
         if key in self.qs_events:
             return False
         self.qs_events[key] = json.loads(json.dumps(e))

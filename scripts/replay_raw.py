@@ -5,12 +5,13 @@ Use after a storage outage or a parsing fix. Run from the repo root with AWS cre
 prefix defaults to "webhook/"; use "discord/<channelId>/" for the channel reader's archive,
 "whitestar/" for public White Star reports. --only-new-kinds replays just White Star events
 and events without a Corporation (the ones older hub versions couldn't store), which is
-much faster than replaying everything.
+much faster than replaying everything. --only-quantum replays just Quantum Star posts.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -24,7 +25,13 @@ from hshub.dynamo import DynamoStore
 from hshub.models import PayloadError, parse_white_star_match
 
 
-def main(bucket: str, table: str, prefix: str = "webhook/", only_new_kinds: bool = False) -> None:
+def main(
+    bucket: str,
+    table: str,
+    prefix: str = "webhook/",
+    only_new_kinds: bool = False,
+    only_quantum: bool = False,
+) -> None:
     s3 = boto3.client("s3")
     store = DynamoStore(table)
     counts: Counter[str] = Counter()
@@ -35,6 +42,8 @@ def main(bucket: str, table: str, prefix: str = "webhook/", only_new_kinds: bool
     ]
     if only_new_kinds and not prefix.startswith("whitestar/"):
         keys = [k for k in keys if "-WhiteStar" in k or "-RedStar" in k]
+    if only_quantum:
+        keys = [k for k in keys if "-QuantumStar" in k]
     # Early events are credited by their players' known corps, which later-format events
     # (already stored) provide, so order doesn't matter.
     for i, key in enumerate(sorted(keys)):
@@ -51,7 +60,8 @@ def main(bucket: str, table: str, prefix: str = "webhook/", only_new_kinds: bool
             except PayloadError:
                 counts["unsupported"] += 1
         else:
-            counts[process(store, raw)] += 1
+            m = re.search(r"-(\d+)\.json$", key)  # a later post in the same Discord message
+            counts[process(store, raw, int(m.group(1)) if m else 0)] += 1
         if i and i % 200 == 0:
             print(i, dict(counts), flush=True)
     print(dict(counts))
@@ -61,4 +71,4 @@ if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if len(args) < 2:
         sys.exit(__doc__)
-    main(*args[:3], only_new_kinds="--only-new-kinds" in sys.argv)
+    main(*args[:3], only_new_kinds="--only-new-kinds" in sys.argv, only_quantum="--only-quantum" in sys.argv)

@@ -343,3 +343,23 @@ def test_ended_flareup_counts_the_games_bases_not_destroyed() -> None:
     )
     assert {r["name"]: r["base"] for r in rows} == {"Aurora": "defeated", "Cygnus": "standing"}
     assert (totals["defeated"], totals["standing"], totals["bases"], totals["hydrogen"]) == (1, 2, 3, 500)
+
+
+def test_posts_sharing_a_time_in_one_message_are_all_kept() -> None:
+    from hshub.channel_events import process
+    from hshub.store import MemoryStore
+
+    store = MemoryStore()
+    corp = {"CorporationID": "c" * 64, "CorporationName": "Sample Corp A"}
+
+    def boost(kind: str) -> dict[str, Any]:
+        return {
+            "EventType": "QuantumStarArtifactBoosted", "Corporation": corp, "QuantumStarID": "b" * 64,
+            "Timestamp": "2026-12-20T02:37:38.7320485Z",
+            "Player": {"PlayerID": "a" * 64, "PlayerName": "Oxidize"},
+            "ArtifactType": kind, "ArtifactLevel": 10, "YieldBonusBefore": 274, "YieldBonusAfter": 548,
+        }  # fmt: skip
+
+    assert [process(store, boost(k), n) for n, k in enumerate(["Support", "Drone", "Drone"])] == ["new"] * 3
+    assert process(store, boost("Support"), 0) == "duplicate"  # the same post read again
+    assert len(store.quantum_star_events(10)) == 3

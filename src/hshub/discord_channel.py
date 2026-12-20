@@ -139,7 +139,7 @@ class ChannelSync:
             if self.archive:
                 self.archive(raw, etype, f"discord/{channel_id}/{msg['id']}-{etype}{suffix}.json")
             # unsupported / unattributed events stay in the archive, replayable later.
-            outcome = process(self.store, raw)
+            outcome = process(self.store, raw, n)
             self.stats[outcome] = self.stats.get(outcome, 0) + 1
 
     def run(self, channel_id: str, deadline: float, backfill: bool = True) -> dict[str, int]:
