@@ -12,7 +12,7 @@ import urllib.parse
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .. import control, qs_alerts, runtime, welcome, ws_match, ws_ops
+from .. import control, corp_names, qs_alerts, quantum, runtime, welcome, ws_match, ws_ops
 from ..whitestar import TRANSPORTS_KEY
 from . import welcome as welcome_handler
 from .ws_signups import Rest
@@ -177,6 +177,36 @@ class Sender:
         return True
 
 
+def _wrapup(
+    store: Any,
+    rest: Rest,
+    cfg: dict[str, Any],
+    state: dict[str, Any],
+    mine: list[dict[str, Any]],
+    now: datetime,
+) -> int:
+    """The corp's totals once a flare-up ends, posted once per channel."""
+    key = f"{qs_alerts.WRAP_PREFIX}{cfg['corp']}:{cfg['channel']}"
+    last = store.ws_boards(key) or {}
+    flare = next(iter(quantum.flareups(mine, cfg["corp"], now, state)), None)
+    if flare is None or not qs_alerts.wrapup_due(flare, last, now):
+        return 0
+    site = os.environ.get("SITE_URL", "").rstrip("/")
+    url = f"{site}/#/flareup/{cfg['corp']}/{flare['id']}" if site else None
+    name = corp_names.display_names().get(cfg["corp"]) or state.get("corporation_name") or "Our corp"
+    status, body = rest.call(
+        "POST",
+        f"/channels/{cfg['channel']}/messages",
+        {"content": qs_alerts.wrapup(flare, name, url)[:2000], "allowed_mentions": {"parse": []}},
+    )
+    if status >= 300:
+        runtime.log_event("qs_wrapup_failed", status=status, error=json.dumps(body)[:300])
+        return 0
+    store.ws_save_boards(key, {"end": flare["end"], "id": flare["id"]})
+    runtime.log_event("qs_wrapup", corp=cfg["corp"][:8], flareup=flare["id"])
+    return 1
+
+
 def run_qs_alerts(store: Any, rest: Rest, now: datetime, schedule: dict[str, Any] | None = None) -> int:
     """Post the flare-up alerts that are due for each configured corp. Returns how many."""
     posted = 0
@@ -227,6 +257,7 @@ def run_qs_alerts(store: Any, rest: Rest, now: datetime, schedule: dict[str, Any
             posted += 1
         if sorted(sent) != sorted(alert.get("sent") or []) or new.get("end") != alert.get("end"):
             store.ws_save_boards(key, {"end": new.get("end"), "sent": sorted(sent)})
+        posted += _wrapup(store, rest, cfg, states.get(cfg["corp"]) or {}, mine, now)
     for e in events or []:  # the game's base posts are new: log their shape as they arrive
         if (
             e["event_type"] == qs_alerts.BASE_DESTROYED
