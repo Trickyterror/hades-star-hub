@@ -232,6 +232,14 @@ def _at(s: str) -> datetime:
     return datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
 
 
+def at_or_none(s: Any) -> datetime | None:
+    """A post's time, or None when it's missing or unreadable."""
+    try:
+        return _at(s) if isinstance(s, str) else None
+    except ValueError:
+        return None
+
+
 def flareup_id(end: datetime) -> str:
     return end.strftime("%Y%m%d%H%M")
 

@@ -171,7 +171,12 @@
       "alertChannelId": "1218971925045575842",
       "controlRoleIds": [
         "1448473352527151295"
-      ]
+      ],
+      "digest": {
+        "channel": "1566602669357801563",
+        "weekday": 0,
+        "hour": 16
+      }
     },
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
     "@aws-cdk/core:checkSecretUsage": true,

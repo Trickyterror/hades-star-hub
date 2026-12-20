@@ -22,6 +22,7 @@ FEATURES: dict[str, tuple[str, str]] = {
     "rse_board": ("🏆 RSE scoreboard", "The live Red Star Event scoreboard"),
     "ws_boards": ("⚔️ White Star signup boards", "Keeping the signup boards up to date"),
     "failure_alerts": ("🚨 Failure alerts", "Problem and recovery posts in Horsemen-family"),
+    "weekly_digest": ("📡 Weekly digest", "Monday's summary of the week in tot-announcements"),
 }
 DEFAULT_STEPS = [(8, 3600), (16, 3600), (24, 8 * 3600), (32, 3600)]  # (bases down, break seconds)
 DEFAULT_WARNINGS = [4 * 3600, 15 * 60]  # before a flare-up begins
