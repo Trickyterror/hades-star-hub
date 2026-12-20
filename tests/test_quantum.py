@@ -360,6 +360,12 @@ def test_posts_sharing_a_time_in_one_message_are_all_kept() -> None:
             "ArtifactType": kind, "ArtifactLevel": 10, "YieldBonusBefore": 274, "YieldBonusAfter": 548,
         }  # fmt: skip
 
+    from hshub.discord_channel import repeat_in_message
+
+    seen: dict[tuple[str, str], int] = {}
+    other = {**boost("Weapon"), "Timestamp": "2026-12-20T02:30:00Z"}  # a different time: no number
+    parts = [repeat_in_message(seen, r, r["EventType"]) for r in (other, boost("Support"), boost("Drone"))]
+    assert parts == [0, 0, 1]
     assert [process(store, boost(k), n) for n, k in enumerate(["Support", "Drone", "Drone"])] == ["new"] * 3
     assert process(store, boost("Support"), 0) == "duplicate"  # the same post read again
     assert len(store.quantum_star_events(10)) == 3

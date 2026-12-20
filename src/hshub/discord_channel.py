@@ -115,6 +115,15 @@ def events_in(message: dict[str, Any], api: ChannelApi) -> list[dict[str, Any]]:
     return found
 
 
+def repeat_in_message(seen: dict[tuple[str, str], int], raw: dict[str, Any], etype: str) -> int:
+    """How many earlier posts in the same Discord message had this post's type and time: 0 for
+    the first, 1 for the next... (each artifact boosted on one ice planet visit shares a time)."""
+    key = (etype, str(raw.get("Timestamp") or ""))
+    n = seen.get(key, 0)
+    seen[key] = n + 1
+    return n
+
+
 def _sid(m: dict[str, Any]) -> int:
     return int(m["id"])
 
@@ -133,13 +142,14 @@ class ChannelSync:
 
     def _process_message(self, channel_id: str, msg: dict[str, Any]) -> None:
         self.stats["messages"] += 1
+        same: dict[tuple[str, str], int] = {}
         for n, raw in enumerate(events_in(msg, self.api)):
             etype = event_type_of(raw) or "Unknown"
             suffix = f"-{n}" if n else ""  # a message can carry several posts (relic deliveries)
             if self.archive:
                 self.archive(raw, etype, f"discord/{channel_id}/{msg['id']}-{etype}{suffix}.json")
             # unsupported / unattributed events stay in the archive, replayable later.
-            outcome = process(self.store, raw, n)
+            outcome = process(self.store, raw, repeat_in_message(same, raw, etype))
             self.stats[outcome] = self.stats.get(outcome, 0) + 1
 
     def run(self, channel_id: str, deadline: float, backfill: bool = True) -> dict[str, int]:

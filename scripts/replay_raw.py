@@ -20,7 +20,8 @@ import boto3
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from hshub.channel_events import process
+from hshub.channel_events import event_type_of, process
+from hshub.discord_channel import repeat_in_message
 from hshub.dynamo import DynamoStore
 from hshub.models import PayloadError, parse_white_star_match
 
@@ -46,7 +47,13 @@ def main(
         keys = [k for k in keys if "-QuantumStar" in k]
     # Early events are credited by their players' known corps, which later-format events
     # (already stored) provide, so order doesn't matter.
-    for i, key in enumerate(sorted(keys)):
+    same: dict[str, dict[tuple[str, str], int]] = {}
+
+    def order(k: str) -> tuple[str, int]:  # a message's posts in their order: -N is post N
+        m = re.search(r"-(\d+)\.json$", k)
+        return (k.rsplit("/", 1)[-1].split("-", 1)[0], int(m.group(1)) if m else 0)
+
+    for i, key in enumerate(sorted(keys, key=order)):
         raw = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
         if only_new_kinds and "-RedStar" in key and raw.get("Corporation"):
             counts["skipped_already_supported"] += 1
@@ -60,8 +67,9 @@ def main(
             except PayloadError:
                 counts["unsupported"] += 1
         else:
-            m = re.search(r"-(\d+)\.json$", key)  # a later post in the same Discord message
-            counts[process(store, raw, int(m.group(1)) if m else 0)] += 1
+            msg = key.rsplit("/", 1)[-1].split("-", 1)[0]  # posts of one Discord message, in order
+            seen = same.setdefault(msg, {})
+            counts[process(store, raw, repeat_in_message(seen, raw, event_type_of(raw) or ""))] += 1
         if i and i % 200 == 0:
             print(i, dict(counts), flush=True)
     print(dict(counts))
