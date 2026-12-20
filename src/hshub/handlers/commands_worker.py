@@ -61,7 +61,8 @@ def answer(store: Any, req: dict[str, Any], tech: Any = None) -> dict[str, Any]:
         return commands.flareup_reply(store)
     if name == "qsstatus":
         cfgs = qs_alerts.configs()
-        cid = cfgs[0]["corp"] if cfgs else (featured_ids() or [""])[0]
+        picked = str(opts.get("corp") or "")
+        cid = picked if HEX64.match(picked) else cfgs[0]["corp"] if cfgs else (featured_ids() or [""])[0]
         return commands.qsstatus_reply(store, cid, control.qs_plan(control.load(store)))
     if name == "rse":
         links = [v for v in store.player_links(req["user"]) if v["status"] == "approved"]

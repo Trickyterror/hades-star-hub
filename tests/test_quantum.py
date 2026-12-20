@@ -316,6 +316,7 @@ def test_a_flareup_that_began_without_a_new_schedule_post_is_on_with_members() -
     assert rows["Aurora"]["picked_up"] == 1 and rows["Aurora"]["dropped"] == 1
     assert rows["Cygnus"]["base"] == "standing" and rows["Cygnus"]["boosted"] == 2
     assert rows["Cygnus"]["yield_gain"] == 125
+    assert [(b["before"], b["after"]) for b in rows["Cygnus"]["boosts"]] == [(100, 200), (50, 75)]
     assert rows["Lyra"]["base"] == "unknown" and rows["Lyra"]["credits"] == 590981  # not on the gate list
     t = f["totals"]
     assert (t["defeated"], t["standing"], t["bases"], t["boosted"], t["credits"]) == (1, 1, 2, 2, 590981)
