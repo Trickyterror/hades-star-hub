@@ -189,8 +189,16 @@ def run_qs_alerts(store: Any, rest: Rest, now: datetime, schedule: dict[str, Any
         if events is None:
             events = store.quantum_star_events(1000)
         mine = [e for e in events if e["corporation_id"] == cfg["corp"]]
-        key = qs_alerts.STATE_PREFIX + cfg["corp"]
-        alert = store.ws_boards(key) or {}
+        # One record of what was sent per channel. The corp's first channel keeps the original
+        # key; another channel added later starts from it, so it doesn't repeat what's past.
+        first = next(c for c in qs_alerts.configs() if c["corp"] == cfg["corp"])
+        main_key = qs_alerts.STATE_PREFIX + cfg["corp"]
+        key = main_key if cfg["channel"] == first["channel"] else f"{main_key}:{cfg['channel']}"
+        alert = store.ws_boards(key)
+        if alert is None:
+            alert = dict(store.ws_boards(main_key) or {}) if key != main_key else {}
+            if key != main_key:
+                store.ws_save_boards(key, alert)  # from now on it keeps its own record
         if qs.get("gate_members"):  # who to ping for bases still standing
             qs = {
                 **qs,

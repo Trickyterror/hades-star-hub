@@ -171,6 +171,15 @@ def test_minute_job_posts_and_remembers(monkeypatch: Any) -> None:
     assert store.ws_boards(qs_alerts.STATE_PREFIX + cid)["sent"] == ["4h"]
     assert run_qs_alerts(store, rest, START - timedelta(hours=2)) == 0
 
+    # a second channel added later starts where the first is: nothing past is repeated there
+    two = f'[{{"corp": "{cid}", "channel": "555"}}, {{"corp": "{cid}", "channel": "666"}}]'
+    monkeypatch.setenv("QS_ALERTS", two)
+    rest = Rest()
+    assert run_qs_alerts(store, rest, START - timedelta(hours=2)) == 0
+    assert run_qs_alerts(store, rest, START - timedelta(minutes=10)) == 2
+    assert sorted(c[1] for c in rest.calls) == ["/channels/555/messages", "/channels/666/messages"]
+    assert store.ws_boards(qs_alerts.STATE_PREFIX + cid + ":666")["sent"] == ["15m", "4h"]
+
 
 def test_phase_follows_the_battle_plan() -> None:
     qs = waiting()
