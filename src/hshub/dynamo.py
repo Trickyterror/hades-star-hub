@@ -885,18 +885,20 @@ class DynamoStore:
         )
         return "Attributes" in res
 
-    def record_quantum_star_event(self, ev: Any) -> bool:
+    def record_quantum_star_event(self, ev: Any, part: int = 0) -> bool:
         from .quantum import updates_state
 
         e = ev.entry()
         cid, at = e["corporation_id"], e["at"]
+        tail = f"#{part}" if part else ""
         try:
             self.db.put_item(
                 TableName=self.table,
                 Item={
-                    **_key(f"QSEV#{cid}", f"EV#{at}#{e['event_type']}"),
+                    # the first post of a message keeps the original key; later ones add their place
+                    **_key(f"QSEV#{cid}", f"EV#{at}#{e['event_type']}{tail}"),
                     "GSI1PK": _av("QSEVENTS"),
-                    "GSI1SK": _av(f"{at}#{cid}#{e['event_type']}"),
+                    "GSI1SK": _av(f"{at}#{cid}#{e['event_type']}{tail}"),
                     "data": _av(json.dumps(e, ensure_ascii=False, separators=(",", ":"))),
                 },
                 ConditionExpression="attribute_not_exists(PK)",

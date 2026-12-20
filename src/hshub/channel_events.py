@@ -63,12 +63,14 @@ def attribute(raw: dict[str, Any], store: Any) -> dict[str, Any] | None:
     return {**raw, "Corporation": {"CorporationID": cid, "CorporationName": corp["name"]}}
 
 
-def process(store: Any, raw: dict[str, Any]) -> str:
-    """Store one event. Returns new, duplicate, unattributed or unsupported."""
+def process(store: Any, raw: dict[str, Any], part: int = 0) -> str:
+    """Store one event (part: its place in its Discord message). Returns new, duplicate,
+    unattributed or unsupported."""
     etype = event_type_of(raw)
     if is_quantum_event(etype):
         try:  # Quantum Star posts always name their corp
-            return "new" if store.record_quantum_star_event(parse_quantum_star(raw)) else "duplicate"
+            ev = parse_quantum_star(raw)
+            return "new" if store.record_quantum_star_event(ev, part) else "duplicate"
         except PayloadError:
             return "unsupported"
     if is_ws_activity(etype):
