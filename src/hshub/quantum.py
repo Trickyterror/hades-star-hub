@@ -223,6 +223,31 @@ def updates_state(ev: QuantumStarEvent) -> bool:
     return ev.event_type == SCHEDULE or (ev.next_flareup_start is not None and ev.gate_members is not None)
 
 
+def after_end(cur: dict[str, Any] | None, ev: QuantumStarEvent) -> dict[str, Any] | None:
+    """The corp's status after a flare-up-ended post that names the next start but not the gate
+    members: the flare-up is over, the next one is scheduled, and the members carry over.
+    None when the post doesn't change the status (not such a post, or older than the status)."""
+    if ev.event_type != ENDED or ev.next_flareup_start is None or updates_state(ev):
+        return None
+    at = iso(ev.timestamp)
+    if cur and str(cur.get("updated") or "") >= at:
+        return None
+    base = cur or {
+        "corporation_id": ev.corporation.corporation_id,
+        "gate_members": [],
+        "flareup_length_s": None,
+    }
+    return {
+        **base,
+        "quantum_star_id": ev.quantum_star_id or base.get("quantum_star_id"),
+        "in_flareup": False,
+        "next_flareup_start": iso(ev.next_flareup_start),
+        "current_flareup_end": None,
+        "hours_rushed": 0,  # a new round
+        "updated": at,
+    }
+
+
 FLAREUP_MERGE = timedelta(minutes=45)  # ends within this of each other are the same flare-up
 FLAREUP_SETTLE = timedelta(minutes=30)  # posts this long after an end still belong to it
 ROUND_MAX = timedelta(days=30)

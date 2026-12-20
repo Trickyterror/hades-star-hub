@@ -886,7 +886,6 @@ class DynamoStore:
         return "Attributes" in res
 
     def record_quantum_star_event(self, ev: Any, part: int = 0) -> bool:
-        from .quantum import updates_state
 
         e = ev.entry()
         cid, at = e["corporation_id"], e["at"]
@@ -907,24 +906,41 @@ class DynamoStore:
             if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
             return False
-        if updates_state(ev):
-            try:  # only a newer post replaces the status
-                self.db.put_item(
-                    TableName=self.table,
-                    Item={
-                        **_key(f"QSSTATE#{cid}", "STATE"),
-                        "GSI1PK": _av("QSSTATES"),
-                        "GSI1SK": _av(cid),
-                        "updated": _av(at),
-                        "data": _av(json.dumps(ev.state(), ensure_ascii=False, separators=(",", ":"))),
-                    },
-                    ConditionExpression="attribute_not_exists(PK) OR updated < :at",
-                    ExpressionAttributeValues={":at": _av(at)},
-                )
-            except ClientError as exc:
-                if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
-                    raise
+        self.update_quantum_state(ev)
         return True
+
+    def update_quantum_state(self, ev: Any) -> None:
+        """Replace the corp's Quantum Star status with a newer post's: a schedule post's full
+        status, or a flare-up-ended post's next start (keeping the gate members)."""
+        from .quantum import after_end, updates_state
+
+        cid, at = ev.corporation.corporation_id, ev.entry()["at"]
+        if updates_state(ev):
+            new: dict[str, Any] | None = ev.state()
+        else:
+            row = self.db.get_item(
+                TableName=self.table, Key=_key(f"QSSTATE#{cid}", "STATE"), ConsistentRead=True
+            )
+            cur = json.loads(row["Item"]["data"]["S"]) if "Item" in row else None
+            new = after_end(cur, ev)
+        if new is None:
+            return
+        try:  # only a newer post replaces the status
+            self.db.put_item(
+                TableName=self.table,
+                Item={
+                    **_key(f"QSSTATE#{cid}", "STATE"),
+                    "GSI1PK": _av("QSSTATES"),
+                    "GSI1SK": _av(cid),
+                    "updated": _av(at),
+                    "data": _av(json.dumps(new, ensure_ascii=False, separators=(",", ":"))),
+                },
+                ConditionExpression="attribute_not_exists(PK) OR updated < :at",
+                ExpressionAttributeValues={":at": _av(at)},
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
 
     def record_white_star_activity(self, ev: Any) -> bool:
         cid, sk = ev.corporation.corporation_id, ev.sort_key

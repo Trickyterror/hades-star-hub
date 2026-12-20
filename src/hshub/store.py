@@ -853,7 +853,7 @@ class MemoryStore:
         return self.ws_rows.pop((corp_id, slot, cycle, discord_id), None) is not None
 
     def record_quantum_star_event(self, ev: Any, part: int = 0) -> bool:
-        from .quantum import updates_state
+        from .quantum import after_end, updates_state
 
         e = ev.entry()
         key = (e["corporation_id"], f"{e['at']}#{e['event_type']}" + (f"#{part}" if part else ""))
@@ -863,6 +863,8 @@ class MemoryStore:
         cur = self.qs_states.get(e["corporation_id"])
         if updates_state(ev) and (cur is None or cur["updated"] < e["at"]):
             self.qs_states[e["corporation_id"]] = ev.state()
+        elif (after := after_end(cur, ev)) is not None:
+            self.qs_states[e["corporation_id"]] = after
         return True
 
     def ops_enqueue(self, due: str, kind: str, data: dict[str, Any]) -> None:
