@@ -11,7 +11,7 @@ import os
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from . import qs_alerts, rse_board, search, welcome, ws_activity, ws_match, ws_ops
+from . import qs_alerts, quantum, rse_board, search, welcome, ws_activity, ws_match, ws_ops
 from .discord import esc
 from .store import name_key, rse_event_for_season
 
@@ -377,7 +377,8 @@ def flare_line(qs: dict[str, Any]) -> str:
 
 
 def flareup_reply(store: Any) -> dict[str, Any]:
-    states = {s["corporation_id"]: s for s in store.quantum_star_states()}
+    now = datetime.now(UTC)
+    states = {s["corporation_id"]: quantum.effective(s, now) for s in store.quantum_star_states()}
     events = store.quantum_star_events(1000)
     e = embed("🔥 Quantum Star flare-ups", GOLD, url=f"{site()}/#/quantumstars" if site() else None)
     e["fields"] = []
@@ -400,7 +401,8 @@ def flareup_reply(store: Any) -> dict[str, Any]:
             gone = {o["player_id"] for o in (qs_alerts.owner_of(x) for x in downs) if o}
             members = qs.get("gate_members") or []
             standing = [m["name"] for m in members if m["player_id"] not in gone]
-            value += f"\nBases down: **{len(downs)}**" + (f" of {len(members)}" if members else "")
+            down = len(gone) + sum(1 for x in downs if qs_alerts.owner_of(x) is None)
+            value += f"\nBases down: **{down}**" + (f" of {len(members)}" if members else "")
             if downs and standing:
                 value += "\nStill standing: " + ", ".join(esc(x) for x in standing[:40])
         e["fields"].append(field(corp_label(store, cid), value, False))
