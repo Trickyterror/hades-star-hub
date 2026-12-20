@@ -725,6 +725,9 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
                 "red_star_events": rse,
                 "white_stars": store.player_white_stars(m.group(1)),
                 "ws_modules": ws_activity.module_usage(store.white_star_activity(5000), m.group(1)),
+                "quantum": quantum.player_history(
+                    store.quantum_star_events(2000), m.group(1), store.quantum_star_states(), now_utc()
+                ),
             }
         if name == "player_search":
             q = qs.get("name", "")[:64]

@@ -449,3 +449,41 @@ def flareups(
         )
         prev_end = end
     return list(reversed(out))
+
+
+HISTORY_KEYS = ("boosted", "shipments", "credits", "made_quantum", "picked_up", "dropped", "rushed_hours")
+
+
+def player_history(
+    events: list[dict[str, Any]], pid: str, states: list[dict[str, Any]], now: datetime
+) -> dict[str, Any]:
+    """A member's Quantum Star record: their row in each flare-up of each corp they've flown
+    with (base, ice planet boosts, red planet shipments and credits, artifacts, hours rushed),
+    newest first, and totals."""
+    corps = {
+        e["corporation_id"] for e in events if any(p.get("player_id") == pid for p in e.get("players") or [])
+    }
+    corps |= {
+        s["corporation_id"]
+        for s in states
+        if any(m.get("player_id") == pid for m in s.get("gate_members") or [])
+    }
+    by_corp = {s["corporation_id"]: s for s in states}
+    rows: list[dict[str, Any]] = []
+    for cid in corps:
+        state = effective(by_corp[cid], now) if cid in by_corp else None
+        for f in flareups([e for e in events if e["corporation_id"] == cid], cid, now, state):
+            me = next((m for m in f.get("members") or [] if m["player_id"] == pid), None)
+            if me is None:
+                continue
+            rows.append(
+                {"id": f["id"], "corporation_id": cid, "end": f["end"], "status": f["status"],
+                 "base": me["base"], "base_down_at": me["base_down_at"]}
+                | {k: me[k] for k in HISTORY_KEYS}
+            )  # fmt: skip
+    rows.sort(key=lambda r: r["end"], reverse=True)
+    totals: dict[str, Any] = {k: sum(r[k] for r in rows) for k in HISTORY_KEYS}
+    totals["flareups"] = len(rows)
+    totals["defeated"] = sum(1 for r in rows if r["base"] == "defeated")
+    totals["standing"] = sum(1 for r in rows if r["base"] == "standing" and r["status"] == "ended")
+    return {"flareups": rows, "totals": totals}

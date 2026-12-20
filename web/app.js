@@ -496,6 +496,7 @@ async function viewPlayer(id) {
       p.solo_runs || p.shared_runs ? ` · ${fmtNum(p.solo_runs)} run solo (${Math.round((100 * p.solo_runs) / (p.solo_runs + p.shared_runs))}%)` : ""),
     playerWhiteStars(data.white_stars),
     playerModules(data.ws_modules),
+    playerQuantum(data.quantum),
     h("h2", {}, "Red Stars"),
     table(["Star", "Runs", "Solo", "Avg time", "Avg points", "Best"],
       levels.map(([label, s]) => [label, fmtNum(s.runs),
@@ -506,6 +507,33 @@ async function viewPlayer(id) {
     table(["Season", "Event", "Corporation", "Points", "Runs"],
       (data.red_star_events || []).map((e) => [playerSeasonText(e), eventLink({ event: e.event, ends: addDay(e.event) }), e.corporation_name || "–", h("b", {}, fmtNum(e.points)), fmtNum(e.runs)]),
       "No Red Star Event points recorded."),
+  ];
+}
+
+// A member's Quantum Star record: each flare-up they flew, and totals.
+function playerQuantum(q) {
+  if (!q || !q.flareups.length) return null;
+  const t = q.totals;
+  const n = (v) => (v ? fmtNum(v) : "–");
+  const ended = q.flareups.filter((f) => f.status === "ended").length;
+  return [
+    h("h2", {}, "Quantum Stars"),
+    h("div", { class: "stats" },
+      h("div", {}, h("span", { class: "big" }, fmtNum(t.flareups)), h("span", {}, "Flare-ups")),
+      h("div", {}, h("span", { class: "big" }, ended ? `${fmtNum(t.defeated)}` : "–"), h("span", {}, "Bases defeated")),
+      h("div", {}, h("span", { class: "big" }, fmtNum(t.boosted)), h("span", {}, "Ice planet boosts")),
+      h("div", {}, h("span", { class: "big" }, fmtNum(t.shipments)), h("span", {}, "Red planet shipments")),
+      h("div", {}, h("span", { class: "big" }, fmtNum(t.credits)), h("span", {}, "Red planet credits")),
+      h("div", {}, h("span", { class: "big" }, t.rushed_hours ? `${fmtNum(t.rushed_hours)}h` : "–"), h("span", {}, "Hours rushed"))),
+    table(["Flare-up", "Base", "Ice planet boosts", "Red planet shipments", "Credits", "Made quantum", "Picked up", "Dropped", "Rushed"],
+      q.flareups.map((f) => [
+        h("a", { href: `#/flareup/${f.corporation_id}/${f.id}` }, fmtDate(f.end)),
+        f.status === "running" && f.base === "standing" ? h("span", { class: "base standing" }, "🛡️ Still to defeat")
+          : h("span", { class: `base ${f.base}` }, BASE_LABEL[f.base] === BASE_LABEL.standing ? "🛡️ Not defeated" : BASE_LABEL[f.base] || "–"),
+        n(f.boosted), n(f.shipments), n(f.credits), n(f.made_quantum), n(f.picked_up), n(f.dropped),
+        f.rushed_hours ? `${f.rushed_hours}h` : "–"]),
+      ""),
+    h("p", { class: "muted small" }, "Bases, boosts and shipments are counted from Dec 19, 2026, when the game began posting them."),
   ];
 }
 
