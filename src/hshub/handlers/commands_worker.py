@@ -7,9 +7,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .. import commands, runtime
+from .. import commands, control, qs_alerts, runtime
 from ..models import HEX64
 from ..store import name_key
+from .api import featured_ids
 
 API = "https://discord.com/api/v10"
 
@@ -58,6 +59,10 @@ def answer(store: Any, req: dict[str, Any], tech: Any = None) -> dict[str, Any]:
         return commands.whitestar_reply(store)
     if name == "flareup":
         return commands.flareup_reply(store)
+    if name == "qsstatus":
+        cfgs = qs_alerts.configs()
+        cid = cfgs[0]["corp"] if cfgs else (featured_ids() or [""])[0]
+        return commands.qsstatus_reply(store, cid, control.qs_plan(control.load(store)))
     if name == "rse":
         links = [v for v in store.player_links(req["user"]) if v["status"] == "approved"]
         pid = links[0]["player_id"] if links else None

@@ -174,7 +174,8 @@ def control_press(store: Any, interaction: dict[str, Any], custom_id: str) -> di
 # ---------------------------------------------------------------- slower commands
 
 DEFERRED = {"player", "corp", "me", "stats", "Titans stats", "compare", "whitestar", "flareup",
-            "rse", "vs", "tech", "inactive"}  # fmt: skip
+            "rse", "vs", "tech", "inactive", "qsstatus"}  # fmt: skip
+PUBLIC = {"qsstatus"}  # everyone in the channel sees the answer
 SERVER_ONLY = {"me", "stats", "Titans stats", "rse", "tech", "inactive"}
 DEFERRED_REPLY = 5  # "thinking…", edited later
 
@@ -203,7 +204,7 @@ def defer(name: str, interaction: dict[str, Any]) -> dict[str, Any]:
         return discord.message(
             "I couldn't look that up right now. Please try again in a minute.", ephemeral=True
         )
-    private = not opts.get("share") or name == "inactive"
+    private = (not opts.get("share") or name == "inactive") and name not in PUBLIC
     return {"type": DEFERRED_REPLY, "data": {"flags": discord.EPHEMERAL} if private else {}}
 
 

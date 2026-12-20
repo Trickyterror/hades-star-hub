@@ -170,3 +170,20 @@ def test_minute_job_posts_and_remembers(monkeypatch: Any) -> None:
     }
     assert store.ws_boards(qs_alerts.STATE_PREFIX + cid)["sent"] == ["4h"]
     assert run_qs_alerts(store, rest, START - timedelta(hours=2)) == 0
+
+
+def test_phase_follows_the_battle_plan() -> None:
+    qs = waiting()
+    assert qs_alerts.phase(qs, [], START - timedelta(hours=1))["phase"] == "waiting"
+    qs = flaring()
+    t = START + timedelta(hours=1)
+    p = qs_alerts.phase(qs, [down(i, t) for i in range(5)], t + timedelta(minutes=5))
+    assert (p["phase"], p["need"], p["next_stop"], p["count"]) == ("combat", 3, 8, 5)
+    downs = [down(i, t) for i in range(8)] + [down(0, t + timedelta(minutes=1))]  # a base posted twice
+    p = qs_alerts.phase(qs, downs, t + timedelta(minutes=20))
+    assert (p["phase"], p["count"], p["left_s"]) == ("short_break", 8, 40 * 60)
+    downs = [down(i, t) for i in range(24)]
+    p = qs_alerts.phase(qs, downs, t + timedelta(hours=2))
+    assert p["phase"] == "long_break" and p["left_s"] == 6 * 3600
+    p = qs_alerts.phase(qs, [down(i, t) for i in range(33)], t + timedelta(hours=3))
+    assert p["phase"] == "final"

@@ -130,6 +130,11 @@ COMMANDS: list[dict[str, Any]] = [
         "default_member_permissions": "0",  # hidden except to admins; allow officer roles in Server Settings
     },
     {
+        "name": "qsstatus",
+        "description": "Titans Quantum Star now: phase, break time left, bases killed, who's still standing",
+        "contexts": SERVER,
+    },
+    {
         "name": "control",
         "description": "4H: switch the bot's features on and off, and set the Quantum Star schedule",
         "contexts": SERVER,

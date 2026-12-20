@@ -70,6 +70,75 @@ def owner_of(e: dict[str, Any]) -> dict[str, str] | None:
     return None
 
 
+def bases_down(events: list[dict[str, Any]], start: datetime | None, end: datetime) -> list[dict[str, Any]]:
+    """This flare-up's base-destroyed posts in order, one per member's base (the game can post
+    a base twice)."""
+    since = (start if start and start <= end else end - timedelta(days=2)) - timedelta(minutes=5)
+    out, seen = [], set()
+    for e in sorted(events, key=lambda e: e["at"]):
+        if e["event_type"] != BASE_DESTROYED or (_t(e["at"]) or since) < since:
+            continue
+        o = owner_of(e)
+        if o:
+            if o["player_id"] in seen:
+                continue
+            seen.add(o["player_id"])
+        out.append(e)
+    return out
+
+
+def _plan_steps(schedule: dict[str, Any] | None) -> list[tuple[int, timedelta]]:
+    sched = schedule or {}
+    return [
+        (int(b), timedelta(seconds=int(r)))
+        for b, r in sched.get("steps") or [(b, r.total_seconds()) for b, r in STEPS]
+    ]
+
+
+LONG_BREAK = timedelta(hours=2)  # a break this long or longer is a "long break"
+
+
+def phase(
+    qs: dict[str, Any], events: list[dict[str, Any]], now: datetime, schedule: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Where the battle plan stands now. {"phase": "waiting" | "combat" | "short_break" |
+    "long_break" | "final" | "done" | "none", "start", "end", "count", "total", "need" (bases to
+    go before the next break, or to finish), "next_stop" (the count the next break comes at),
+    "resume" (when a break ends), "left_s" (seconds of break left), "step" (1-based), "steps"}."""
+    start = _t(qs.get("next_flareup_start"))
+    end = _t(qs.get("current_flareup_end")) if qs.get("in_flareup") else None
+    length = qs.get("flareup_length_s")
+    if end is None and start and now >= start and isinstance(length, int | float) and length > 0:
+        end = start + timedelta(seconds=length)
+    steps = _plan_steps(schedule)
+    total = len(qs.get("gate_members") or []) or None
+    base: dict[str, Any] = {"start": start, "end": end, "total": total, "steps": steps, "count": 0}
+    if end is None or now >= end:
+        return {**base, "phase": "waiting" if start and now < start else "none"}
+    downs = bases_down(events, start, end)
+    count = len(downs)
+    base["count"] = count
+    if total and count >= total:
+        return {**base, "phase": "done", "need": 0}
+    begun = start if start and start <= now else now
+    for i in range(len(steps) - 1, -1, -1):  # the latest break reached
+        need, rest = steps[i]
+        if count >= need:
+            resume = (_t(downs[need - 1]["at"]) or begun) + rest
+            reached_next = i + 1 < len(steps) and count >= steps[i + 1][0]
+            if now < resume and not reached_next:
+                kind = "long_break" if rest >= LONG_BREAK else "short_break"
+                left = int((resume - now).total_seconds())
+                return {**base, "phase": kind, "resume": resume, "left_s": left,
+                        "step": i + 1, "break_s": int(rest.total_seconds())}  # fmt: skip
+            break
+    nxt = next(((i, n) for i, (n, _r) in enumerate(steps) if n > count), None)
+    if nxt is None:
+        return {**base, "phase": "final", "need": (total - count) if total else None}
+    return {**base, "phase": "combat", "need": nxt[1] - count, "next_stop": nxt[1], "step": nxt[0] + 1,
+            "next_break_s": int(steps[nxt[0]][1].total_seconds())}  # fmt: skip
+
+
 def plan(
     alert: dict[str, Any],
     qs: dict[str, Any],
@@ -100,10 +169,7 @@ def plan(
         alert["end"] = end.isoformat()
     sent = set(alert["sent"])
     sched = schedule or {}
-    steps = [
-        (int(b), timedelta(seconds=int(r)))
-        for b, r in sched.get("steps") or [(b, r.total_seconds()) for b, r in STEPS]
-    ]
+    steps = _plan_steps(schedule)
     warnings = sorted(
         (int(w) for w in sched.get("warnings", [WARN_EARLY.total_seconds(), WARN_LATE.total_seconds()])),
         reverse=True,
@@ -134,15 +200,10 @@ def plan(
         return out, {**alert, "sent": sorted(sent)}
 
     begun = start if start and start <= now else now
-    since = (start if start and start <= end else end - timedelta(days=2)) - timedelta(minutes=5)
-    downs = sorted(
-        (e for e in events if e["event_type"] == BASE_DESTROYED and (_t(e["at"]) or since) >= since),
-        key=lambda e: e["at"],
-    )
+    downs = bases_down(events, start, end)
     members = qs.get("gate_members") or []
     gone = {o["player_id"] for o in (owner_of(e) for e in downs) if o}
-    # each member's base counts once, even if the game posts it twice
-    count = len(gone) + sum(1 for e in downs if owner_of(e) is None)
+    count = len(downs)
     standing = [m for m in members if m["player_id"] not in gone]
     total = len(members) or None
     say(

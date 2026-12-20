@@ -191,7 +191,7 @@ def run_qs_alerts(store: Any, rest: Rest, now: datetime, schedule: dict[str, Any
         mine = [e for e in events if e["corporation_id"] == cfg["corp"]]
         key = qs_alerts.STATE_PREFIX + cfg["corp"]
         alert = store.ws_boards(key) or {}
-        if qs.get("in_flareup"):  # who to ping for bases still standing
+        if qs.get("gate_members"):  # who to ping for bases still standing
             qs = {
                 **qs,
                 "gate_members": [
