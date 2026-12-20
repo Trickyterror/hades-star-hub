@@ -12,9 +12,10 @@ import urllib.parse
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .. import control, corp_names, qs_alerts, quantum, runtime, welcome, ws_match, ws_ops
+from .. import control, corp_names, digest, qs_alerts, quantum, runtime, welcome, ws_match, ws_ops
 from ..whitestar import TRANSPORTS_KEY
 from . import welcome as welcome_handler
+from .api import featured_ids
 from .ws_signups import Rest
 
 TSL_TECH_URL = "https://api.tsl.rocks/tech"
@@ -177,6 +178,27 @@ class Sender:
         return True
 
 
+def run_digest(store: Any, rest: Rest, cfg: dict[str, Any], now: datetime) -> int:
+    """Post the weekly digest once, when it's due."""
+    last = store.ws_boards(digest.KEY) or {}
+    if not digest.due(cfg, last, now):
+        return 0
+    store.ws_save_boards(
+        digest.KEY, {"week": digest.week_id(now), "at": now.isoformat()}
+    )  # once, even on error
+    shown = corp_names.display_names()
+    corps = [(cid, shown.get(cid) or cid[:8]) for cid in featured_ids()]
+    e = digest.build(store, corps, now, os.environ.get("SITE_URL", "").rstrip("/"))
+    status, body = rest.call(
+        "POST", f"/channels/{cfg['channel']}/messages", {"embeds": [e], "allowed_mentions": {"parse": []}}
+    )
+    if status >= 300:
+        runtime.log_event("digest_failed", status=status, error=json.dumps(body)[:300])
+        return 0
+    runtime.log_event("digest_posted", week=digest.week_id(now))
+    return 1
+
+
 def _wrapup(
     store: Any,
     rest: Rest,
@@ -311,6 +333,12 @@ def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
                 runtime.log.exception("welcome poll failed")
         if ws_ops.configs() and control.enabled(store, "ws_threads", settings):
             stats.update(run_due(store, Sender(store, Rest(token), guild), datetime.now(UTC)))
+        dcfg = digest.config()
+        if dcfg and control.enabled(store, "weekly_digest", settings):  # Monday's weekly digest
+            try:
+                stats["digest"] = run_digest(store, Rest(token), dcfg, datetime.now(UTC))
+            except Exception as exc:  # never let the digest stop the other jobs
+                runtime.log_event("digest_error", error=str(exc)[:300])
         if qs_alerts.configs() and control.enabled(store, "qs_alerts", settings):  # flare-up alerts
             try:
                 stats["qs_alerts"] = run_qs_alerts(

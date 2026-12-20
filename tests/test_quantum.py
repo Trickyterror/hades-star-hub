@@ -369,3 +369,29 @@ def test_posts_sharing_a_time_in_one_message_are_all_kept() -> None:
     assert [process(store, boost(k), n) for n, k in enumerate(["Support", "Drone", "Drone"])] == ["new"] * 3
     assert process(store, boost("Support"), 0) == "duplicate"  # the same post read again
     assert len(store.quantum_star_events(10)) == 3
+
+
+def test_player_history_lists_each_flareup_with_totals() -> None:
+    from datetime import UTC, datetime
+
+    a, b = "a" * 64, "b" * 64
+    state = {
+        "corporation_id": "c" * 64,
+        "in_flareup": False,
+        "next_flareup_start": "2026-12-19T17:23:27Z",
+        "flareup_length_s": 86400,
+        "gate_members": [{"player_id": a, "name": "Aurora"}, {"player_id": b, "name": "Cygnus"}],
+    }
+    events = [
+        _post("BaseDestroyed", "2026-12-19T22:00:00Z", a, "Aurora", ArtifactsMadeQuantum=25),
+        _post("ArtifactBoosted", "2026-12-19T23:00:00Z", a, "Aurora", YieldBonusBefore=1, YieldBonusAfter=2),
+        _post("ShipmentLoaded", "2026-12-19T23:10:00Z", a, "Aurora", Credits=1000),
+    ]
+    h = quantum.player_history(events, a, [state], datetime(2026, 12, 20, 2, tzinfo=UTC))
+    (row,) = h["flareups"]
+    assert row["base"] == "defeated" and row["boosted"] == 1 and row["credits"] == 1000
+    assert (h["totals"]["flareups"], h["totals"]["defeated"], h["totals"]["shipments"]) == (1, 1, 1)
+    assert (
+        quantum.player_history(events, "f" * 64, [state], datetime(2026, 12, 20, tzinfo=UTC))["flareups"]
+        == []
+    )
