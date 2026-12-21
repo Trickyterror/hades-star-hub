@@ -1131,10 +1131,21 @@ async function viewRedStars() {
       : null,
     h("h2", {}, "Red Star Events"),
     h("p", { class: "muted" }, "Points and place on the game's leaderboard for each corp. Seasons before April 2025 come from the corp's tracking sheet."),
-    table(["Season", "Event", ...corps.map((c) => c.name), "Total points"],
-      events.map((ev) => [seasonText(ev), eventLink(ev), ...corps.map((c) => corpEventCell(ev, c.corporation_id)), h("b", {}, fmtNum(ev.points))]),
+    table(["Season", "Event", ...corps.map((c) => c.name), "Total points", "Top point getters"],
+      events.map((ev) => [seasonText(ev), eventLink(ev), ...corps.map((c) => corpEventCell(ev, c.corporation_id)), h("b", {}, fmtNum(ev.points)), topPointGetters(ev)]),
       "No Red Star Events recorded yet."),
   ];
+}
+
+// A season's three highest-scoring members: medal, name (linked), points and corp.
+function topPointGetters(ev) {
+  const top = ev.top_players || [];
+  if (!top.length) return h("span", { class: "muted" }, "–");
+  const medals = ["🥇", "🥈", "🥉"];
+  return h("ol", { class: "top-three" }, top.map((p, i) => h("li", {},
+    `${medals[i]} `, p.player_id ? playerLink(p.player_id, p.name) : p.name || "–",
+    h("span", { class: "muted" }, ` · ${fmtNum(p.points)}${p.corporation_name ? ` · ${p.corporation_name}` : ""}`))),
+    top.some((p) => p.covers_from) ? h("li", { class: "muted small" }, `seasons ${top[0].covers_from}–${ev.season} combined`) : null);
 }
 
 async function viewRedStarEvent(id) {
