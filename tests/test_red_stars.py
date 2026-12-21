@@ -87,6 +87,9 @@ def test_api_red_stars_page(
     assert ev["points"] == sum(c["points"] for c in ev["corps"])
     assert (body["next_event_expected"], body["next_season_expected"]) == ("2027-01-02", 59)
     assert ev["season"] == 58
+    top = ev["top_players"]  # the season's three highest-scoring members
+    assert [(p["player_id"], p["points"]) for p in top][:1] == [(AFBOMBERS, 167448)]
+    assert [p["points"] for p in top] == [167448, 91500, 69520] and top[0]["name"] == "Afbombers"
 
     status, body = route(f"/api/redstars/events/{EVENT}", {}, store)
     assert status == 200 and body["players"][0]["corporation_name"] == "three kitties"

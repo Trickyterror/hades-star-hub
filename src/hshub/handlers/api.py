@@ -213,6 +213,20 @@ def red_stars_running(
     return sorted(out, key=lambda r: r["started_at"], reverse=True)
 
 
+def _top_players(store: Any, event: str, names: dict[str, str]) -> list[dict[str, Any]]:
+    """A season's three highest-scoring members, with the corp they scored for."""
+    return [
+        {
+            "player_id": p.get("player_id"),
+            "name": p.get("name"),
+            "points": p.get("points", 0),
+            "corporation_name": names.get(p.get("corporation_id") or ""),
+            **({"covers_from": p["covers_from"]} if p.get("covers_from") else {}),
+        }
+        for p in store.red_star_event_players(event, 3)
+    ]
+
+
 def red_stars(store: Any) -> dict[str, Any]:
     """The Red Stars page: our corps' all-time stats and every Red Star Event's places and scores."""
     names = _corp_names(store)
@@ -223,7 +237,10 @@ def red_stars(store: Any) -> dict[str, Any]:
         if stats:
             corps.append({"corporation_id": cid, "name": names.get(cid, "Unknown corporation"), **stats})
     merged = _merged_events(store, names)
-    events = [_event_view(ev, rows) for ev, rows in sorted(merged.items(), reverse=True)]
+    events = [
+        {**_event_view(ev, rows), "top_players": _top_players(store, ev, names)}
+        for ev, rows in sorted(merged.items(), reverse=True)
+    ]
     expected = None
     if events:
         expected = (date.fromisoformat(events[0]["event"]) + RS_EVENT_EVERY).isoformat()
