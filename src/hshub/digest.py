@@ -1,7 +1,8 @@
 """The weekly digest: what the corps did in the last seven days, posted every Monday.
 
 For each corp: Red Stars run, White Star results and Quantum Star totals. Then the family's top
-Red Star runners and ice planet boosters, and members whose first tracked Red Star was this week.
+Red Star runners, and members whose first tracked Red Star was this week. No ranking of ice planet
+boosters: a high count can mean someone took more than their share.
 """
 
 from __future__ import annotations
@@ -64,7 +65,6 @@ def build(store: Any, corps: list[tuple[str, str]], now: datetime, site: str = "
     qs_events = store.quantum_star_events(3000)
     runners: Counter[str] = Counter()
     names: dict[str, str] = {}
-    boosters: Counter[str] = Counter()
     new: list[str] = []
     fields: list[dict[str, Any]] = []
     for cid, name in corps:
@@ -107,10 +107,6 @@ def build(store: Any, corps: list[tuple[str, str]], now: datetime, site: str = "
                     f"**{t['shipments']}** red planet shipments ({_big(t.get('credits', 0))} credits)"
                 )
             lines.append("🌌 Quantum Star flare-up: " + (" · ".join(bits) if bits else "done"))
-            for m in f.get("members") or []:
-                if m.get("boosted"):
-                    boosters[m["player_id"]] += m["boosted"]
-                    names.setdefault(m["player_id"], m["name"])
         fields.append(
             {"name": f"⚔️ {name}", "value": "\n".join(lines)[:1024] or "A quiet week.", "inline": False}
         )
@@ -119,13 +115,6 @@ def build(store: Any, corps: list[tuple[str, str]], now: datetime, site: str = "
         top = runners.most_common(5)
         fields.append({
             "name": "🔴 Top Red Star runners",
-            "value": "\n".join(f"{medals[i]} {_esc(names[p])} · **{n}**" for i, (p, n) in enumerate(top)),
-            "inline": True,
-        })  # fmt: skip
-    if boosters:
-        top = boosters.most_common(5)
-        fields.append({
-            "name": "🧊 Top ice planet boosters",
             "value": "\n".join(f"{medals[i]} {_esc(names[p])} · **{n}**" for i, (p, n) in enumerate(top)),
             "inline": True,
         })  # fmt: skip
