@@ -52,3 +52,8 @@ def test_build_sums_up_the_week() -> None:
     assert top == "🥇 Aurora · **2**"
     new = next(f for f in e["fields"] if f["name"].startswith("🛸"))
     assert new["value"] == "Aurora"
+
+
+def test_no_ice_planet_booster_ranking() -> None:
+    e = digest.build(Store(), [(CID, "Sample Corp A")], datetime(2026, 12, 21, 16, tzinfo=UTC))
+    assert not any("booster" in f["name"].lower() for f in e["fields"])
