@@ -286,9 +286,18 @@ def suggest_players(store: Any, interaction: dict[str, Any]) -> dict[str, Any]:
         hits = exact + [m for m in search.rank(members, typed, limit=50) if m not in exact]
     else:
         hits = sorted(members, key=lambda m: -m.get("total_runs", 0))
-    return discord.autocomplete(
-        [(f"{m['name']} · {m.get('corporation_name') or '?'}", m["player_id"]) for m in hits]
-    )
+    return discord.autocomplete([(player_label(store, m, members), m["player_id"]) for m in hits])
+
+
+def player_label(store: Any, m: dict[str, Any], members: list[dict[str, Any]]) -> str:
+    """A suggestion's text: name and corp. Two accounts with the same name (one person's main
+    and alt, say) also show their Red Star count and whether one is linked, to tell them apart."""
+    label = f"{m['name']} · {m.get('corporation_name') or '?'}"
+    if sum(1 for x in members if x["name"] == m["name"]) > 1:
+        label += f" · {int(m.get('total_runs') or 0):,} Red Stars"
+        if store.player_link_holder(m["player_id"]):
+            label += " · linked"
+    return label
 
 
 def _player_from_option(store: Any, value: Any) -> dict[str, Any] | None:

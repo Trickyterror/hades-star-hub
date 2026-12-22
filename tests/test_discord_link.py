@@ -161,3 +161,18 @@ def test_members_tab_shows_only_whether_linked(
     by_id = {p["player_id"]: p for p in body["players"]}
     assert by_id[MENEMYR]["discord_linked"] is True and by_id[AFBOMBERS]["discord_linked"] is False
     assert BOB not in str(body)  # Discord ids never reach the website
+
+
+def test_same_name_accounts_are_told_apart() -> None:
+    from hshub.handlers.interactions import player_label
+    from hshub.store import MemoryStore
+
+    store = MemoryStore()
+    main = {"player_id": "a" * 64, "name": "Ironhead", "corporation_name": "Sample Corp A", "total_runs": 96}
+    alt = {"player_id": "b" * 64, "name": "Ironhead", "corporation_name": "Sample Corp A", "total_runs": 58}
+    other = {"player_id": "c" * 64, "name": "Grey", "corporation_name": "Sample Corp A", "total_runs": 3}
+    store.set_link("1" * 18, "someone", main["player_id"], "Ironhead", "2" * 18, "2026-12-22T01:00:00Z")
+    everyone = [main, alt, other]
+    assert player_label(store, main, everyone) == "Ironhead · Sample Corp A · 96 Red Stars · linked"
+    assert player_label(store, alt, everyone) == "Ironhead · Sample Corp A · 58 Red Stars"
+    assert player_label(store, other, everyone) == "Grey · Sample Corp A"
