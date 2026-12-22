@@ -562,3 +562,27 @@ def test_modules_post_updates_once_the_live_file_shows_transports(store: Any) ->
     assert body is not None and "📦44 (TS6+CB14)" in body["embeds"][0]["description"]
     assert sender.run(later[1])  # nothing left to update
     assert rest.calls[-1][0] == "PATCH"  # (the last edit was the one above)
+
+
+def test_server_emoji_stand_in_for_module_names() -> None:
+    emojis = [
+        {"name": "miner_05_Genesis", "id": "101"},
+        {"name": "weapon_ChainRay", "id": "102"},
+        {"name": "trade_01_Cargo_Bay", "id": "103"},
+        {"name": "party_parrot", "id": "104", "animated": True},
+    ]
+    icons = ws_ops.emoji_icons(emojis)
+    assert icons == {
+        "genesis": "<:miner_05_Genesis:101>",
+        "chainray": "<:weapon_ChainRay:102>",
+        "cargobay": "<:trade_01_Cargo_Bay:103>",
+    }
+    state = {"players": [{"player_id": P[0][0], "name": "Pilot 1"}]}
+    text, _ = ws_ops.tech_lines(state, {P[0][0]: "u1"}, TECH, {P[0][0]: 6}, icons)
+    assert text == (
+        "**Pilot 1** <:weapon_ChainRay:102>12 RL11 LP12 <:miner_05_Genesis:101>15 EN15 VG13"
+        " · 📦44 (TS6+<:trade_01_Cargo_Bay:103>14)"
+    )
+    assert ws_ops.module_key(icons) == (
+        "RL Rocket Launcher · LP Leap · EN Enrich · VG Vengeance · 📦 cargo slots · TS transport level"
+    )

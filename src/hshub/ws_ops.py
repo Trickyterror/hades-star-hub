@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -61,13 +62,36 @@ def cargo_text(cargo_bay: int, transport_level: int | None) -> str:
     return "no Cargo Bay"
 
 
-def cargo_short(cargo_bay: int, transport_level: int | None) -> str:
+def emoji_icons(emojis: list[dict[str, Any]]) -> dict[str, str]:
+    """The server's own custom emoji for each module, by name: one whose name ends with the
+    module's (case, spaces and underscores ignored), e.g. miner_05_Genesis for Genesis.
+    Returns module key -> "<:name:id>"."""
+    out: dict[str, str] = {}
+    for key in [k for k, _l in MODULES] + ["cargobay"]:
+        for e in emojis:
+            name, eid = str(e.get("name") or ""), str(e.get("id") or "")
+            if eid.isdigit() and re.sub(r"[^a-z0-9]", "", name.lower()).endswith(key):
+                out[key] = f"<{'a' if e.get('animated') else ''}:{name}:{eid}>"
+                break
+    return out
+
+
+def cargo_short(cargo_bay: int, transport_level: int | None, bay_icon: str = "") -> str:
     """The cargo, short: "📦31 (TS6+CB10)", "📦CB10" when the transport level isn't known yet."""
+    cb = f"{bay_icon or 'CB'}{cargo_bay}"
     extra = CARGO_BAY_SLOTS[cargo_bay - 1] if 1 <= cargo_bay <= len(CARGO_BAY_SLOTS) else 0
     if transport_level and 1 <= transport_level <= len(TRANSPORT_SLOTS):
         own = TRANSPORT_SLOTS[transport_level - 1]
-        return f"📦{own + extra} (TS{transport_level}" + (f"+CB{cargo_bay})" if cargo_bay else ")")
-    return f"📦CB{cargo_bay}" if cargo_bay else ""
+        return f"📦{own + extra} (TS{transport_level}" + (f"+{cb})" if cargo_bay else ")")
+    return f"📦{cb}" if cargo_bay else ""
+
+
+def module_key(icons: dict[str, str]) -> str:
+    """The footer: the abbreviations still in use, and what 📦 and TS mean."""
+    words = [f"{SHORT[k]} {label}" for k, label in MODULES if k not in icons]
+    if "cargobay" not in icons:
+        words.append("CB Cargo Bay")
+    return " · ".join([*words, "📦 cargo slots", "TS transport level"])
 
 
 def transport_levels(activity: list[dict[str, Any]]) -> dict[str, int]:
@@ -245,6 +269,7 @@ def tech_lines(
     links: dict[str, str | None],
     tech: list[dict[str, Any]],
     transports: dict[str, int] | None = None,
+    icons: dict[str, str] | None = None,
 ) -> tuple[str, list[str]]:
     """Each member's key modules and cargo; and the Discord ids of linked members with no tech
     entered. `transports`: player id -> transport level, where seen."""
@@ -257,8 +282,13 @@ def tech_lines(
             if uid:
                 missing.append(uid)
             continue
-        mods = " ".join(f"{SHORT[k]}{int(t.get(k) or 0)}" for k, _l in MODULES if int(t.get(k) or 0) > 0)
-        cargo = cargo_short(int(t.get("cargobay") or 0), (transports or {}).get(p["player_id"]))
+        ic = icons or {}
+        mods = " ".join(
+            f"{ic.get(k) or SHORT[k]}{int(t.get(k) or 0)}" for k, _l in MODULES if int(t.get(k) or 0) > 0
+        )
+        cargo = cargo_short(
+            int(t.get("cargobay") or 0), (transports or {}).get(p["player_id"]), ic.get("cargobay", "")
+        )
         lines.append(" · ".join(x for x in (f"**{p['name']}** {mods}".rstrip(), cargo) if x))
     return "\n".join(lines), missing
 

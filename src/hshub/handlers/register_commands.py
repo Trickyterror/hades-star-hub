@@ -252,6 +252,15 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
         if token is None:
             return {"error": "bot token not set"}
         return peek_layout(str(event.get("channel_id", "")), token, int(event.get("limit", 3)))
+    if event.get("emojis"):  # the server's custom emoji names, and which modules they match
+        token = runtime.secret("BOT_TOKEN_SECRET_ARN")
+        if token is None:
+            return {"error": "bot token not set"}
+        from .. import ws_ops
+
+        found = _get(f"/guilds/{event.get('guild_id', '')}/emojis", token)
+        found = found if isinstance(found, list) else []
+        return {"names": sorted(e.get("name", "") for e in found), "modules": ws_ops.emoji_icons(found)}
     if event.get("diagnose"):
         token = runtime.secret("BOT_TOKEN_SECRET_ARN")
         if token is None:
