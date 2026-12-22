@@ -58,9 +58,48 @@ def _esc(s: str) -> str:
     return "".join("\\" + c if c in "*_~`|>" else c for c in s)
 
 
-def build(store: Any, corps: list[tuple[str, str]], now: datetime, site: str = "") -> dict[str, Any]:
-    """The digest embed for the seven days before now. corps: (id, display name), in order."""
-    since = now - WEEK
+def month_id(now: datetime) -> str:
+    return f"{now:%Y-%m}"
+
+
+def month_due(cfg: dict[str, Any], last: dict[str, Any], now: datetime) -> bool:
+    """On the configured day of the month from the configured hour, once per month."""
+    if not cfg or now.day != cfg["day"] or now.hour < cfg["hour"]:
+        return False
+    return last.get("month") != month_id(now)
+
+
+def last_month(now: datetime) -> tuple[datetime, datetime]:
+    """The calendar month before now's: from its first day to this month's first day (UTC)."""
+    until = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    since = (until - timedelta(days=1)).replace(day=1)
+    return since, until
+
+
+def monthly_config() -> dict[str, Any]:
+    """{"channel": id, "day": 1, "hour": UTC hour}, or {} when off."""
+    try:
+        c = json.loads(os.environ.get("MONTHLY_DIGEST", "") or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(c, dict) or not str(c.get("channel", "")).isdigit():
+        return {}
+    return {"channel": str(c["channel"]), "day": int(c.get("day", 1)), "hour": int(c.get("hour", 16))}
+
+
+def build(
+    store: Any,
+    corps: list[tuple[str, str]],
+    now: datetime,
+    site: str = "",
+    since: datetime | None = None,
+    rse_events: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The digest embed for the seven days before now, or (given since) the month from since to
+    now. corps: (id, display name), in order. rse_events: the Red Stars page's events, for the
+    month's Red Star Event places, points and top point getters."""
+    monthly = since is not None
+    since = since or now - WEEK
     states = {s["corporation_id"]: s for s in store.quantum_star_states()}
     qs_events = store.quantum_star_events(3000)
     runners: Counter[str] = Counter()
@@ -81,12 +120,27 @@ def build(store: Any, corps: list[tuple[str, str]], now: datetime, site: str = "
         runners.update(week_runs)
         if runs:
             lines.append(f"🔴 **{len(runs):,}** Red Stars run by **{len(week_runs)}** members")
+            if monthly:
+                dark = sum(1 for r in runs if str(r.get("label") or "").startswith("DRS"))
+                if dark:
+                    lines.append(f"🌑 **{dark:,}** of them Dark Red Stars")
         for m in store.corp_members(cid):  # first tracked Red Star this week
             pid = m.get("player_id")
             if pid and week_runs.get(pid) and int(m.get("total_runs") or 0) <= week_runs[pid]:
                 new.append(_esc(m.get("name") or names.get(pid, "?")))
-        for ws in store.corp_white_stars(cid, 20):
-            if ws.get("result") and _in(ws.get("ended_at"), since, now):
+        played = [
+            w
+            for w in store.corp_white_stars(cid, 20)
+            if w.get("result") and _in(w.get("ended_at"), since, now)
+        ]
+        if monthly and played:
+            rec = Counter(w["result"] for w in played)
+            lines.append(
+                f"⚪ White Stars: **{rec['win']}** won · **{rec['loss']}** lost"
+                + (f" · {rec['draw']} drawn" if rec["draw"] else "")
+            )
+        for ws in played:
+            if ws.get("result"):
                 lines.append(
                     f"{EMOJI.get(ws['result'], '⚪')} White Star {ws['result']} **{ws.get('score', 0)}–"
                     f"{ws.get('opponent_score', 0)}** vs {_esc(ws.get('opponent_name') or '?')}"
@@ -107,10 +161,35 @@ def build(store: Any, corps: list[tuple[str, str]], now: datetime, site: str = "
                     f"**{t['shipments']}** red planet shipments ({_big(t.get('credits', 0))} credits)"
                 )
             lines.append("🌌 Quantum Star flare-up: " + (" · ".join(bits) if bits else "done"))
+        for ev in rse_events or []:  # the month's Red Star Event: points and place
+            if not _in(f"{ev['event']}T12:00:00Z", since, now):
+                continue
+            mine_ev = next((c for c in ev.get("corps") or [] if c["corporation_id"] == cid), None)
+            if mine_ev and mine_ev.get("points"):
+                place = f" · **#{mine_ev['place']}** on the leaderboard" if mine_ev.get("place") else ""
+                season = ev.get("season") or "?"
+                lines.append(
+                    f"🏅 Red Star Event season {season}: **{_big(mine_ev['points'])}** points{place}"
+                )
         fields.append(
-            {"name": f"⚔️ {name}", "value": "\n".join(lines)[:1024] or "A quiet week.", "inline": False}
+            {
+                "name": f"⚔️ {name}",
+                "value": "\n".join(lines)[:1024] or ("A quiet month." if monthly else "A quiet week."),
+                "inline": False,
+            }
         )
     medals = ["🥇", "🥈", "🥉", "4.", "5."]
+    for ev in rse_events or []:  # the month's Red Star Event top point getters
+        if _in(f"{ev['event']}T12:00:00Z", since, now) and ev.get("top_players"):
+            fields.append({
+                "name": f"🏅 Season {ev.get('season') or '?'} top point getters",
+                "value": "\n".join(
+                    f"{medals[i]} {_esc(p.get('name') or '?')} · **{p.get('points', 0):,}**"
+                    + (f" · {_esc(p['corporation_name'])}" if p.get("corporation_name") else "")
+                    for i, p in enumerate(ev["top_players"][:3])
+                ),
+                "inline": False,
+            })  # fmt: skip
     if runners:
         top = runners.most_common(5)
         fields.append({
@@ -125,8 +204,12 @@ def build(store: Any, corps: list[tuple[str, str]], now: datetime, site: str = "
             "inline": False,
         })  # fmt: skip
     e: dict[str, Any] = {
-        "title": "📡 Titans weekly digest",
-        "description": f"{since:%b %-d} – {now:%b %-d}, {now:%Y} · what the Titans family did this week. 🌌",
+        "title": f"🗓️ Titans monthly digest · {since:%B %Y}" if monthly else "📡 Titans weekly digest",
+        "description": (
+            f"The highlights of {since:%B %Y} for the Titans family. 🌌"
+            if monthly
+            else f"{since:%b %-d} – {now:%b %-d}, {now:%Y} · what the Titans family did this week. 🌌"
+        ),
         "color": RED,
         "fields": fields[:25],
         "timestamp": iso(now),

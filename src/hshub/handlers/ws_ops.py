@@ -199,6 +199,33 @@ def run_digest(store: Any, rest: Rest, cfg: dict[str, Any], now: datetime) -> in
     return 1
 
 
+MONTH_KEY = "digest_month"
+
+
+def run_monthly_digest(store: Any, rest: Rest, cfg: dict[str, Any], now: datetime) -> int:
+    """Post last month's highlights once, on the configured day."""
+    from .api import red_stars
+
+    last = store.ws_boards(MONTH_KEY) or {}
+    if not digest.month_due(cfg, last, now):
+        return 0
+    store.ws_save_boards(MONTH_KEY, {"month": digest.month_id(now), "at": now.isoformat()})  # once
+    since, until = digest.last_month(now)
+    shown = corp_names.display_names()
+    corps = [(cid, shown.get(cid) or cid[:8]) for cid in featured_ids()]
+    e = digest.build(
+        store, corps, until, os.environ.get("SITE_URL", "").rstrip("/"), since, red_stars(store)["events"]
+    )
+    status, body = rest.call(
+        "POST", f"/channels/{cfg['channel']}/messages", {"embeds": [e], "allowed_mentions": {"parse": []}}
+    )
+    if status >= 300:
+        runtime.log_event("monthly_digest_failed", status=status, error=json.dumps(body)[:300])
+        return 0
+    runtime.log_event("monthly_digest_posted", month=f"{since:%Y-%m}")
+    return 1
+
+
 def _wrapup(
     store: Any,
     rest: Rest,
@@ -333,6 +360,12 @@ def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
                 runtime.log.exception("welcome poll failed")
         if ws_ops.configs() and control.enabled(store, "ws_threads", settings):
             stats.update(run_due(store, Sender(store, Rest(token), guild), datetime.now(UTC)))
+        mcfg = digest.monthly_config()
+        if mcfg and control.enabled(store, "monthly_digest", settings):  # the 1st: last month's highlights
+            try:
+                stats["monthly_digest"] = run_monthly_digest(store, Rest(token), mcfg, datetime.now(UTC))
+            except Exception as exc:  # never let the digest stop the other jobs
+                runtime.log_event("monthly_digest_error", error=str(exc)[:300])
         dcfg = digest.config()
         if dcfg and control.enabled(store, "weekly_digest", settings):  # Monday's weekly digest
             try:

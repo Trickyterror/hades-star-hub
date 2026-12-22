@@ -37,7 +37,12 @@ jobs:
       - name: Bandit
         run: bandit -c pyproject.toml -r src -q
       - name: Dependency vulnerabilities
-        run: pip-audit -r requirements-lambda.txt -r requirements-dev.txt -r infra/requirements.txt
+        # CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 (Pillow <= 13.0.0, no fix released yet): a crash in
+        # ImageMath divide/modulo on crafted 32-bit TIFFs. The hub never uses ImageMath and only
+        # opens its own PNG art, so it isn't exposed. Remove this once Pillow ships a fix.
+        run: >-
+          pip-audit -r requirements-lambda.txt -r requirements-dev.txt -r infra/requirements.txt
+          --ignore-vuln CVE-2026-137940 --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - name: Tests (memory + DynamoDB via moto)
         run: pytest -rs
       - name: Check every contract test ran against DynamoDB

@@ -197,7 +197,12 @@ def test_in_progress_shows_opponent_record_and_ours_against_them(store: Any) -> 
 
 
 def test_start_posts_set_the_team_from_slot(store: Any) -> None:
+    from datetime import UTC, datetime, timedelta
+
     from hshub.models import parse_webhook_white_star
+
+    started = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")  # still active
+    ended = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     ev = parse_webhook_white_star(
         {
@@ -209,7 +214,7 @@ def test_start_posts_set_the_team_from_slot(store: Any) -> None:
             "OpponentParticipants": [],
             "Slot": 1,
             "IsUnderdog": True,
-            "Timestamp": "2026-12-15T22:40:04Z",
+            "Timestamp": started,
         }
     )
     assert (ev.slot, ev.is_underdog) == (1, True)
@@ -226,7 +231,7 @@ def test_start_posts_set_the_team_from_slot(store: Any) -> None:
             "OurScore": 10,
             "OpponentScore": 2,
             "XPGained": 100,
-            "Timestamp": "2026-12-20T22:40:04Z",
+            "Timestamp": ended,
         }
     )
     store.record_webhook_white_star(end)
