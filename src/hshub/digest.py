@@ -8,12 +8,11 @@ boosters: a high count can mean someone took more than their share.
 from __future__ import annotations
 
 import json
-import os
 from collections import Counter
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import quantum
+from . import quantum, settings
 from .models import iso
 
 KEY = "digest"  # store.ws_boards key: the last week posted
@@ -25,7 +24,7 @@ EMOJI = {"win": "🏆", "loss": "💀", "draw": "🤝"}
 def config() -> dict[str, Any]:
     """{"channel": id, "weekday": 0 (Monday), "hour": UTC hour}, or {} when off."""
     try:
-        c = json.loads(os.environ.get("DIGEST", "") or "{}")
+        c = json.loads(settings.get("DIGEST", "") or "{}")
     except ValueError:
         return {}
     if not isinstance(c, dict) or not str(c.get("channel", "")).isdigit():
@@ -79,7 +78,7 @@ def last_month(now: datetime) -> tuple[datetime, datetime]:
 def monthly_config() -> dict[str, Any]:
     """{"channel": id, "day": 1, "hour": UTC hour}, or {} when off."""
     try:
-        c = json.loads(os.environ.get("MONTHLY_DIGEST", "") or "{}")
+        c = json.loads(settings.get("MONTHLY_DIGEST", "") or "{}")
     except ValueError:
         return {}
     if not isinstance(c, dict) or not str(c.get("channel", "")).isdigit():

@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .. import corp_names, quantum, rse_board, runtime, search, ws_activity, ws_match, ws_teams
+from .. import corp_names, quantum, rse_board, runtime, search, settings, ws_activity, ws_match, ws_teams
 from ..models import HEX64
 from ..store import name_key, rse_event_for_season, rse_season
 
@@ -45,7 +44,7 @@ def _limit(qs: dict[str, str], default: int, cap: int) -> int:
 
 
 def featured_ids() -> list[str]:
-    raw = os.environ.get("FEATURED_CORP_IDS", "")
+    raw = settings.get("FEATURED_CORP_IDS", "")
     return [x for x in (p.strip() for p in raw.split(",")) if HEX64.match(x)]
 
 
@@ -256,7 +255,7 @@ def red_stars(store: Any) -> dict[str, Any]:
 def _ws_art() -> dict[str, str]:
     """corp id -> emblem name (assets/ws-<art>.png), from the signup config."""
     try:
-        corps = json.loads(os.environ.get("WS_CORPS", "[]"))
+        corps = json.loads(settings.get("WS_CORPS", "[]"))
     except ValueError:
         return {}
     return {

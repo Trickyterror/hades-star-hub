@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 from datetime import datetime, timedelta
 from typing import Any
 
+from . import settings
 from .models import PayloadError, parse_ts
 from .search import fold
 from .store import name_key
@@ -87,7 +87,7 @@ def transport_levels(activity: list[dict[str, Any]]) -> dict[str, int]:
 def configs() -> list[dict[str, Any]]:
     """Which teams get threads: [{"corp", "slot" (0 = WS1), "name", "role", "channel"}]."""
     try:
-        raw = json.loads(os.environ.get("WS_THREADS", "[]"))
+        raw = json.loads(settings.get("WS_THREADS", "[]"))
     except ValueError:
         return []
     keys = ("corp", "slot", "name", "role", "channel")

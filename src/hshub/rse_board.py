@@ -14,6 +14,7 @@ import os
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from . import settings
 from .store import RSE_SEASON_28, rse_event_for_season
 
 TOP = 40
@@ -38,7 +39,7 @@ def _day(d: date) -> str:
 
 def corp_art() -> dict[str, str]:
     try:
-        corps = json.loads(os.environ.get("WS_CORPS", "[]"))
+        corps = json.loads(settings.get("WS_CORPS", "[]"))
     except ValueError:
         return {}
     return {str(c["id"]): str(c.get("art", "")) for c in corps if isinstance(c, dict) and c.get("id")}

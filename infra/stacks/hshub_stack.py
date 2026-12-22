@@ -318,14 +318,26 @@ class HsHubStack(cdk.Stack):
         )
 
         # ------------------------------------------------------------ functions
+        # The bigger settings go in a file in the code bundle (hshub/settings.py reads it):
+        # together they outgrow Lambda's 4 KB of environment variables.
+        bundled = {
+            "CORP_DISPLAY_NAMES": cfg.corp_display_names_json,
+            "WS_CORPS": cfg.ws_corps_json,  # team names (Kronos/Gaia) and emblems
+            "WS_THREADS": cfg.ws_threads_json,  # match threads: corp, slot, team, role, channel
+            "WELCOME": cfg.welcome_json,  # new members: the welcome job and its buttons
+            "QS_ALERTS": cfg.qs_alerts_json,  # Quantum Star flare-up alerts
+            "DIGEST": cfg.digest_json,  # the weekly digest: channel, weekday, UTC hour
+            "MONTHLY_DIGEST": cfg.monthly_digest_json,  # the monthly digest: channel, day, UTC hour
+            "FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids),  # our corps, in order
+        }
+        if (LAMBDA_BUILD / "hshub").is_dir():
+            (LAMBDA_BUILD / "hshub_config.json").write_text(
+                json.dumps(bundled, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8"
+            )
         code = lambda_.Code.from_asset(str(LAMBDA_BUILD))
         common_env = {
             "TABLE_NAME": table.table_name,
             "LOG_LEVEL": "INFO",
-            "CORP_DISPLAY_NAMES": cfg.corp_display_names_json,
-            "WS_CORPS": cfg.ws_corps_json,  # team names (Kronos/Gaia) and emblems for the site
-            "WS_THREADS": cfg.ws_threads_json,  # the channel reader queues match-thread work
-            "WELCOME": cfg.welcome_json,  # new members: the welcome job and its buttons
         }
 
         def fn(
@@ -402,9 +414,7 @@ class HsHubStack(cdk.Stack):
             ingest_secret.grant_read(ingest_fn)
             forward_url.grant_read(ingest_fn)
 
-        api_fn = fn(
-            "Api", "api.handler", timeout=10, env={"FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids)}
-        )
+        api_fn = fn("Api", "api.handler", timeout=10)
         table.grant_read_data(api_fn)
 
         poll_fn = fn(
@@ -434,7 +444,6 @@ class HsHubStack(cdk.Stack):
             env={
                 "RAW_BUCKET": raw_bucket.bucket_name,
                 "LIVE_FEED_URL": cfg.whitestar_live_url,
-                "FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids),  # whose transports to keep
             },
         )
         table.grant_read_write_data(live_fn)
@@ -583,7 +592,6 @@ class HsHubStack(cdk.Stack):
             env={
                 "DISCORD_PUBLIC_KEY": cfg.discord_public_key,
                 "SITE_URL": site_url,
-                "FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids),
                 "DISCORD_GUILD_ID": cfg.discord_guild_id,
                 "LINK_CHANNEL_ID": cfg.link_approval_channel_id,
                 "OFFICER_ROLE_IDS": ",".join(cfg.officer_role_ids),
@@ -599,7 +607,6 @@ class HsHubStack(cdk.Stack):
         # Star on time (every minute, and when a button press asks it to).
         ws_env = {
             "WS_ASSET_URL": f"{site_url}/assets",  # banner and corp emblems (web/assets)
-            "WS_CORPS": cfg.ws_corps_json,
             "WS_UTC_OFFSET": cfg.ws_utc_offset,
             "WS_TZ_LABEL": cfg.ws_tz_label,
         }
@@ -687,10 +694,6 @@ class HsHubStack(cdk.Stack):
                 "DISCORD_GUILD_ID": cfg.discord_guild_id,
                 "WS_ASSET_URL": f"{site_url}/assets",  # the welcome's banner and emblem
                 "SITE_URL": site_url,  # the closing post links the match page
-                "QS_ALERTS": cfg.qs_alerts_json,
-                "DIGEST": cfg.digest_json,  # the weekly digest: channel, weekday, UTC hour
-                "MONTHLY_DIGEST": cfg.monthly_digest_json,  # the monthly digest: channel, day, UTC hour
-                "FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids),  # the digest's corps, in order
             },
         )
         table.grant_read_write_data(ws_ops_fn)
@@ -736,7 +739,6 @@ class HsHubStack(cdk.Stack):
             memory=1024,
             env={
                 "SITE_URL": site_url,
-                "FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids),
                 "WS_ASSET_URL": f"{site_url}/assets",
                 "TSL_TOKEN_SECRET_ARN": tsl_token.secret_arn,
                 "OFFICER_ROLE_IDS": ",".join(cfg.officer_role_ids),

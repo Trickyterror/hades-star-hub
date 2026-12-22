@@ -11,7 +11,7 @@ import os
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from . import control, qs_alerts, quantum, rse_board, search, welcome, ws_activity, ws_match, ws_ops
+from . import control, qs_alerts, quantum, rse_board, search, settings, welcome, ws_activity, ws_match, ws_ops
 from .discord import esc
 from .store import name_key, rse_event_for_season
 
@@ -76,7 +76,7 @@ def n(v: Any) -> str:
 
 
 def featured() -> list[str]:
-    return [c for c in os.environ.get("FEATURED_CORP_IDS", "").split(",") if c]
+    return [c for c in settings.get("FEATURED_CORP_IDS", "").split(",") if c]
 
 
 def corp_label(store: Any, cid: str | None) -> str:
