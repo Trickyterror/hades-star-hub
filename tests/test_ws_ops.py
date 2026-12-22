@@ -96,7 +96,7 @@ def test_a_whole_kronos_match(store: Any, monkeypatch: pytest.MonkeyPatch) -> No
     assert send(store, rest, "2026-12-15T22:41:00+00:00")["done"] == 1
     method, path, body = rest.calls[0]
     assert (method, path) == ("POST", f"/channels/{CHANNEL}/threads")
-    assert body is not None and body["name"] == "WS#1 Kronos vs Italian Warrior Dec 15"
+    assert body is not None and body["name"] == "WS#1 Kronos vs Italian Warrior Dec 15, 2026"
     roles = [(m, p) for m, p, _ in rest.calls if "/roles/" in p]
     assert roles == [
         ("PUT", f"/guilds/{GUILD}/members/u1/roles/{ROLE}"),
@@ -240,7 +240,9 @@ def test_thread_name_and_number(store: Any) -> None:
         ws_ops.thread_name(253, state).startswith("WS#253 Kronos vs xxx")
         and len(ws_ops.thread_name(253, state)) == 100
     )
-    assert ws_ops.thread_name(1, {**state, "opponent": "A"}) == "WS#1 Kronos vs A Dec 15"  # Arizona date
+    assert (
+        ws_ops.thread_name(1, {**state, "opponent": "A"}) == "WS#1 Kronos vs A Dec 15, 2026"
+    )  # Arizona date
     assert datetime(2026, 12, 15, tzinfo=UTC)  # keep imports honest
 
 
@@ -515,3 +517,21 @@ def test_closing_post_record_and_runs() -> None:
     lost = ws_ops.result_lines({**state, "score": [9, 9]}, match, history[:-1])  # not recorded yet
     assert lost[0] == "🌟 **Nova!** **Kronos** drew with **Internationals** **9–9**."
     assert len(lost) == 2
+
+
+def test_thread_name_has_the_year_and_the_opening_has_the_opponents_record() -> None:
+    state = {"white_star_id": "w" * 8, "team": "Kronos", "opponent": "Sample Corp B", "opponent_id": "b" * 64,
+             "started_at": "2026-12-22T04:27:05+00:00"}  # fmt: skip
+    assert ws_ops.thread_name(242, state) == "WS#242 Kronos vs Sample Corp B Dec 21, 2026"
+    theirs = [{"match_id": "1", "result": "win"}, {"match_id": "2", "result": "loss"},
+              {"match_id": "3", "result": "win"}, {"match_id": "w" * 8, "result": None}]  # fmt: skip
+    ours = [
+        {"match_id": "9", "result": "win", "opponent_id": "b" * 64, "opponent_name": "Sample Corp B"},
+        {"match_id": "8", "result": "loss", "opponent_id": "c" * 64, "opponent_name": "Other"},
+    ]
+    lines = ws_ops.opponent_lines(state, theirs, ours)
+    assert lines == [
+        "📊 **Sample Corp B's White Star record:** **2** wins · **1** loss (last 3 we've seen)",
+        "⚔️ **Us vs Sample Corp B:** **1** win · **0** losses",
+    ]
+    assert ws_ops.opponent_lines(state, [], [])[1] == "⚔️ First time we meet **Sample Corp B**."

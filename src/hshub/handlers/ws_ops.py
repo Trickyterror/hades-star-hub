@@ -87,7 +87,11 @@ class Sender:
             self.save(state)
         if not state.get("welcomed"):
             thread = state["thread"]
-            if not self.post(thread, ws_ops.welcome(state), {"parse": [], "roles": [state["role"]]}):
+            ours = self.store.corp_white_stars(state["corporation_id"], 300)
+            oid = state.get("opponent_id") or ""
+            theirs = self.store.corp_white_stars(oid, 300) if oid else []
+            text = "\n".join([ws_ops.welcome(state), "", *ws_ops.opponent_lines(state, theirs, ours)])
+            if not self.post(thread, text, {"parse": [], "roles": [state["role"]]}):
                 return False
             transports = {
                 **ws_ops.transport_levels(self.store.white_star_activity(5000)),
