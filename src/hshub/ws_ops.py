@@ -174,6 +174,10 @@ def on_post(store: Any, raw: dict[str, Any]) -> int:
         }
         store.ws_save_boards(STATE_PREFIX + wid, state)
         store.ops_enqueue(when.isoformat(), "start", {"wid": wid})
+        begun = start + BATTLE_AFTER  # the prep is over: the battle is on
+        store.ops_enqueue(
+            begun.isoformat(), "say", {"wid": wid, "text": BEGUN, "ping": True, "only_running": True}
+        )
         return 1
     state = store.ws_boards(STATE_PREFIX + wid)
     if state is None or state["corporation_id"] != cid:  # not followed, or the enemy's copy
@@ -242,6 +246,10 @@ def on_post(store: Any, raw: dict[str, Any]) -> int:
 
 
 # ---- Message content (used by the sender) ---------------------------------------------------
+
+
+BATTLE_AFTER = timedelta(hours=12)  # a White Star's battle begins 12 hours after its start
+BEGUN = "⚔️ The White Star has officially begun! Good luck, Titans! 🌌"
 
 
 def thread_name(number: int, state: dict[str, Any]) -> str:
