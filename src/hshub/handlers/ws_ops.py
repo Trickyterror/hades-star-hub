@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.parse
 from datetime import UTC, datetime, timedelta
@@ -99,8 +100,9 @@ class Sender:
                 f"/channels/{thread}/messages",
                 {"embeds": [self.modules_embed(text)], "allowed_mentions": NO_MENTIONS},
             )
-            if status < 300 and "id" in body and "📦CB" in text:  # a transport level not seen yet
-                state["modules_msg"] = str(body["id"])
+            if status < 300 and "id" in body:
+                state["modules_msg"] = str(body["id"])  # kept, so the post can be updated
+            if status < 300 and "id" in body and re.search(r"📦(?!\d)", text):  # a transport not seen yet
                 start = datetime.now(UTC)
                 for minutes in (6, 15, 30):  # the live file shows each pilot's transport soon after
                     self.store.ops_enqueue((start + timedelta(minutes=minutes)).isoformat(), "modules",
@@ -151,9 +153,6 @@ class Sender:
         status, _body = self.rest.call(
             "PATCH", f"/channels/{state['thread']}/messages/{msg}", {"embeds": [self.modules_embed(text)]}
         )
-        if "📦CB" not in text:  # every transport known now: no more edits
-            state.pop("modules_msg", None)
-            self.save(state)
         return status < 300 or status == 404
 
     def run(self, op: dict[str, Any]) -> bool:

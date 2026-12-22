@@ -67,10 +67,11 @@ def emoji_icons(emojis: list[dict[str, Any]]) -> dict[str, str]:
     module's (case, spaces and underscores ignored), e.g. miner_05_Genesis for Genesis.
     Returns module key -> "<:name:id>"."""
     out: dict[str, str] = {}
-    for key in [k for k, _l in MODULES] + ["cargobay"]:
+    names = {k: (k,) for k, _l in MODULES} | {"cargobay": ("cargobay", "cargobayextension")}
+    for key, ends in names.items():
         for e in emojis:
             name, eid = str(e.get("name") or ""), str(e.get("id") or "")
-            if eid.isdigit() and re.sub(r"[^a-z0-9]", "", name.lower()).endswith(key):
+            if eid.isdigit() and re.sub(r"[^a-z0-9]", "", name.lower()).endswith(ends):
                 out[key] = f"<{'a' if e.get('animated') else ''}:{name}:{eid}>"
                 break
     return out
