@@ -162,11 +162,34 @@ def poll_live(
     for m in feed.matches:
         stats["changed"] += int(store.record_live_white_star(m, updated))
     stats["transports"] = save_transports(store, feed)
+    stats["ships"] = save_ships(store, feed)
     store.set_state(LIVE_STATE_KEY, updated)
     return stats
 
 
 TRANSPORTS_KEY = "transports"  # our members' transport levels, for the White Star threads' cargo
+
+
+SHIPS_PREFIX = "wsships:"  # + corp id: each running match's players and their ship types
+
+
+def save_ships(store: Any, feed: Any) -> int:
+    """For each of our corps, the ships each player has in its running White Stars (from the
+    live feed), by match start: {"matches": [{"start": iso, "players": {id: [types]}}]}.
+    Read when the prep ends, to say who's missing a battleship or support ship."""
+    ours = {x for x in settings.get("FEATURED_CORP_IDS", "").split(",") if x}
+    by_corp: dict[str, list[dict[str, Any]]] = {}
+    for m in feed.matches:
+        if m.ended:
+            continue
+        for side in (m.side1, m.side2):
+            cid = side.corporation.corporation_id
+            if cid in ours:
+                players = {p.player_id: sorted({kind for kind, _lvl in p.ships}) for p in side.players}
+                by_corp.setdefault(cid, []).append({"start": m.start_time.isoformat(), "players": players})
+    for cid, matches in by_corp.items():
+        store.ws_save_boards(SHIPS_PREFIX + cid, {"matches": matches})
+    return len(by_corp)
 
 
 def save_transports(store: Any, feed: Any) -> int:
