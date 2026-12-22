@@ -239,3 +239,29 @@ def test_start_posts_set_the_team_from_slot(store: Any) -> None:
     assert m["team"] == "B"  # Gaia, from the game's slot
     assert ws_teams.fill_teams([m])[0]["team"] == "B"
     assert row is not None
+
+
+def test_a_start_post_with_the_games_start_time_saves(store: Any) -> None:
+    """The game's start posts carry StartTime (Dec 2026): the save must still work."""
+    from datetime import UTC, datetime, timedelta
+
+    from hshub.models import parse_webhook_white_star
+
+    when = (datetime.now(UTC) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ev = parse_webhook_white_star(
+        {
+            "EventType": "WhiteStarStarted",
+            "WhiteStarID": "f" * 64,
+            "Corporation": {"CorporationID": TITANS, "CorporationName": "T"},
+            "Opponent": {"CorporationID": "e" * 64, "CorporationName": "O"},
+            "OurParticipants": [{"PlayerID": "1" * 64, "PlayerName": "A"}],
+            "OpponentParticipants": [],
+            "Slot": 0,
+            "IsUnderdog": False,
+            "StartTime": when,
+            "Timestamp": when,
+        }
+    )
+    assert ev.start_time is not None
+    assert store.record_webhook_white_star(ev)
+    assert [r for r in store.corp_channel_active_white_stars(TITANS) if r["white_star_id"] == "f" * 64]

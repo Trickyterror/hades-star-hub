@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -691,6 +692,9 @@ class DynamoStore:
         if ev.is_underdog is not None:
             expr += ", is_underdog = :und"
             vals.update(_vals(und=ev.is_underdog))
+        # DynamoDB rejects values the expression doesn't use (a start post with the game's
+        # StartTime doesn't use the post's own time, :ts)
+        vals = {k: v for k, v in vals.items() if re.search(re.escape(k) + r"\b", expr)}
         new = self._tx(
             [
                 {
