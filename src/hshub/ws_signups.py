@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from . import settings
 from .discord import ACTION_ROW, BUTTON, NO_MENTIONS, esc
 
 DURATION = timedelta(days=5)
@@ -67,7 +68,7 @@ def color_of(cfg: CorpCfg) -> int:
 
 def corps_config() -> list[CorpCfg]:
     """The corps with signups, in board order (WS_CORPS: JSON list)."""
-    raw = json.loads(os.environ.get("WS_CORPS", "[]"))
+    raw = json.loads(settings.get("WS_CORPS", "[]"))
     return [
         CorpCfg(
             str(c["id"]),

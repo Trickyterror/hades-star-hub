@@ -22,6 +22,8 @@ import os
 import re
 from typing import Any
 
+from . import settings
+
 BRAND = "Titans Star Hub · Ф Titans o Terror"
 RED, GOLD, GREEN, BLUE = 0xD62830, 0xF0B232, 0x3BA55D, 0x5B8DEF
 ACTION_ROW, BUTTON, STRING_SELECT, TEXT_INPUT = 1, 2, 3, 4
@@ -40,7 +42,7 @@ def config() -> dict[str, Any]:
     "id"}], "channels": {"rules", "history", "ws_signup", "drs_roles", "rs_search",
     "art_market", "chat"}}; {} when not configured."""
     try:
-        raw = json.loads(os.environ.get("WELCOME", "{}"))
+        raw = json.loads(settings.get("WELCOME", "{}"))
     except ValueError:
         return {}
     need = ("channel", "approval_channel", "guest_role", "member_role", "helper_role", "corps")

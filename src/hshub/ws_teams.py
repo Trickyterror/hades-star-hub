@@ -9,10 +9,10 @@ and two matches started together are always different teams.
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timedelta
 from typing import Any
 
+from . import settings
 from .store import name_key
 
 TEAMS = ("A", "B")
@@ -23,7 +23,7 @@ TOGETHER = timedelta(days=2)
 def team_names(corp_id: str) -> tuple[str, str]:
     """The corp's names for its teams, from the signup config (["Kronos", "Gaia"])."""
     try:
-        corps = json.loads(os.environ.get("WS_CORPS", "[]"))
+        corps = json.loads(settings.get("WS_CORPS", "[]"))
     except ValueError:
         corps = []
     for c in corps if isinstance(corps, list) else []:

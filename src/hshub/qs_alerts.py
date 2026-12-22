@@ -17,10 +17,10 @@ Config: QS_ALERTS=[{"corp": <corp id>, "channel": <channel id>, "role": <role id
 from __future__ import annotations
 
 import json
-import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from . import settings
 from .control import human
 
 BASE_DESTROYED = "QuantumStarBaseDestroyed"
@@ -39,7 +39,7 @@ STATE_PREFIX = "qsalert:"
 
 def configs() -> list[dict[str, str]]:
     try:
-        raw = json.loads(os.environ.get("QS_ALERTS", "[]"))
+        raw = json.loads(settings.get("QS_ALERTS", "[]"))
     except ValueError:
         return []
     return [

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator
@@ -19,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from . import settings
 from .models import UUID, PayloadError, iso, parse_live_feed, parse_white_star_match
 
 LIST_URL = "https://storage.googleapis.com/storage/v1/b/{bucket}/o"
@@ -172,7 +172,7 @@ TRANSPORTS_KEY = "transports"  # our members' transport levels, for the White St
 def save_transports(store: Any, feed: Any) -> int:
     """Remember the transport level of each player in our corps' running White Stars (the feed
     lists every player's ships). Returns how many levels changed."""
-    ours = {x for x in os.environ.get("FEATURED_CORP_IDS", "").split(",") if x}
+    ours = {x for x in settings.get("FEATURED_CORP_IDS", "").split(",") if x}
     seen = {
         p.player_id: level
         for m in feed.matches

@@ -8,9 +8,9 @@ so a corp is called the same everywhere: corp pages, White Star opponents, playe
 from __future__ import annotations
 
 import json
-import os
 from typing import Any
 
+from . import settings
 from .store import name_key
 
 _NAME_KEYS = ("name", "corporation_name", "opponent_name")
@@ -18,7 +18,7 @@ _NAME_KEYS = ("name", "corporation_name", "opponent_name")
 
 def display_names() -> dict[str, str]:
     try:
-        raw = json.loads(os.environ.get("CORP_DISPLAY_NAMES", "{}"))
+        raw = json.loads(settings.get("CORP_DISPLAY_NAMES", "{}"))
     except ValueError:
         return {}
     return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
