@@ -99,8 +99,14 @@ class Sender:
             }
             text, missing = ws_ops.tech_lines(state, links, self.tech(), transports)
             self.post(
-                thread, embeds=[{"title": "Key modules", "description": text[:4000], "color": 0xD62830}]
-            )
+                thread,
+                embeds=[{
+                    "title": "Key modules",
+                    "description": text[:4000],
+                    "footer": {"text": ws_ops.MODULE_KEY},
+                    "color": 0xD62830,
+                }],
+            )  # fmt: skip
             if missing:
                 self.post(
                     thread,

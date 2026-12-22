@@ -33,6 +33,17 @@ MODULES = [
     ("enrich", "Enrich"),
     ("vengeance", "Vengeance"),
 ]
+SHORT = {
+    "chainray": "CR",
+    "rocketlauncher": "RL",
+    "leap": "LP",
+    "genesis": "GN",
+    "enrich": "EN",
+    "vengeance": "VG",
+}
+MODULE_KEY = (
+    "CR Chain Ray · RL Rocket Launcher · LP Leap · GN Genesis · EN Enrich · VG Vengeance · 📦 cargo slots"
+)
 # Cargo slots (game data, as published by the HadesSpace compendium): a transport's own by
 # ship level 1-7, and the Cargo Bay module's extra slots by module level 1-15.
 TRANSPORT_SLOTS = [1, 2, 3, 4, 6, 18, 60]
@@ -48,6 +59,15 @@ def cargo_text(cargo_bay: int, transport_level: int | None) -> str:
     if cargo_bay:
         return f"Cargo Bay {cargo_bay} (+{extra} slots; transport level not seen yet)"
     return "no Cargo Bay"
+
+
+def cargo_short(cargo_bay: int, transport_level: int | None) -> str:
+    """The cargo, short: "📦31 (TS6+CB10)", "📦CB10" when the transport level isn't known yet."""
+    extra = CARGO_BAY_SLOTS[cargo_bay - 1] if 1 <= cargo_bay <= len(CARGO_BAY_SLOTS) else 0
+    if transport_level and 1 <= transport_level <= len(TRANSPORT_SLOTS):
+        own = TRANSPORT_SLOTS[transport_level - 1]
+        return f"📦{own + extra} (TS{transport_level}" + (f"+CB{cargo_bay})" if cargo_bay else ")")
+    return f"📦CB{cargo_bay}" if cargo_bay else ""
 
 
 def transport_levels(activity: list[dict[str, Any]]) -> dict[str, int]:
@@ -232,15 +252,14 @@ def tech_lines(
     for p in state["players"]:
         uid = links.get(p["player_id"])
         t = tech_for(p["name"], uid, tech)
-        if not has_tech(t):
-            lines.append(f"**{p['name']}**: no tech entered")
+        if not has_tech(t) or t is None:
+            lines.append(f"**{p['name']}** – no tech")
             if uid:
                 missing.append(uid)
             continue
-        mods = " · ".join(f"{label} {int(t.get(k) or 0)}" for k, label in MODULES)  # type: ignore[union-attr]
-        bay = int(t.get("cargobay") or 0)  # type: ignore[union-attr]
-        cargo = cargo_text(bay, (transports or {}).get(p["player_id"]))
-        lines.append(f"**{p['name']}**: {mods}\n  ↳ {cargo}")
+        mods = " ".join(f"{SHORT[k]}{int(t.get(k) or 0)}" for k, _l in MODULES if int(t.get(k) or 0) > 0)
+        cargo = cargo_short(int(t.get("cargobay") or 0), (transports or {}).get(p["player_id"]))
+        lines.append(" · ".join(x for x in (f"**{p['name']}** {mods}".rstrip(), cargo) if x))
     return "\n".join(lines), missing
 
 

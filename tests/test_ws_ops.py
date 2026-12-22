@@ -106,11 +106,9 @@ def test_a_whole_kronos_match(store: Any, monkeypatch: pytest.MonkeyPatch) -> No
     assert welcome["content"].startswith(f"<@&{ROLE}> Welcome team!")
     assert welcome["allowed_mentions"] == {"parse": [], "roles": [ROLE]}
     lines = tech["embeds"][0]["description"].split("\n")
-    assert lines[0] == (
-        "**Pilot 1**: Chain Ray 12 · Rocket Launcher 11 · Leap 12 · Genesis 15 · Enrich 15 · Vengeance 13"
-    )
-    assert lines[1] == "  ↳ Cargo Bay 14 (+26 slots; transport level not seen yet)"
-    assert lines[2] == "**Pilot 2**: no tech entered"
+    assert lines[0] == "**Pilot 1** CR12 RL11 LP12 GN15 EN15 VG13 · 📦CB14"  # one short line each
+    assert lines[1] == "**Pilot 2** – no tech"
+    assert tech["embeds"][0]["footer"]["text"].startswith("CR Chain Ray · RL Rocket Launcher")
     assert missing["content"].startswith("<@u2> please enter your tech") and missing["allowed_mentions"][
         "users"
     ] == ["u2"]
@@ -266,7 +264,8 @@ def test_transport_level_comes_from_live_posts(store: Any) -> None:
     text, _ = ws_ops.tech_lines(
         {"players": [{"player_id": P[0][0], "name": "Pilot 1"}]}, {P[0][0]: "u1"}, TECH, levels
     )
-    assert text.endswith("Cargo **44** slots (TS6 18 + Cargo Bay 14 26)")
+    assert text.endswith("📦44 (TS6+CB14)")
+    assert ws_ops.cargo_short(0, 5) == "📦6 (TS5)" and ws_ops.cargo_short(0, None) == ""
 
 
 def test_game_return_time_and_who_got_the_kill(store: Any) -> None:
