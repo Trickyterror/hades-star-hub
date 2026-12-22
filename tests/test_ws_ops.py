@@ -85,8 +85,8 @@ def test_only_our_kronos_starts_are_followed(store: Any) -> None:
     process(store, started(corp={"CorporationID": "b" * 64, "CorporationName": "Other"}, wid="2" * 64))
     assert store.ops_due("2030-01-01", 10) == []
     process(store, started())
-    (op,) = store.ops_due("2030-01-01", 10)
-    assert op["kind"] == "start"
+    ops = store.ops_due("2030-01-01", 10)
+    assert [o["kind"] for o in ops] == ["start", "say"]  # the thread, and "the battle has begun"
 
 
 def test_a_whole_kronos_match(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -151,14 +151,18 @@ def test_a_whole_kronos_match(store: Any, monkeypatch: pytest.MonkeyPatch) -> No
                         OurRelicsDelivered=1, OpponentRelicsDelivered=1))  # fmt: skip
     rest = FakeRest()
     send(store, rest, "2026-12-16T13:01:00+00:00")
-    said = [p["content"] for p in rest.posts()]
+    said = [
+        p["content"] for p in rest.posts() if ws_ops.BEGUN not in p["content"]
+    ]  # the battle began at 10:40
     assert (
         said[0].startswith("🎯 Enemy **Foe**'s battleship (L6) destroyed!") and "<t:1797480000:R>" in said[0]
     )
     assert said[1].startswith("💥 **Pilot 1**'s transport (L5) was destroyed.")
     assert said[2] == "🎉 We scored! Great work, team: **6–0**."
     assert said[3] == "🚨 Italian Warrior put points on the board: **6–4**. Stay sharp!"
-    assert all(p["allowed_mentions"] == {"parse": []} for p in rest.posts())
+    assert all(
+        p["allowed_mentions"] == {"parse": []} for p in rest.posts() if ws_ops.BEGUN not in p["content"]
+    )
 
     # 18 hours later: ready to come back.
     rest = FakeRest()
@@ -197,7 +201,7 @@ def test_enemy_copies_and_unfollowed_stars_are_ignored(store: Any) -> None:
     enemy_copy = live("WhiteStarRelicDelivered", "2026-12-16T12:00:00Z", OurScore=1, OpponentScore=0)
     enemy_copy["Corporation"] = {"CorporationID": ENEMY, "CorporationName": "Italian Warrior"}
     process(store, enemy_copy)
-    assert [o["kind"] for o in store.ops_due("2030-01-01", 10)] == ["start"]
+    assert [o["kind"] for o in store.ops_due("2030-01-01", 10)] == ["start", "say"]
 
 
 def test_messages_wait_for_the_thread_and_failures_retry(store: Any) -> None:
@@ -581,3 +585,17 @@ def test_server_emoji_stand_in_for_module_names() -> None:
     assert ws_ops.module_key(icons) == (
         "RL Rocket Launcher · LP Leap · EN Enrich · VG Vengeance · 📦 cargo slots · TS transport level"
     )
+
+
+def test_twelve_hours_in_the_team_hears_the_battle_has_begun(store: Any) -> None:
+    linked(store)
+    process(store, started())
+    rest = FakeRest()
+    send(store, rest, "2026-12-15T22:41:00+00:00")  # the thread opens
+    begun = [o for o in store.ops_due("2030-01-01", 50) if o["data"].get("text") == ws_ops.BEGUN]
+    assert len(begun) == 1  # 12 hours after the start
+    assert send(store, rest, "2026-12-16T10:30:00+00:00")["done"] == 0  # not yet
+    send(store, rest, "2026-12-16T10:45:00+00:00")
+    post = rest.posts()[-1]
+    assert post["content"] == f"<@&{ROLE}> {ws_ops.BEGUN}"
+    assert post["allowed_mentions"] == {"parse": [], "roles": [ROLE]}

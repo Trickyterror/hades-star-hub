@@ -174,6 +174,9 @@ class Sender:
         if kind == "say":
             if op["data"].get("only_running") and state["status"] != "running":
                 return True
+            if op["data"].get("ping"):  # the team's role
+                text = f"<@&{state['role']}> {op['data']['text']}"
+                return self.post(state["thread"], text, {"parse": [], "roles": [state["role"]]})
             return self.post(state["thread"], op["data"]["text"])
         if kind == "nova":
             return self.nova(state)
