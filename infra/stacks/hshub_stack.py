@@ -126,6 +126,7 @@ class Config:
     welcome_json: str = "{}"  # new-member welcome: channels, roles, corps (hshub/welcome.py)
     qs_alerts_json: str = "[]"  # Quantum Star flare-up alerts: corp, channel, optional role
     digest_json: str = "{}"  # the weekly digest: channel, weekday (0 = Monday), UTC hour
+    monthly_digest_json: str = "{}"  # the monthly digest: channel, day of the month, UTC hour
     alert_channel_id: str = ""  # Discord channel for alarm alerts
     control_role_ids: tuple[str, ...] = ()  # roles allowed on the /control panel (4H)
 
@@ -167,6 +168,7 @@ def load_config(scope: Construct) -> Config:
         welcome_json=json.dumps(c.get("welcome", {}), separators=(",", ":"), ensure_ascii=False),
         qs_alerts_json=json.dumps(c.get("qsAlerts", []), separators=(",", ":")),
         digest_json=json.dumps(c.get("digest", {}), separators=(",", ":")),
+        monthly_digest_json=json.dumps(c.get("monthlyDigest", {}), separators=(",", ":")),
     )
     for a in json.loads(cfg.qs_alerts_json):
         if not (
@@ -687,6 +689,7 @@ class HsHubStack(cdk.Stack):
                 "SITE_URL": site_url,  # the closing post links the match page
                 "QS_ALERTS": cfg.qs_alerts_json,
                 "DIGEST": cfg.digest_json,  # the weekly digest: channel, weekday, UTC hour
+                "MONTHLY_DIGEST": cfg.monthly_digest_json,  # the monthly digest: channel, day, UTC hour
                 "FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids),  # the digest's corps, in order
             },
         )
@@ -698,6 +701,7 @@ class HsHubStack(cdk.Stack):
             or json.loads(cfg.welcome_json)
             or json.loads(cfg.qs_alerts_json)
             or json.loads(cfg.digest_json)
+            or json.loads(cfg.monthly_digest_json)
         ):
             events.Rule(
                 self,
