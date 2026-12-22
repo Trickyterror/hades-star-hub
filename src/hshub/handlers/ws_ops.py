@@ -93,20 +93,18 @@ class Sender:
             text = "\n".join([ws_ops.welcome(state), "", *ws_ops.opponent_lines(state, theirs, ours)])
             if not self.post(thread, text, {"parse": [], "roles": [state["role"]]}):
                 return False
-            transports = {
-                **ws_ops.transport_levels(self.store.white_star_activity(5000)),
-                **(self.store.ws_boards(TRANSPORTS_KEY) or {}),  # from the live file: fullest
-            }
-            text, missing = ws_ops.tech_lines(state, links, self.tech(), transports)
-            self.post(
-                thread,
-                embeds=[{
-                    "title": "Key modules",
-                    "description": text[:4000],
-                    "footer": {"text": ws_ops.MODULE_KEY},
-                    "color": 0xD62830,
-                }],
-            )  # fmt: skip
+            text, missing = self.modules_text(state, links)
+            status, body = self.rest.call(
+                "POST",
+                f"/channels/{thread}/messages",
+                {"embeds": [self.modules_embed(text)], "allowed_mentions": NO_MENTIONS},
+            )
+            if status < 300 and "id" in body and "📦CB" in text:  # a transport level not seen yet
+                state["modules_msg"] = str(body["id"])
+                start = datetime.now(UTC)
+                for minutes in (6, 15, 30):  # the live file shows each pilot's transport soon after
+                    self.store.ops_enqueue((start + timedelta(minutes=minutes)).isoformat(), "modules",
+                                           {"wid": state["white_star_id"]})  # fmt: skip
             if missing:
                 self.post(
                     thread,
@@ -125,6 +123,33 @@ class Sender:
             self.save(state)
         return True
 
+    def modules_text(self, state: dict[str, Any], links: dict[str, str | None]) -> tuple[str, list[str]]:
+        transports = {
+            **ws_ops.transport_levels(self.store.white_star_activity(5000)),
+            **(self.store.ws_boards(TRANSPORTS_KEY) or {}),  # from the live file: fullest
+        }
+        return ws_ops.tech_lines(state, links, self.tech(), transports)
+
+    @staticmethod
+    def modules_embed(text: str) -> dict[str, Any]:
+        return {"title": "Key modules", "description": text[:4000], "footer": {"text": ws_ops.MODULE_KEY},
+                "color": 0xD62830}  # fmt: skip
+
+    def refresh_modules(self, state: dict[str, Any]) -> bool:
+        """Edit the key modules post once the live file has shown transport levels it lacked."""
+        msg = state.get("modules_msg")
+        if not msg or not state.get("thread"):
+            return True
+        links = {p["player_id"]: self.store.player_link_holder(p["player_id"]) for p in state["players"]}
+        text, _missing = self.modules_text(state, links)
+        status, _body = self.rest.call(
+            "PATCH", f"/channels/{state['thread']}/messages/{msg}", {"embeds": [self.modules_embed(text)]}
+        )
+        if "📦CB" not in text:  # every transport known now: no more edits
+            state.pop("modules_msg", None)
+            self.save(state)
+        return status < 300 or status == 404
+
     def run(self, op: dict[str, Any]) -> bool:
         """Do one op. True when done (or nothing to do); False to try again later."""
         state = self.state(op["data"]["wid"])
@@ -133,6 +158,8 @@ class Sender:
         kind = op["kind"]
         if kind == "start":
             return self.start(state)
+        if kind == "modules":
+            return self.refresh_modules(state)
         if kind == "unrole":
             for uid in state.get("role_members", []):
                 self.rest.call("DELETE", f"/guilds/{self.guild}/members/{uid}/roles/{state['role']}")

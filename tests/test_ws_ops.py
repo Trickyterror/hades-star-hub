@@ -534,3 +534,31 @@ def test_thread_name_has_the_year_and_the_opening_has_the_opponents_record() -> 
         "⚔️ **Us vs Sample Corp B:** **1** win · **0** losses",
     ]
     assert ws_ops.opponent_lines(state, [], [])[1] == "⚔️ First time we meet **Sample Corp B**."
+
+
+def test_modules_post_updates_once_the_live_file_shows_transports(store: Any) -> None:
+    from hshub.whitestar import TRANSPORTS_KEY
+
+    class IdRest(FakeRest):
+        def call(
+            self, method: str, path: str, payload: dict[str, Any] | None = None
+        ) -> tuple[int, dict[str, Any]]:
+            super().call(method, path, payload)
+            return 200, {"id": "555" if path.endswith("/threads") else "777"}
+
+    linked(store)
+    process(store, started())
+    rest = IdRest()
+    sender = Sender(store, rest, GUILD, tech=lambda: TECH)
+    run_due(store, sender, datetime.fromisoformat("2026-12-15T22:41:00+00:00"))
+    first = next(p for p in rest.posts() if p.get("embeds"))["embeds"][0]["description"]
+    assert "📦CB14" in first  # transport level not seen yet
+    later = [o for o in store.ops_due("2030-01-01", 50) if o["kind"] == "modules"]
+    assert len(later) == 3
+    store.ws_save_boards(TRANSPORTS_KEY, {P[0][0]: 6})  # the live file shows Pilot 1's TS6
+    sender.run(later[0])
+    method, path, body = rest.calls[-1]
+    assert (method, path) == ("PATCH", "/channels/555/messages/777")
+    assert body is not None and "📦44 (TS6+CB14)" in body["embeds"][0]["description"]
+    assert sender.run(later[1])  # nothing left to update
+    assert rest.calls[-1][0] == "PATCH"  # (the last edit was the one above)
