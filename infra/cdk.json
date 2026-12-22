@@ -96,8 +96,29 @@
           "corp": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
           "slot": 0,
           "name": "Kronos",
-          "role": "1582543327549591693",
-          "channel": "1582543018752479354"
+          "role": "1288346101635616779",
+          "channel": "1215973397767389305"
+        },
+        {
+          "corp": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+          "slot": 1,
+          "name": "Gaia",
+          "role": "1288346743481831516",
+          "channel": "1215973944926933004"
+        },
+        {
+          "corp": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+          "slot": 0,
+          "name": "Team A",
+          "role": "1308407791081361418",
+          "channel": "1298455875425665085"
+        },
+        {
+          "corp": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+          "slot": 1,
+          "name": "Team B",
+          "role": "1308407828590891039",
+          "channel": "1298455991334993962"
         }
       ],
       "welcome": {
