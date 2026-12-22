@@ -128,12 +128,18 @@ class Sender:
             **ws_ops.transport_levels(self.store.white_star_activity(5000)),
             **(self.store.ws_boards(TRANSPORTS_KEY) or {}),  # from the live file: fullest
         }
-        return ws_ops.tech_lines(state, links, self.tech(), transports)
+        return ws_ops.tech_lines(state, links, self.tech(), transports, self.icons())
 
-    @staticmethod
-    def modules_embed(text: str) -> dict[str, Any]:
-        return {"title": "Key modules", "description": text[:4000], "footer": {"text": ws_ops.MODULE_KEY},
-                "color": 0xD62830}  # fmt: skip
+    def icons(self) -> dict[str, str]:
+        """The server's module emoji (fetched once per run)."""
+        if not hasattr(self, "_icons"):
+            status, body = self.rest.call("GET", f"/guilds/{self.guild}/emojis")
+            self._icons = ws_ops.emoji_icons(body if status < 300 and isinstance(body, list) else [])
+        return self._icons
+
+    def modules_embed(self, text: str) -> dict[str, Any]:
+        return {"title": "Key modules", "description": text[:4000],
+                "footer": {"text": ws_ops.module_key(self.icons())}, "color": 0xD62830}  # fmt: skip
 
     def refresh_modules(self, state: dict[str, Any]) -> bool:
         """Edit the key modules post once the live file has shown transport levels it lacked."""
