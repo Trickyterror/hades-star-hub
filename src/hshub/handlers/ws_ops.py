@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import time
 import urllib.parse
 from datetime import UTC, datetime, timedelta
@@ -94,19 +93,14 @@ class Sender:
             text = "\n".join([ws_ops.welcome(state), "", *ws_ops.opponent_lines(state, theirs, ours)])
             if not self.post(thread, text, {"parse": [], "roles": [state["role"]]}):
                 return False
-            text, missing = self.modules_text(state, links)
+            _text, missing = self.modules_text(state, links)  # who hasn't entered their tech
             status, body = self.rest.call(
                 "POST",
                 f"/channels/{thread}/messages",
-                {"embeds": [self.modules_embed(text)], "allowed_mentions": NO_MENTIONS},
+                {"embeds": [self.roster_embed(state)], "allowed_mentions": NO_MENTIONS},
             )
             if status < 300 and "id" in body:
                 state["modules_msg"] = str(body["id"])  # kept, so the post can be updated
-            if status < 300 and "id" in body and re.search(r"📦(?!\d)", text):  # a transport not seen yet
-                start = datetime.now(UTC)
-                for minutes in (6, 15, 30):  # the live file shows each pilot's transport soon after
-                    self.store.ops_enqueue((start + timedelta(minutes=minutes)).isoformat(), "modules",
-                                           {"wid": state["white_star_id"]})  # fmt: skip
             if missing:
                 self.post(
                     thread,
@@ -139,19 +133,23 @@ class Sender:
             self._icons = ws_ops.emoji_icons(body if status < 300 and isinstance(body, list) else [])
         return self._icons
 
+    @staticmethod
+    def roster_embed(state: dict[str, Any]) -> dict[str, Any]:
+        """The team's roster: names only."""
+        names = "\n".join(f"• **{p['name']}**" for p in state["players"])
+        return {"title": f"Roster ({len(state['players'])})", "description": names[:4000], "color": 0xD62830}
+
     def modules_embed(self, text: str) -> dict[str, Any]:
         return {"title": "Key modules", "description": text[:4000],
                 "footer": {"text": ws_ops.module_key(self.icons())}, "color": 0xD62830}  # fmt: skip
 
     def refresh_modules(self, state: dict[str, Any]) -> bool:
-        """Edit the key modules post once the live file has shown transport levels it lacked."""
+        """Turn the thread's old key modules post into the roster."""
         msg = state.get("modules_msg")
         if not msg or not state.get("thread"):
             return True
-        links = {p["player_id"]: self.store.player_link_holder(p["player_id"]) for p in state["players"]}
-        text, _missing = self.modules_text(state, links)
         status, _body = self.rest.call(
-            "PATCH", f"/channels/{state['thread']}/messages/{msg}", {"embeds": [self.modules_embed(text)]}
+            "PATCH", f"/channels/{state['thread']}/messages/{msg}", {"embeds": [self.roster_embed(state)]}
         )
         return status < 300 or status == 404
 
