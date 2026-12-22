@@ -178,6 +178,7 @@ def on_post(store: Any, raw: dict[str, Any]) -> int:
         store.ops_enqueue(
             begun.isoformat(), "say", {"wid": wid, "text": BEGUN, "ping": True, "only_running": True}
         )
+        store.ops_enqueue(begun.isoformat(), "ships", {"wid": wid})  # anyone short a ship?
         return 1
     state = store.ws_boards(STATE_PREFIX + wid)
     if state is None or state["corporation_id"] != cid:  # not followed, or the enemy's copy
@@ -250,6 +251,50 @@ def on_post(store: Any, raw: dict[str, Any]) -> int:
 
 BATTLE_AFTER = timedelta(hours=12)  # a White Star's battle begins 12 hours after its start
 BEGUN = "⚔️ The White Star has officially begun! Good luck, Titans! 🌌"
+
+
+SUPPORT = {"Transport", "Miner"}
+
+
+def missing_ships(
+    state: dict[str, Any], matches: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], int, int] | None:
+    """Who's short when the prep ends: each roster member without a battleship or without a
+    support ship (transport or miner), from the live feed's copy of this match (found by its
+    start). Returns (rows: player, no_battleship, no_support), battleships in, support ships in;
+    None when the feed hasn't shown the match."""
+    start = datetime.fromisoformat(state["started_at"])
+    match = next(
+        (m for m in matches if abs((datetime.fromisoformat(m["start"]) - start).total_seconds()) <= 600), None
+    )
+    if match is None:
+        return None
+    ships = match["players"]
+    rows, bs, sup = [], 0, 0
+    for p in state["players"]:
+        kinds = set(ships.get(p["player_id"], []))
+        has_bs, has_sup = "Battleship" in kinds, bool(kinds & SUPPORT)
+        bs, sup = bs + has_bs, sup + has_sup
+        if not (has_bs and has_sup):
+            rows.append({"player": p, "no_battleship": not has_bs, "no_support": not has_sup})
+    return rows, bs, sup
+
+
+def ships_text(
+    rows: list[dict[str, Any]], bs: int, sup: int, total: int, links: dict[str, str | None]
+) -> str:
+    """The prep-is-over warning: the counts, then each member and what they're missing."""
+    lines = [
+        f"⚠️ Prep is over and we're short: **{bs}/{total}** battleships · **{sup}/{total}** support ships."
+    ]
+    for r in rows:
+        p = r["player"]
+        who = f"<@{links[p['player_id']]}>" if links.get(p["player_id"]) else f"**{p['name']}**"
+        gaps = [
+            x for x, gone in (("battleship", r["no_battleship"]), ("support ship", r["no_support"])) if gone
+        ]
+        lines.append(f"• {who} – no {' or '.join(gaps)}")
+    return "\n".join(lines)
 
 
 def thread_name(number: int, state: dict[str, Any]) -> str:

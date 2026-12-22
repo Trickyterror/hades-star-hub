@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .. import control, corp_names, digest, qs_alerts, quantum, runtime, welcome, ws_match, ws_ops
-from ..whitestar import TRANSPORTS_KEY
+from ..whitestar import SHIPS_PREFIX, TRANSPORTS_KEY
 from . import welcome as welcome_handler
 from .api import featured_ids
 from .ws_signups import Rest
@@ -143,6 +143,26 @@ class Sender:
         return {"title": "Key modules", "description": text[:4000],
                 "footer": {"text": ws_ops.module_key(self.icons())}, "color": 0xD62830}  # fmt: skip
 
+    def check_ships(self, state: dict[str, Any]) -> bool:
+        """When the prep ends: if anyone is missing a battleship or support ship, say so and
+        ping them. Silent when everyone has both, or the live feed hasn't shown the match."""
+        if state["status"] != "running":
+            return True
+        if not state.get("thread"):
+            return False  # the thread isn't open yet
+        board = self.store.ws_boards(SHIPS_PREFIX + state["corporation_id"]) or {}
+        found = ws_ops.missing_ships(state, board.get("matches") or [])
+        if found is None:
+            runtime.log_event("ws_ships_unknown", wid=state["white_star_id"][:8])
+            return True
+        rows, bs, sup = found
+        if not rows:
+            return True
+        links = {p["player_id"]: self.store.player_link_holder(p["player_id"]) for p in state["players"]}
+        users = [u for r in rows if (u := links.get(r["player"]["player_id"]))]
+        text = ws_ops.ships_text(rows, bs, sup, len(state["players"]), links)
+        return self.post(state["thread"], text, {"parse": [], "users": users[:100]})
+
     def refresh_modules(self, state: dict[str, Any]) -> bool:
         """Turn the thread's old key modules post into the roster."""
         msg = state.get("modules_msg")
@@ -171,6 +191,8 @@ class Sender:
             return True
         if not state.get("thread"):
             return False  # the thread isn't open yet
+        if kind == "ships":
+            return self.check_ships(state)
         if kind == "say":
             if op["data"].get("only_running") and state["status"] != "running":
                 return True

@@ -86,7 +86,11 @@ def test_only_our_kronos_starts_are_followed(store: Any) -> None:
     assert store.ops_due("2030-01-01", 10) == []
     process(store, started())
     ops = store.ops_due("2030-01-01", 10)
-    assert [o["kind"] for o in ops] == ["start", "say"]  # the thread, and "the battle has begun"
+    assert sorted(o["kind"] for o in ops) == [
+        "say",
+        "ships",
+        "start",
+    ]  # the thread, and "the battle has begun"
 
 
 def test_a_whole_kronos_match(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,7 +205,7 @@ def test_enemy_copies_and_unfollowed_stars_are_ignored(store: Any) -> None:
     enemy_copy = live("WhiteStarRelicDelivered", "2026-12-16T12:00:00Z", OurScore=1, OpponentScore=0)
     enemy_copy["Corporation"] = {"CorporationID": ENEMY, "CorporationName": "Italian Warrior"}
     process(store, enemy_copy)
-    assert [o["kind"] for o in store.ops_due("2030-01-01", 10)] == ["start", "say"]
+    assert sorted(o["kind"] for o in store.ops_due("2030-01-01", 10)) == ["say", "ships", "start"]
 
 
 def test_messages_wait_for_the_thread_and_failures_retry(store: Any) -> None:
@@ -599,3 +603,34 @@ def test_twelve_hours_in_the_team_hears_the_battle_has_begun(store: Any) -> None
     post = rest.posts()[-1]
     assert post["content"] == f"<@&{ROLE}> {ws_ops.BEGUN}"
     assert post["allowed_mentions"] == {"parse": [], "roles": [ROLE]}
+
+
+def test_prep_over_names_who_is_short_a_ship(store: Any) -> None:
+    from hshub.whitestar import SHIPS_PREFIX
+
+    linked(store)
+    process(store, started())
+    rest = FakeRest()
+    send(store, rest, "2026-12-15T22:41:00+00:00")  # the thread opens
+    state = Sender(store, rest, GUILD).state(started()["WhiteStarID"])
+    assert state is not None
+    ids = [p["player_id"] for p in state["players"]]
+    ships = {ids[0]: ["Battleship", "Transport"], ids[1]: ["Miner"]}  # Pilot 2 has no battleship
+    store.ws_save_boards(SHIPS_PREFIX + state["corporation_id"],
+                         {"matches": [{"start": state["started_at"], "players": ships}]})  # fmt: skip
+    send(store, rest, "2026-12-16T10:45:00+00:00")
+    warn = next(p for p in rest.posts() if p.get("content", "").startswith("⚠️ Prep is over"))
+    total = len(ids)
+    assert warn["content"].splitlines()[0] == (
+        f"⚠️ Prep is over and we're short: **1/{total}** battleships · **2/{total}** support ships."
+    )
+    assert "• <@u2> – no battleship" in warn["content"]
+    assert "• **Pilot 3** – no battleship or support ship" in warn["content"]
+    assert warn["allowed_mentions"] == {"parse": [], "users": ["u2"]}
+
+
+def test_no_warning_when_everyone_has_both_ships() -> None:
+    state = {"started_at": "2026-12-15T22:40:04+00:00", "players": [{"player_id": "a", "name": "A"}]}
+    full = [{"start": "2026-12-15T22:40:04+00:00", "players": {"a": ["Battleship", "Miner"]}}]
+    assert ws_ops.missing_ships(state, full) == ([], 1, 1)
+    assert ws_ops.missing_ships(state, []) is None  # the feed hasn't shown the match
