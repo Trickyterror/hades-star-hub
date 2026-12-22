@@ -110,6 +110,7 @@ def on_post(store: Any, raw: dict[str, Any]) -> int:
             "role": cfg["role"],
             "channel": cfg["channel"],
             "opponent": str(opp.get("CorporationName") or "the enemy")[:60],
+            "opponent_id": str(opp.get("CorporationID") or ""),
             "started_at": start.isoformat(),
             "ends_at": end.isoformat(),
             "players": [
@@ -200,7 +201,7 @@ def on_post(store: Any, raw: dict[str, Any]) -> int:
 
 def thread_name(number: int, state: dict[str, Any]) -> str:
     day = datetime.fromisoformat(state["started_at"]) + timedelta(hours=-7)  # Arizona
-    return f"WS#{number} {state['team']} vs {state['opponent']} {day:%b} {day.day}"[:100]
+    return f"WS#{number} {state['team']} vs {state['opponent']} {day:%b} {day.day}, {day.year}"[:100]
 
 
 def tech_for(player_name: str, discord_id: str | None, tech: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -241,6 +242,39 @@ def tech_lines(
         cargo = cargo_text(bay, (transports or {}).get(p["player_id"]))
         lines.append(f"**{p['name']}**: {mods}\n  ↳ {cargo}")
     return "\n".join(lines), missing
+
+
+def _tally(rows: list[dict[str, Any]]) -> str:
+    n = {k: sum(1 for r in rows if r.get("result") == k) for k in ("win", "loss", "draw")}
+    words = [f"**{n['win']}** {'win' if n['win'] == 1 else 'wins'}",
+             f"**{n['loss']}** {'loss' if n['loss'] == 1 else 'losses'}"]  # fmt: skip
+    if n["draw"]:
+        words.append(f"**{n['draw']}** {'draw' if n['draw'] == 1 else 'draws'}")
+    return " · ".join(words)
+
+
+def opponent_lines(
+    state: dict[str, Any], theirs: list[dict[str, Any]], ours: list[dict[str, Any]]
+) -> list[str]:
+    """The opponent's White Star record (their finished matches the game has published) and
+    their record against us. theirs: the opponent's matches; ours: our corp's."""
+    opp, oid, key = state["opponent"], state.get("opponent_id") or "", name_key(state["opponent"])
+    done = [r for r in theirs if r.get("result") and r.get("match_id") != state["white_star_id"]]
+    lines = []
+    if done:
+        lines.append(f"📊 **{opp}'s White Star record:** {_tally(done)} (last {len(done)} we've seen)")
+    else:
+        lines.append(f"📊 No White Star record for **{opp}** yet.")
+    met = [
+        r
+        for r in ours
+        if r.get("result")
+        and r.get("match_id") != state["white_star_id"]
+        and ((oid and r.get("opponent_id") == oid) or name_key(r.get("opponent_name") or "") == key)
+    ]
+    # our wins are their losses: say it from our side
+    lines.append(f"⚔️ **Us vs {opp}:** {_tally(met)}" if met else f"⚔️ First time we meet **{opp}**.")
+    return lines
 
 
 def welcome(state: dict[str, Any]) -> str:
