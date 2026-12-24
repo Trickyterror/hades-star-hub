@@ -1,9 +1,9 @@
 """The ice planet boost monitor: one post that stays up and keeps itself current.
 
-Every 65 planets (bases) destroyed, the next flare-up has an ice planet with 80 boosts. Each gate
+Every 65 bases destroyed, the next flare-up has an ice planet with 80 boosts. Each gate
 member may take 2 (the gate count is locked when that flare-up starts); 4H can give a member
 extra boosts, with a note saying why. In the flare-up's last hour anyone may take any. The post
-shows the planet count, boosts used and left, allowances assigned, who's over their allowance
+shows the base count, boosts used and left, allowances assigned, who's over their allowance
 and the countdown to the free-for-all.
 
 Kept in store.ws_boards(KEY + corp): {"planets": count at "since", "since": iso, "extras":
@@ -180,10 +180,10 @@ def render(v: dict[str, Any]) -> dict[str, Any]:
             )
         elif v["phase"] == "free":
             lines.append("🎉 **Free-for-all!** It's the last hour: anyone may take any boost left.")
-        lines.append(f"🪐 Planets toward the following ice planet: **{v['planets']}/{v['per_ice']}**")
+        lines.append(f"💥 Bases toward the following ice planet: **{v['planets']}/{v['per_ice']}**")
     else:
         to_go = max(0, v["per_ice"] - v["planets"])
-        lines.append(f"🪐 Planets destroyed: **{v['planets']}/{v['per_ice']}** · "
+        lines.append(f"💥 Bases destroyed: **{v['planets']}/{v['per_ice']}** · "
                      "the ice planet appears on the next"
                      f" flare-up after **{to_go}** more")  # fmt: skip
     lock = "locked in" if v["locked"] else "locks in when the flare-up starts"
@@ -226,12 +226,12 @@ def render(v: dict[str, Any]) -> dict[str, Any]:
         "color": BLUE,
         "fields": fields[:25],
         "footer": {
-            "text": "Testing · 4H: use the buttons to give extra boosts (with a note) or set the planet count"
+            "text": "Testing · 4H: use the buttons to give extra boosts (with a note) or set the base count"
         },
     }
     buttons = [
         {"type": 2, "style": 1, "label": "Give extra boosts", "emoji": {"name": "➕"}, "custom_id": "ice:a"},
-        {"type": 2, "style": 2, "label": "Set planet count", "emoji": {"name": "🪐"}, "custom_id": "ice:p"},
+        {"type": 2, "style": 2, "label": "Set base count", "emoji": {"name": "💥"}, "custom_id": "ice:p"},
     ]
     return {"embeds": [embed], "components": [{"type": 1, "components": buttons}]}
 
@@ -240,10 +240,13 @@ def shown_hash(body: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
-def find_member(state: dict[str, Any] | None, typed: str) -> list[dict[str, Any]]:
-    """Gate members whose name is what 4H typed (any case)."""
-    want = typed.strip().casefold()
-    return [m for m in (state or {}).get("gate_members") or [] if m["name"].casefold() == want]
+def gate_halves(state: dict[str, Any] | None) -> list[list[dict[str, Any]]]:
+    """The gate members by name, in up to two lists of at most 25 (Discord's menu limit)."""
+    names = sorted((state or {}).get("gate_members") or [], key=lambda m: m["name"].casefold())[:50]
+    if len(names) <= 25:
+        return [names] if names else []
+    half = (len(names) + 1) // 2
+    return [names[:half], names[half:]]
 
 
 def assign(data: dict[str, Any], v: dict[str, Any], member: dict[str, Any], n: int, note: str,
