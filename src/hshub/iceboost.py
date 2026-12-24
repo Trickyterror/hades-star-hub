@@ -225,9 +225,12 @@ def render(v: dict[str, Any]) -> dict[str, Any]:
         "description": "\n".join(lines),
         "color": BLUE,
         "fields": fields[:25],
-        "footer": {"text": "Testing · 4H: /iceboost gives a member extra boosts (with a note)"},
+        "footer": {
+            "text": "Testing · 4H: ➕ gives a member extra boosts (with a note), 💥 sets the base count"
+        },
     }
     buttons = [
+        {"type": 2, "style": 1, "label": "Give extra boosts", "emoji": {"name": "➕"}, "custom_id": "ice:a"},
         {"type": 2, "style": 2, "label": "Set base count", "emoji": {"name": "💥"}, "custom_id": "ice:p"},
     ]
     return {"embeds": [embed], "components": [{"type": 1, "components": buttons}]}
