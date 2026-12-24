@@ -251,10 +251,14 @@ def assign(data: dict[str, Any], v: dict[str, Any], member: dict[str, Any], n: i
     """Give a member n extra boosts (0 takes them away). Returns (new record, reply)."""
     extras = dict(data.get("extras") or {})
     had = int((extras.get(member["player_id"]) or {}).get("n") or 0)
-    if n < 0 or n > 10:
-        return data, "Give between 0 and 10 extra boosts."
-    if n - had > v["assignable"]:
-        return data, f"Only **{v['assignable']}** boosts are left to assign."
+    most = had + max(0, v["assignable"])  # what's left to assign, with their own extras counted back
+    if n < 0:
+        return data, "Extra boosts can't be negative."
+    if n > most:
+        return data, (
+            f"**{member['name']}** can have at most **{most}** extra boost{'s' * (most != 1)}: only "
+            f"**{max(0, v['assignable'])}** {'is' if v['assignable'] == 1 else 'are'} left to assign."
+        )
     if n == 0:
         extras.pop(member["player_id"], None)
         msg = f"Took away **{member['name']}**'s extra boosts."
