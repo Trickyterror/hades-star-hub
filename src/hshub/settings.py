@@ -15,7 +15,7 @@ from typing import Any
 FILE = Path(__file__).resolve().parent.parent / "hshub_config.json"
 NAMES = (
     "WELCOME", "WS_CORPS", "WS_THREADS", "QS_ALERTS", "CORP_DISPLAY_NAMES", "FEATURED_CORP_IDS",
-    "DIGEST", "MONTHLY_DIGEST",
+    "DIGEST", "MONTHLY_DIGEST", "ICE_BOOST",
 )  # fmt: skip
 
 
