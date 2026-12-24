@@ -12,7 +12,19 @@ import urllib.parse
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .. import control, corp_names, digest, iceboost, qs_alerts, quantum, runtime, welcome, ws_match, ws_ops
+from .. import (
+    control,
+    corp_names,
+    digest,
+    iceboost,
+    qs_alerts,
+    quantum,
+    runtime,
+    scoreboard,
+    welcome,
+    ws_match,
+    ws_ops,
+)
 from ..whitestar import SHIPS_PREFIX, TRANSPORTS_KEY
 from . import welcome as welcome_handler
 from .api import featured_ids
@@ -264,6 +276,36 @@ def run_digest(store: Any, rest: Rest, cfg: dict[str, Any], now: datetime) -> in
     return 1
 
 
+def keep_post(store: Any, rest: Rest, key: str, channel: str, body: dict[str, Any]) -> int:
+    """One post that stays up: post it once, then edit it whenever what it shows changes (and
+    post it again if it was deleted). store.ws_boards(key) keeps its id and what it shows."""
+    data = store.ws_boards(key) or {}
+    shown = iceboost.shown_hash(body)
+    if data.get("msg") and shown == data.get("shown"):
+        return 0
+    if data.get("msg"):
+        status, _b = rest.call("PATCH", f"/channels/{channel}/messages/{data['msg']}", body)
+        if status < 300:
+            store.ws_save_boards(key, {**data, "shown": shown})
+            return 1
+        if status != 404:
+            return 0
+    status, b = rest.call(
+        "POST", f"/channels/{channel}/messages", {**body, "allowed_mentions": {"parse": []}}
+    )
+    if status < 300 and "id" in b:
+        store.ws_save_boards(key, {"msg": str(b["id"]), "shown": shown})
+        return 1
+    runtime.log_event("keep_post_failed", key=key, status=status, error=json.dumps(b)[:200])
+    return 0
+
+
+def run_scoreboard(store: Any, rest: Rest, cfg: dict[str, Any], now: datetime) -> int:
+    """Keep the live White Star scoreboard post current."""
+    body = scoreboard.build(store, cfg, now)
+    return keep_post(store, rest, f"{scoreboard.KEY}{cfg['corp']}:{cfg['team']}", cfg["channel"], body)
+
+
 def run_iceboost(store: Any, rest: Rest, cfg: dict[str, Any], now: datetime) -> int:
     """Keep the ice planet boost post current: post it once, then edit it when what it shows
     changes. Returns 1 when the post was posted or edited."""
@@ -451,6 +493,12 @@ def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
                 runtime.log.exception("welcome poll failed")
         if ws_ops.configs() and control.enabled(store, "ws_threads", settings):
             stats.update(run_due(store, Sender(store, Rest(token), guild), datetime.now(UTC)))
+        scfg = scoreboard.config()
+        if scfg and control.enabled(store, "scoreboard", settings):  # the live White Star scoreboard
+            try:
+                stats["scoreboard"] = run_scoreboard(store, Rest(token), scfg, datetime.now(UTC))
+            except Exception as exc:  # never let it stop the other jobs
+                runtime.log_event("scoreboard_error", error=str(exc)[:300])
         icfg = iceboost.config()
         if icfg and control.enabled(store, "ice_boost", settings):  # the ice planet boost post
             try:

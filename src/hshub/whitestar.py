@@ -185,8 +185,19 @@ def save_ships(store: Any, feed: Any) -> int:
         for side in (m.side1, m.side2):
             cid = side.corporation.corporation_id
             if cid in ours:
+                other = m.side2 if side is m.side1 else m.side1
                 players = {p.player_id: sorted({kind for kind, _lvl in p.ships}) for p in side.players}
-                by_corp.setdefault(cid, []).append({"start": m.start_time.isoformat(), "players": players})
+
+                def roster(s: Any) -> dict[str, Any]:
+                    return {
+                        p.player_id: {"name": p.name, "ships": [list(x) for x in p.ships]} for p in s.players
+                    }
+
+                by_corp.setdefault(cid, []).append({
+                    "start": m.start_time.isoformat(), "end": m.scheduled_end.isoformat(), "players": players,
+                    "ours": roster(side), "theirs": roster(other),
+                    "opponent": other.corporation.name, "opponent_id": other.corporation.corporation_id,
+                })  # fmt: skip
     for cid, matches in by_corp.items():
         store.ws_save_boards(SHIPS_PREFIX + cid, {"matches": matches})
     return len(by_corp)
