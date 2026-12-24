@@ -207,6 +207,12 @@
         "corp": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
         "channel": "1585583952238747789",
         "start_planets": 61
+      },
+      "scoreboard": {
+        "channel": "1585754897616339188",
+        "corp": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+        "team": "A",
+        "name": "Kronos"
       }
     },
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
