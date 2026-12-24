@@ -8,7 +8,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from .. import commands, control, corp_names, discord, runtime, search
+from .. import commands, control, corp_names, discord, iceboost, runtime, search
 from ..models import HEX64
 from ..store import name_key
 from . import welcome as welcome_handler
@@ -55,6 +55,8 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
         if kind in (discord.MESSAGE_COMPONENT, ws_signups.MODAL_SUBMIT) and custom_id.startswith("ws:"):
             runtime.log_event("ws", action=custom_id[:5])
             return runtime.respond(200, ws_signups.handle(store, interaction))
+        if kind in (discord.MESSAGE_COMPONENT, ws_signups.MODAL_SUBMIT) and custom_id.startswith("ice:"):
+            return runtime.respond(200, ice_press(store, interaction, custom_id))
         if kind in (discord.MESSAGE_COMPONENT, ws_signups.MODAL_SUBMIT) and custom_id.startswith("ctl:"):
             return runtime.respond(200, control_press(store, interaction, custom_id))
         if kind in (discord.MESSAGE_COMPONENT, ws_signups.MODAL_SUBMIT) and custom_id.startswith("wel:"):
@@ -140,6 +142,69 @@ def dispatch(
 
 
 # ---------------------------------------------------------------- the 4H control panel
+
+
+def _modal(custom_id: str, title: str, boxes: list[dict[str, Any]]) -> dict[str, Any]:
+    rows = [{"type": 1, "components": [{"type": 4, "required": True, **b}]} for b in boxes]
+    return {"type": 9, "data": {"custom_id": custom_id, "title": title, "components": rows}}
+
+
+def ice_press(store: Any, interaction: dict[str, Any], custom_id: str) -> dict[str, Any]:
+    """The ice boost post's buttons and forms. 4H only, checked on every press."""
+    uid, _u, roles = _invoker(interaction)
+    if not _in_our_server(interaction) or not set(roles) & control.role_ids():
+        return discord.message("Only 4H can change the ice boost monitor.", ephemeral=True)
+    cfg = iceboost.config()
+    if not cfg:
+        return discord.message("The ice boost monitor is off.", ephemeral=True)
+    if custom_id == "ice:a":
+        return _modal("ice:am", "Give extra ice boosts", [
+            {"custom_id": "who", "label": "Member (their in-game name)", "style": 1, "max_length": 40},
+            {"custom_id": "n", "label": "Extra boosts (0 takes them away)", "style": 1, "max_length": 2,
+             "value": "1"},
+            {"custom_id": "note", "label": "Why they earned it", "style": 2, "max_length": 200,
+             "required": False},
+        ])  # fmt: skip
+    if custom_id == "ice:p":
+        return _modal("ice:pm", "Set the planet count", [
+            {"custom_id": "count", "label": f"Planets destroyed toward the ice planet (of {cfg['per_ice']})",
+             "style": 1, "max_length": 3},
+        ])  # fmt: skip
+    now = iceboost.parse_now()
+    got = ws_signups.modal_values(interaction.get("data", {}))
+    data, v, _body = iceboost.build(store, cfg, now)
+    if custom_id == "ice:am":
+        raw = next((s for s in store.quantum_star_states() if s["corporation_id"] == cfg["corp"]), None)
+        found = iceboost.find_member(raw, got.get("who", ""))
+        if len(found) != 1:
+            why = "isn't on the gate list" if not found else "matches more than one gate member"
+            return discord.message(
+                f"**{got.get('who', '').strip()}** {why}. Type their in-game name.", ephemeral=True
+            )
+        try:
+            n = int(got.get("n", "").strip())
+        except ValueError:
+            return discord.message("Extra boosts must be a number.", ephemeral=True)
+        new, reply = iceboost.assign(data, v, found[0], n, got.get("note", ""), uid, now)
+        if new is data:
+            return discord.message(reply, ephemeral=True)
+        data = new
+        runtime.log_event("ice_boost_assign", by=uid, n=n)
+    elif custom_id == "ice:pm":
+        try:
+            count = int(got.get("count", "").strip())
+        except ValueError:
+            return discord.message("The planet count must be a number.", ephemeral=True)
+        if not 0 <= count < 1000:
+            return discord.message("The planet count must be between 0 and 999.", ephemeral=True)
+        data = {**data, "planets": count, "since": now.isoformat()}
+        runtime.log_event("ice_boost_planets", by=uid, count=count)
+    else:
+        return discord.message("Unknown button.", ephemeral=True)
+    data, _v, body = iceboost.build(store, cfg, now, data)
+    data["shown"] = iceboost.shown_hash(body)
+    store.ws_save_boards(iceboost.KEY + cfg["corp"], data)
+    return {"type": discord.UPDATE_MESSAGE, "data": body}
 
 
 def control_press(store: Any, interaction: dict[str, Any], custom_id: str) -> dict[str, Any]:

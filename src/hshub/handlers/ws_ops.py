@@ -12,7 +12,7 @@ import urllib.parse
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .. import control, corp_names, digest, qs_alerts, quantum, runtime, welcome, ws_match, ws_ops
+from .. import control, corp_names, digest, iceboost, qs_alerts, quantum, runtime, welcome, ws_match, ws_ops
 from ..whitestar import SHIPS_PREFIX, TRANSPORTS_KEY
 from . import welcome as welcome_handler
 from .api import featured_ids
@@ -264,6 +264,32 @@ def run_digest(store: Any, rest: Rest, cfg: dict[str, Any], now: datetime) -> in
     return 1
 
 
+def run_iceboost(store: Any, rest: Rest, cfg: dict[str, Any], now: datetime) -> int:
+    """Keep the ice planet boost post current: post it once, then edit it when what it shows
+    changes. Returns 1 when the post was posted or edited."""
+    data, _v, body = iceboost.build(store, cfg, now)
+    shown = iceboost.shown_hash(body)
+    posted = 0
+    msg = data.get("msg")
+    if msg and shown != data.get("shown"):
+        status, _b = rest.call("PATCH", f"/channels/{cfg['channel']}/messages/{msg}", body)
+        if status == 404:  # deleted: post it again
+            msg = None
+        elif status < 300:
+            data["shown"], posted = shown, 1
+    if not msg:
+        status, b = rest.call(
+            "POST", f"/channels/{cfg['channel']}/messages", {**body, "allowed_mentions": {"parse": []}}
+        )
+        if status < 300 and "id" in b:
+            data.update(msg=str(b["id"]), shown=shown)
+            posted = 1
+        else:
+            runtime.log_event("ice_boost_post_failed", status=status, error=json.dumps(b)[:200])
+    store.ws_save_boards(iceboost.KEY + cfg["corp"], data)
+    return posted
+
+
 MONTH_KEY = "digest_month"
 
 
@@ -425,6 +451,12 @@ def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
                 runtime.log.exception("welcome poll failed")
         if ws_ops.configs() and control.enabled(store, "ws_threads", settings):
             stats.update(run_due(store, Sender(store, Rest(token), guild), datetime.now(UTC)))
+        icfg = iceboost.config()
+        if icfg and control.enabled(store, "ice_boost", settings):  # the ice planet boost post
+            try:
+                stats["ice_boost"] = run_iceboost(store, Rest(token), icfg, datetime.now(UTC))
+            except Exception as exc:  # never let it stop the other jobs
+                runtime.log_event("ice_boost_error", error=str(exc)[:300])
         mcfg = digest.monthly_config()
         if mcfg and control.enabled(store, "monthly_digest", settings):  # the 1st: last month's highlights
             try:
