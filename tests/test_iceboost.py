@@ -97,3 +97,25 @@ def test_member_menus_split_into_halves_of_at_most_25() -> None:
     assert [len(h) for h in iceboost.gate_halves(state(35))] == [18, 17]
     assert [len(h) for h in iceboost.gate_halves(state(20))] == [20]
     assert iceboost.gate_halves(None) == []
+
+
+def test_iceboost_command_suggests_gate_members_and_gives_extras(monkeypatch: Any) -> None:
+    import json
+
+    from hshub.handlers import interactions
+    from hshub.store import MemoryStore
+
+    monkeypatch.setenv("ICE_BOOST", json.dumps({"corp": CID, "channel": "1"}))
+    monkeypatch.setenv("CONTROL_ROLE_IDS", "44")
+    monkeypatch.setenv("DISCORD_GUILD_ID", "1")
+    store = MemoryStore()
+    store.qs_states[CID] = {**state(3), "updated": "2026-12-24T00:00:00Z"}
+    hints = interactions.suggest_gate(store, "lot 2")["data"]["choices"]
+    assert hints == [{"name": "Pilot 2", "value": f"{2:064x}"}]
+    who = {"guild_id": "1", "member": {"user": {"id": "9", "username": "al"}, "roles": ["44"]}}
+    r = interactions.iceboost_command(store, {"member": f"{2:064x}", "extra": 1, "note": "Top courier"}, who)
+    assert "**Pilot 2** now has **1** extra boost" in r["data"]["content"]
+    saved = store.ws_boards(iceboost.KEY + CID)
+    assert saved["extras"][f"{2:064x}"]["note"] == "Top courier"
+    no = interactions.iceboost_command(store, {"member": "x", "extra": 1}, {**who, "member": {"roles": []}})
+    assert "Only 4H" in no["data"]["content"]

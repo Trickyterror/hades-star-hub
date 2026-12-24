@@ -674,6 +674,7 @@ HELP = [
     ("/qsstatus", "The Quantum Star flare-up now: phase, bases killed, who's still standing"),
     ("/inactive", "Officers: who's been quiet lately"),
     ("/control", "4H: switch features on and off, set the Quantum Star schedule"),
+    ("/iceboost", "4H: give a member extra ice planet boosts, with a note"),
     ("/link /unlink", "Link your Discord to your in-game player"),
     ("/site", "The website"),
 ]
