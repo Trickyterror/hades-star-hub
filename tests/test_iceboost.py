@@ -80,7 +80,7 @@ def test_allowances_extras_notes_and_who_is_over() -> None:
 def test_counting_view_before_the_ice_planet() -> None:
     v = iceboost.view({"planets": 61}, state(), {}, CFG, datetime(2026, 12, 24, tzinfo=UTC))
     text = iceboost.render(v)["embeds"][0]["description"]
-    assert "Planets destroyed: **61/65**" in text and "after **4** more" in text
+    assert "Bases destroyed: **61/65**" in text and "after **4** more" in text
     assert "**35/40** gates × 2 = **70**" in text and "Left for 4H to assign: **10**" in text
 
 
@@ -91,3 +91,9 @@ def test_only_4h_can_press() -> None:
     i = {"guild_id": "1", "member": {"user": {"id": "9"}, "roles": ["123"]}, "data": {"custom_id": "ice:a"}}
     r = interactions.ice_press(MemoryStore(), i, "ice:a")
     assert "Only 4H" in r["data"]["content"]
+
+
+def test_member_menus_split_into_halves_of_at_most_25() -> None:
+    assert [len(h) for h in iceboost.gate_halves(state(35))] == [18, 17]
+    assert [len(h) for h in iceboost.gate_halves(state(20))] == [20]
+    assert iceboost.gate_halves(None) == []

@@ -158,16 +158,37 @@ def ice_press(store: Any, interaction: dict[str, Any], custom_id: str) -> dict[s
     if not cfg:
         return discord.message("The ice boost monitor is off.", ephemeral=True)
     if custom_id == "ice:a":
-        return _modal("ice:am", "Give extra ice boosts", [
-            {"custom_id": "who", "label": "Member (their in-game name)", "style": 1, "max_length": 40},
-            {"custom_id": "n", "label": "Extra boosts (0 takes them away)", "style": 1, "max_length": 2,
-             "value": "1"},
-            {"custom_id": "note", "label": "Why they earned it", "style": 2, "max_length": 200,
-             "required": False},
-        ])  # fmt: skip
+        raw = next((s for s in store.quantum_star_states() if s["corporation_id"] == cfg["corp"]), None)
+        halves = iceboost.gate_halves(raw)
+        if not halves:
+            return discord.message("No gate members yet.", ephemeral=True)
+
+        def menu(label: str, cid: str, options: list[dict[str, Any]], required: bool) -> dict[str, Any]:
+            pick = {"type": 3, "custom_id": cid, "required": required, "options": options}
+            return {"type": 18, "label": label[:45], "component": pick}
+
+        fields = [
+            menu(
+                f"Member: {h[0]['name'][:12]} – {h[-1]['name'][:12]}" if len(halves) > 1 else "Member",
+                f"who{i}",
+                [{"label": m["name"][:100], "value": m["player_id"]} for m in h],
+                len(halves) == 1,
+            )
+            for i, h in enumerate(halves)
+        ]
+        counts = [{"label": "0 (take their extras away)" if n == 0 else str(n), "value": str(n),
+                   "default": n == 1} for n in range(6)]  # fmt: skip
+        fields.append(menu("Extra boosts", "n", counts, True))
+        fields.append({"type": 18, "label": "Why they earned it",
+                       "component": {"type": 4, "custom_id": "note", "style": 2, "max_length": 200,
+                                     "required": False}})  # fmt: skip
+        return {
+            "type": 9,
+            "data": {"custom_id": "ice:am", "title": "Give extra ice boosts", "components": fields},
+        }
     if custom_id == "ice:p":
-        return _modal("ice:pm", "Set the planet count", [
-            {"custom_id": "count", "label": f"Planets destroyed toward the ice planet (of {cfg['per_ice']})",
+        return _modal("ice:pm", "Set the base count", [
+            {"custom_id": "count", "label": f"Bases destroyed toward the ice planet (of {cfg['per_ice']})",
              "style": 1, "max_length": 3},
         ])  # fmt: skip
     now = iceboost.parse_now()
@@ -175,12 +196,12 @@ def ice_press(store: Any, interaction: dict[str, Any], custom_id: str) -> dict[s
     data, v, _body = iceboost.build(store, cfg, now)
     if custom_id == "ice:am":
         raw = next((s for s in store.quantum_star_states() if s["corporation_id"] == cfg["corp"]), None)
-        found = iceboost.find_member(raw, got.get("who", ""))
-        if len(found) != 1:
-            why = "isn't on the gate list" if not found else "matches more than one gate member"
-            return discord.message(
-                f"**{got.get('who', '').strip()}** {why}. Type their in-game name.", ephemeral=True
-            )
+        picked = [got[k] for k in ("who0", "who1") if got.get(k)]
+        if len(picked) != 1:
+            return discord.message("Pick one member, from either list.", ephemeral=True)
+        found = [m for m in (raw or {}).get("gate_members") or [] if m["player_id"] == picked[0]]
+        if not found:
+            return discord.message("That member isn't on the gate list any more.", ephemeral=True)
         try:
             n = int(got.get("n", "").strip())
         except ValueError:
@@ -194,9 +215,9 @@ def ice_press(store: Any, interaction: dict[str, Any], custom_id: str) -> dict[s
         try:
             count = int(got.get("count", "").strip())
         except ValueError:
-            return discord.message("The planet count must be a number.", ephemeral=True)
+            return discord.message("The base count must be a number.", ephemeral=True)
         if not 0 <= count < 1000:
-            return discord.message("The planet count must be between 0 and 999.", ephemeral=True)
+            return discord.message("The base count must be between 0 and 999.", ephemeral=True)
         data = {**data, "planets": count, "since": now.isoformat()}
         runtime.log_event("ice_boost_planets", by=uid, count=count)
     else:
