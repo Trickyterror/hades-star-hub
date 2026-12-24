@@ -60,7 +60,7 @@ def test_allowances_extras_notes_and_who_is_over() -> None:
     assert v["assignable"] == 8
     again, msg = iceboost.assign(data, v, p0, 9, "", "4h-user", START)
     assert again is data and "can have at most **8** extra boosts: only **8** are left to assign" in msg
-    more, msg = iceboost.assign(data, v, p1, 10, "", "4h-user", START)  # their own 2 count back: 10 is fine
+    more, msg = iceboost.assign(data, v, p1, 10, "", "4h-user", START)  # their 2 count back: 10 is fine
     assert more is not data and "now has **10** extra boosts" in msg
     used = iceboost.usage(
         [boost(p0["player_id"], START + timedelta(hours=h)) for h in (1, 2, 3)]  # 3 before the last hour
@@ -101,7 +101,7 @@ def test_member_menus_split_into_halves_of_at_most_25() -> None:
     assert iceboost.gate_halves(None) == []
 
 
-def test_iceboost_command_suggests_gate_members_and_gives_extras(monkeypatch: Any) -> None:
+def test_button_picker_pages_then_form_gives_extras(monkeypatch: Any) -> None:
     import json
 
     from hshub.handlers import interactions
@@ -111,13 +111,29 @@ def test_iceboost_command_suggests_gate_members_and_gives_extras(monkeypatch: An
     monkeypatch.setenv("CONTROL_ROLE_IDS", "44")
     monkeypatch.setenv("DISCORD_GUILD_ID", "1")
     store = MemoryStore()
-    store.qs_states[CID] = {**state(3), "updated": "2026-12-24T00:00:00Z"}
-    hints = interactions.suggest_gate(store, "lot 2")["data"]["choices"]
-    assert hints == [{"name": "Pilot 2", "value": f"{2:064x}"}]
+    store.qs_states[CID] = {**state(35), "updated": "2026-12-24T00:00:00Z"}
     who = {"guild_id": "1", "member": {"user": {"id": "9", "username": "al"}, "roles": ["44"]}}
-    r = interactions.iceboost_command(store, {"member": f"{2:064x}", "extra": 1, "note": "Top courier"}, who)
-    assert "**Pilot 2** now has **1** extra boost" in r["data"]["content"]
-    saved = store.ws_boards(iceboost.KEY + CID)
-    assert saved["extras"][f"{2:064x}"]["note"] == "Top courier"
-    no = interactions.iceboost_command(store, {"member": "x", "extra": 1}, {**who, "member": {"roles": []}})
+
+    def press(cid: str, **data: Any) -> dict[str, Any]:
+        return interactions.ice_press(store, {**who, "data": {"custom_id": cid, **data}}, cid)
+
+    first = press("ice:a")
+    assert first["data"]["flags"] == 64  # only the 4H member sees the picker
+    (menu,) = first["data"]["components"][0]["components"]
+    assert len(menu["options"]) == 25 and "page 1 of 2" in first["data"]["content"]
+    nxt = press("ice:pg:1")
+    assert len(nxt["data"]["components"][0]["components"][0]["options"]) == 10
+    pid = menu["options"][3]["value"]
+    form = press("ice:pick", values=[pid])
+    assert form["type"] == 9 and form["data"]["custom_id"] == f"ice:am:{pid}"
+    rows = [
+        {"type": 1, "components": [{"type": 4, "custom_id": "n", "value": "2"}]},
+        {"type": 1, "components": [{"type": 4, "custom_id": "note", "value": "Top courier"}]},
+    ]
+    done = press(f"ice:am:{pid}", components=rows)
+    assert done["type"] == 7 and "now has **2** extra boosts" in done["data"]["content"]
+    assert store.ws_boards(iceboost.KEY + CID)["extras"][pid]["note"] == "Top courier"
+    again = press("ice:pick", values=[pid])  # the form opens with what they have
+    assert [r["components"][0].get("value") for r in again["data"]["components"]] == ["2", "Top courier"]
+    no = interactions.ice_press(store, {**who, "member": {"roles": []}, "data": {}}, "ice:a")
     assert "Only 4H" in no["data"]["content"]

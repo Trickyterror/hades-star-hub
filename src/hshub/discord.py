@@ -161,36 +161,6 @@ COMMANDS: list[dict[str, Any]] = [
         ],
     },
     {
-        "name": "iceboost",
-        "description": "4H: give a gate member extra ice planet boosts, with a note",
-        "contexts": SERVER,
-        "default_member_permissions": "0",  # hidden except to admins; allow 4H in Server Settings
-        "options": [
-            {
-                "type": 3,
-                "name": "member",
-                "description": "Start typing their name",
-                "required": True,
-                "autocomplete": True,
-            },
-            {
-                "type": 4,
-                "name": "extra",
-                "description": "Extra boosts: up to what's left to assign (0 takes them away)",
-                "required": True,
-                "min_value": 0,
-                "max_value": 80,
-            },
-            {
-                "type": 3,
-                "name": "note",
-                "description": "Why they earned it",
-                "required": False,
-                "max_length": 200,
-            },
-        ],
-    },
-    {
         "name": "control",
         "description": "4H: switch the bot's features on and off, and set the Quantum Star schedule",
         "contexts": SERVER,
