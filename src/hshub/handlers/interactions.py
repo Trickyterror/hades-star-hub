@@ -48,6 +48,8 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
             if focused.get("name") in ("corp",) or interaction.get("data", {}).get("name") == "corp":
                 typed = str(focused.get("value", ""))
                 return runtime.respond(200, discord.autocomplete(commands.suggest_corps(store, typed)))
+            if interaction.get("data", {}).get("name") == "iceboost":
+                return runtime.respond(200, suggest_gate(store, str(focused.get("value", ""))))
             if interaction.get("data", {}).get("name") == "me":
                 return runtime.respond(200, suggest_own_accounts(store, interaction))
             return runtime.respond(200, suggest_players(store, interaction))
@@ -90,6 +92,8 @@ def dispatch(
 ) -> dict[str, Any]:
     if name == "site":
         return discord.message(site_url or "The website isn't configured yet.", ephemeral=True)
+    if name == "iceboost":
+        return iceboost_command(store, opts, interaction or {})
     if name == "control":
         asked = interaction or {}
         _uid, _u, roles = _invoker(asked)
@@ -144,6 +148,46 @@ def dispatch(
 # ---------------------------------------------------------------- the 4H control panel
 
 
+def _gate(store: Any, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = next((s for s in store.quantum_star_states() if s["corporation_id"] == cfg["corp"]), None)
+    return list((raw or {}).get("gate_members") or [])
+
+
+def suggest_gate(store: Any, typed: str) -> dict[str, Any]:
+    """/iceboost's member suggestions: gate members whose name contains what's typed."""
+    cfg = iceboost.config()
+    want = search.fold(typed)
+    hits = [m for m in _gate(store, cfg) if want in search.fold(m["name"])] if cfg else []
+    hits.sort(key=lambda m: (not search.fold(m["name"]).startswith(want), m["name"].casefold()))
+    return discord.autocomplete([(m["name"][:100], m["player_id"]) for m in hits[:25]])
+
+
+def iceboost_command(store: Any, opts: dict[str, Any], interaction: dict[str, Any]) -> dict[str, Any]:
+    """/iceboost: give a gate member extra ice planet boosts, with a note. 4H only."""
+    uid, _u, roles = _invoker(interaction)
+    if not _in_our_server(interaction) or not set(roles) & control.role_ids():
+        return discord.message("Only 4H can give extra ice boosts.", ephemeral=True)
+    cfg = iceboost.config()
+    if not cfg:
+        return discord.message("The ice boost monitor is off.", ephemeral=True)
+    picked = str(opts.get("member") or "")
+    found = [m for m in _gate(store, cfg) if m["player_id"] == picked]
+    if not found:  # typed a name without picking a suggestion
+        found = [m for m in _gate(store, cfg) if search.fold(m["name"]) == search.fold(picked)]
+    if len(found) != 1:
+        return discord.message("Pick the member from the suggestions as you type their name.", ephemeral=True)
+    now = iceboost.parse_now()
+    data, v, _body = iceboost.build(store, cfg, now)
+    new, reply = iceboost.assign(data, v, found[0], int(opts.get("extra") or 0), str(opts.get("note") or ""),
+                                 uid, now)  # fmt: skip
+    if new is data:
+        return discord.message(reply, ephemeral=True)
+    new.pop("shown", None)  # the post updates on the next minute
+    store.ws_save_boards(iceboost.KEY + cfg["corp"], new)
+    runtime.log_event("ice_boost_assign", by=uid, n=int(opts.get("extra") or 0))
+    return discord.message(f"{reply} The ice boost post updates within a minute.", ephemeral=True)
+
+
 def _modal(custom_id: str, title: str, boxes: list[dict[str, Any]]) -> dict[str, Any]:
     rows = [{"type": 1, "components": [{"type": 4, "required": True, **b}]} for b in boxes]
     return {"type": 9, "data": {"custom_id": custom_id, "title": title, "components": rows}}
@@ -157,35 +201,10 @@ def ice_press(store: Any, interaction: dict[str, Any], custom_id: str) -> dict[s
     cfg = iceboost.config()
     if not cfg:
         return discord.message("The ice boost monitor is off.", ephemeral=True)
-    if custom_id == "ice:a":
-        raw = next((s for s in store.quantum_star_states() if s["corporation_id"] == cfg["corp"]), None)
-        halves = iceboost.gate_halves(raw)
-        if not halves:
-            return discord.message("No gate members yet.", ephemeral=True)
-
-        def menu(label: str, cid: str, options: list[dict[str, Any]], required: bool) -> dict[str, Any]:
-            pick = {"type": 3, "custom_id": cid, "required": required, "options": options}
-            return {"type": 18, "label": label[:45], "component": pick}
-
-        fields = [
-            menu(
-                f"Member: {h[0]['name'][:12]} – {h[-1]['name'][:12]}" if len(halves) > 1 else "Member",
-                f"who{i}",
-                [{"label": m["name"][:100], "value": m["player_id"]} for m in h],
-                len(halves) == 1,
-            )
-            for i, h in enumerate(halves)
-        ]
-        counts = [{"label": "0 (take their extras away)" if n == 0 else str(n), "value": str(n),
-                   "default": n == 1} for n in range(6)]  # fmt: skip
-        fields.append(menu("Extra boosts", "n", counts, True))
-        fields.append({"type": 18, "label": "Why they earned it",
-                       "component": {"type": 4, "custom_id": "note", "style": 2, "max_length": 200,
-                                     "required": False}})  # fmt: skip
-        return {
-            "type": 9,
-            "data": {"custom_id": "ice:am", "title": "Give extra ice boosts", "components": fields},
-        }
+    if custom_id == "ice:a":  # old posts' button
+        return discord.message(
+            "Use **/iceboost**: start typing the member's name and pick them.", ephemeral=True
+        )
     if custom_id == "ice:p":
         return _modal("ice:pm", "Set the base count", [
             {"custom_id": "count", "label": f"Bases destroyed toward the ice planet (of {cfg['per_ice']})",
