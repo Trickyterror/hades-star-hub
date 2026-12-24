@@ -176,9 +176,10 @@ COMMANDS: list[dict[str, Any]] = [
             {
                 "type": 4,
                 "name": "extra",
-                "description": "Extra boosts (0 takes them away)",
+                "description": "Extra boosts: up to what's left to assign (0 takes them away)",
                 "required": True,
-                "choices": [{"name": str(n), "value": n} for n in range(6)],
+                "min_value": 0,
+                "max_value": 80,
             },
             {
                 "type": 3,

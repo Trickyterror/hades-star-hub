@@ -59,7 +59,9 @@ def test_allowances_extras_notes_and_who_is_over() -> None:
     v = iceboost.view(data, s, {}, CFG, START)
     assert v["assignable"] == 8
     again, msg = iceboost.assign(data, v, p0, 9, "", "4h-user", START)
-    assert again is data and "Only **8** boosts are left" in msg
+    assert again is data and "can have at most **8** extra boosts: only **8** are left to assign" in msg
+    more, msg = iceboost.assign(data, v, p1, 10, "", "4h-user", START)  # their own 2 count back: 10 is fine
+    assert more is not data and "now has **10** extra boosts" in msg
     used = iceboost.usage(
         [boost(p0["player_id"], START + timedelta(hours=h)) for h in (1, 2, 3)]  # 3 before the last hour
         + [boost(p1["player_id"], END - timedelta(minutes=30)) for _ in range(5)],  # free-for-all
