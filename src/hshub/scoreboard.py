@@ -26,7 +26,8 @@ SUPPORT = ("Transport", "Miner")
 RED, GRAY = 0xD62830, 0x4F545C
 BRAND = "TITANS OF TERROR · WHITE STAR COMMAND"
 LEGEND = (
-    "🔴 Battleship  🟡 Transport  🟣 Miner  💀 destroyed, back in …  ·  Updates every minute · the win "
+    "🔴 Battleship  🟡 Transport  🟣 Miner  💀 destroyed, back in …  ⏸️ not in the star  ·  "
+    "Updates every minute · the win "
     "chance is a rough guess from score, time, ships in the fight, levels and records"
 )
 
@@ -107,10 +108,9 @@ def _bar(p: float, width: int = 10) -> str:
     return "🟥" * n + "⬛" * (width - n)
 
 
-def out_ships(
-    activity: list[dict[str, Any]], wid: str, now: datetime
-) -> dict[tuple[str, str], tuple[datetime, int]]:
-    """Ships destroyed and not back yet: (player id, ship type) -> (when it's back, its level)."""
+def destroyed_ships(activity: list[dict[str, Any]], wid: str) -> dict[tuple[str, str], tuple[datetime, int]]:
+    """Each pilot's latest destroyed ship of each type in this match: (player id, ship type) ->
+    (when it's back, its level), whether or not it's back yet."""
     out: dict[tuple[str, str], tuple[datetime, int]] = {}
     for e in activity:
         if e.get("white_star_id") != wid or e.get("event_type") != "WhiteStarShipDestroyed":
@@ -118,7 +118,7 @@ def out_ships(
         back = _t((e.get("details") or {}).get("ReturnTime"))
         who = next((p for p in e.get("players") or [] if p.get("role") == "Player"), None)
         kind = (e.get("details") or {}).get("ShipType")
-        if back and who and kind and back > now:
+        if back and who and kind:
             key = (who["player_id"], str(kind))
             level = int((e.get("details") or {}).get("ShipLevel") or 0)
             if key not in out or back > out[key][0]:
@@ -126,22 +126,43 @@ def out_ships(
     return out
 
 
-def roster_lines(roster: dict[str, Any], out: dict[tuple[str, str], tuple[datetime, int]]) -> list[str]:
-    """Each pilot and their ships; a destroyed ship (gone from the live file) shows struck
-    through with when it's back."""
+def out_ships(
+    activity: list[dict[str, Any]], wid: str, now: datetime
+) -> dict[tuple[str, str], tuple[datetime, int]]:
+    """Ships destroyed and not back yet: (player id, ship type) -> (when it's back, its level)."""
+    return {k: v for k, v in destroyed_ships(activity, wid).items() if v[0] > now}
+
+
+def roster_lines(
+    roster: dict[str, Any],
+    destroyed: dict[tuple[str, str], tuple[datetime, int]],
+    now: datetime | None = None,
+) -> list[str]:
+    """Each pilot with a battleship and a support ship: in the star (🔴 BS6), destroyed and
+    counting down to its return (struck through), back but not put back in the star yet, or
+    never sent. The live file lists only ships in the star."""
     lines = []
     for pid, p in sorted(roster.items(), key=lambda x: x[1]["name"].casefold()):
+        here = {str(k): int(lv) for k, lv in p.get("ships") or []}
+        mine = {k: v for (who, k), v in destroyed.items() if who == pid}
         bits = []
-        ships = [(str(k), int(lv)) for k, lv in p.get("ships") or []]
-        for (who, kind), (_b, lvl) in out.items():
-            if who == pid and kind not in {k for k, _l in ships}:
-                ships.append((kind, lvl))
-        order = ["Battleship", "Transport", "Miner"]
-        for kind, lvl in sorted(ships, key=lambda s: order.index(s[0]) if s[0] in order else 9):
-            tag = f"{DOT.get(kind, '⚪')} {SHORT.get(kind, kind[:2].upper())}{lvl or ''}"
-            gone = out.get((pid, kind))
-            bits.append(f"~~{tag}~~ 💀 {_ts(gone[0])}" if gone else tag)
-        lines.append(f"**{p['name'][:20]}** ┃ " + ("  ".join(bits) if bits else "*no ships in the star*"))
+        for slot in ("Battleship", "support"):
+            kinds = ["Battleship"] if slot == "Battleship" else list(SUPPORT)
+            in_star = next((k for k in kinds if k in here), None)
+            if in_star:
+                bits.append(f"{DOT[in_star]} {SHORT[in_star]}{here[in_star]}")
+                continue
+            lost = max(((k, mine[k]) for k in kinds if k in mine), key=lambda x: x[1][0], default=None)
+            if lost:
+                kind, (back, lvl) = lost
+                tag = f"{DOT[kind]} {SHORT[kind]}{lvl or ''}"
+                if now is None or back > now:
+                    bits.append(f"~~{tag}~~ 💀 {_ts(back)}")
+                else:
+                    bits.append(f"{tag} ⏸️ not back in")
+            else:
+                bits.append("🔴 ⏸️ not in" if slot == "Battleship" else "🟡🟣 ⏸️ not in")
+        lines.append(f"**{p['name'][:20]}** ┃ " + "  ".join(bits))
     return lines
 
 
@@ -177,7 +198,7 @@ def build(store: Any, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
         p["player_id"]: {"name": p["name"], "ships": []} for p in state.get("players") or []
     }
     theirs_roster = (live or {}).get("theirs") or {}
-    out = out_ships(store.white_star_activity(3000), wid, now)
+    destroyed = destroyed_ships(store.white_star_activity(3000), wid)
     opp_id = state.get("opponent_id") or (live or {}).get("opponent_id") or ""
     mine_rows = store.corp_white_stars(cfg["corp"], 300)
     team_rows = [r for r in mine_rows if r.get("team") in (cfg["name"], cfg["team"])] or mine_rows
@@ -227,13 +248,13 @@ def build(store: Any, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
         header["thumbnail"] = {"url": brand}
         header["author"]["icon_url"] = brand
     theirs = (
-        roster_lines(theirs_roster, out)
+        roster_lines(theirs_roster, destroyed, now)
         if theirs_roster
         else ["*Ships show once the live White Star file has them.*"]
     )
     mine = {
         "title": f"🔴 {name} · {len(ours_roster)} pilots",
-        "description": "\n".join(roster_lines(ours_roster, out))[:4000],
+        "description": "\n".join(roster_lines(ours_roster, destroyed, now))[:4000],
         "color": RED,
     }
     enemy = {
