@@ -20,16 +20,26 @@ def test_destroyed_ships_show_struck_through_until_theyre_back() -> None:
     posts = [
         destroyed("a", "Battleship", NOW + timedelta(hours=5)),
         destroyed("b", "Miner", NOW - timedelta(hours=1)),
+        destroyed("c", "Battleship", NOW - timedelta(hours=2)),  # back, but not put back in yet
+        destroyed("c", "Transport", NOW + timedelta(hours=3)),
     ]
     out = scoreboard.out_ships(posts, "w", NOW)
-    assert list(out) == [("a", "Battleship")]  # b's miner is already back
+    assert sorted(out) == [("a", "Battleship"), ("c", "Transport")]
     roster = {
         "a": {"name": "Aurora", "ships": [["Transport", 6]]},
-        "b": {"name": "Cygnus", "ships": [["Miner", 5]]},
+        "b": {"name": "Cygnus", "ships": [["Battleship", 7], ["Miner", 5]]},
+        "c": {"name": "Draco", "ships": []},
+        "d": {"name": "Eris", "ships": [["Battleship", 6]]},
     }
-    lines = scoreboard.roster_lines(roster, out)
-    back = int((NOW + timedelta(hours=5)).timestamp())
-    assert lines == [f"**Aurora** ┃ ~~🔴 BS6~~ 💀 <t:{back}:R>  🟡 TS6", "**Cygnus** ┃ 🟣 MN5"]
+    lines = scoreboard.roster_lines(roster, scoreboard.destroyed_ships(posts, "w"), NOW)
+    a_back = int((NOW + timedelta(hours=5)).timestamp())
+    c_back = int((NOW + timedelta(hours=3)).timestamp())
+    assert lines == [
+        f"**Aurora** ┃ ~~🔴 BS6~~ 💀 <t:{a_back}:R>  🟡 TS6",
+        "**Cygnus** ┃ 🔴 BS7  🟣 MN5",
+        f"**Draco** ┃ 🔴 BS6 ⏸️ not back in  ~~🟡 TS6~~ 💀 <t:{c_back}:R>",  # both losses show
+        "**Eris** ┃ 🔴 BS6  🟡🟣 ⏸️ not in",
+    ]
 
 
 def test_win_chance_follows_the_lead_and_the_clock() -> None:
