@@ -16,11 +16,19 @@ from typing import Any
 
 from . import settings, ws_ops
 from .whitestar import SHIPS_PREFIX
+from .ws_signups import asset_url
 
 KEY = "scoreboard:"
 PREP = timedelta(hours=12)  # the battle begins 12 hours after the start
 SHORT = {"Battleship": "BS", "Transport": "TS", "Miner": "MN", "Flagship": "FS"}
-RED = 0xD62830
+DOT = {"Battleship": "🔴", "Transport": "🟡", "Miner": "🟣"}  # red, yellow, purple
+SUPPORT = ("Transport", "Miner")
+RED, GRAY = 0xD62830, 0x4F545C
+BRAND = "TITANS OF TERROR · WHITE STAR COMMAND"
+LEGEND = (
+    "🔴 Battleship  🟡 Transport  🟣 Miner  💀 destroyed, back in …  ·  Updates every minute · the win "
+    "chance is a rough guess from score, time, ships in the fight, levels and records"
+)
 
 
 def config() -> dict[str, Any]:
@@ -60,17 +68,32 @@ def avg_battleship(roster: dict[str, Any]) -> float | None:
     return sum(levels) / len(levels) if levels else None
 
 
-def win_chance(us: int, them: int, left: float, bs_us: float | None, bs_them: float | None,
-               rate_us: float, rate_them: float) -> float:  # fmt: skip
+def readiness(roster: dict[str, Any], players: int) -> dict[str, Any]:
+    """How much of a full lineup is in the fight: every pilot with a battleship and a support
+    ship (transport or miner). The live file lists only ships in the star, so a destroyed or
+    never-sent ship counts as missing. Battleships weigh double. {"bs", "support", "players",
+    "ready" 0-1}."""
+    bs = sum(1 for p in roster.values() if any(k == "Battleship" for k, _l in p.get("ships") or []))
+    sup = sum(1 for p in roster.values() if any(k in SUPPORT for k, _l in p.get("ships") or []))
+    n = max(players, len(roster), 1)
+    return {"bs": bs, "support": sup, "players": n, "ready": (2 * bs + sup) / (3 * n)}
+
+
+def win_chance(
+    us: int, them: int, left: float, bs_us: float | None, bs_them: float | None,
+    rate_us: float, rate_them: float, ready_us: float = 1.0, ready_them: float = 1.0,
+) -> float:  # fmt: skip
     """A rough chance we win, 0-1: the lead weighed against how much can still change (more
-    time left, more swing), with a nudge for higher battleship levels and better records that
-    counts for more the more time is left."""
+    time left, more swing); a nudge for higher battleship levels and better records that counts
+    for more the more time is left; and how much of each lineup is in the fight right now (ships
+    lost or never sent)."""
     left = min(max(left, 0.0), 1.0)
     swing = max(2.0, (us + them + 6) * math.sqrt(max(left, 0.02)))
     z = (us - them) / swing
     if bs_us is not None and bs_them is not None:
         z += 0.35 * (bs_us - bs_them) * left
     z += 1.5 * (rate_us - rate_them) * left
+    z += 2.0 * (ready_us - ready_them) * max(left, 0.15)
     p = 1 / (1 + math.exp(-1.7 * z))
     return min(max(p, 0.03), 0.97)
 
@@ -79,9 +102,9 @@ def _ts(t: datetime, style: str = "R") -> str:
     return f"<t:{int(t.timestamp())}:{style}>"
 
 
-def _bar(p: float, width: int = 12) -> str:
+def _bar(p: float, width: int = 10) -> str:
     n = round(p * width)
-    return "▰" * n + "▱" * (width - n)
+    return "🟥" * n + "⬛" * (width - n)
 
 
 def out_ships(
@@ -113,12 +136,12 @@ def roster_lines(roster: dict[str, Any], out: dict[tuple[str, str], tuple[dateti
         for (who, kind), (_b, lvl) in out.items():
             if who == pid and kind not in {k for k, _l in ships}:
                 ships.append((kind, lvl))
-        for kind, lvl in sorted(ships, key=lambda s: ["Battleship", "Transport", "Miner"].index(s[0])
-                                if s[0] in ("Battleship", "Transport", "Miner") else 9):  # fmt: skip
-            tag = f"{SHORT.get(kind, kind[:2].upper())}{lvl or ''}"
+        order = ["Battleship", "Transport", "Miner"]
+        for kind, lvl in sorted(ships, key=lambda s: order.index(s[0]) if s[0] in order else 9):
+            tag = f"{DOT.get(kind, '⚪')} {SHORT.get(kind, kind[:2].upper())}{lvl or ''}"
             gone = out.get((pid, kind))
-            bits.append(f"~~{tag}~~ 💀 back {_ts(gone[0])}" if gone else tag)
-        lines.append(f"**{p['name'][:20]}** · " + (" · ".join(bits) if bits else "no ships seen"))
+            bits.append(f"~~{tag}~~ 💀 {_ts(gone[0])}" if gone else tag)
+        lines.append(f"**{p['name'][:20]}** ┃ " + ("  ".join(bits) if bits else "*no ships in the star*"))
     return lines
 
 
@@ -164,39 +187,59 @@ def build(store: Any, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
     span = max((end - battle).total_seconds(), 1)
     left = 1.0 if now < battle else max(0.0, (end - now).total_seconds() / span)
     bs_us, bs_them = avg_battleship(ours_roster), avg_battleship(theirs_roster)
-    p = win_chance(us, them, left, bs_us, bs_them, _rate(rec_us), _rate(rec_them))
-    out_us = sum(1 for (pid, _k) in out if pid in ours_roster)
-    out_them = sum(1 for (pid, _k) in out if pid in theirs_roster)
+    r_us = readiness(ours_roster, len(state.get("players") or []))
+    r_them = readiness(theirs_roster, len(theirs_roster))
+    p = win_chance(us, them, left, bs_us, bs_them, _rate(rec_us), _rate(rec_them),
+                   r_us["ready"], r_them["ready"] if theirs_roster else r_us["ready"])  # fmt: skip
 
     def rec_text(r: tuple[int, int, int]) -> str:
         return f"{r[0]}–{r[1]}" + (f"–{r[2]}" if r[2] else "")
 
-    lines = [
-        f"## {cfg['name']} **{us}** – **{them}** {opp}",
-        (
-            f"⏳ Prep ends {_ts(battle)} · match ends {_ts(end, 'f')}"
-            if now < battle
-            else f"⏳ Ends **{_ts(end)}** ({_ts(end, 'f')})"
-        ),
-        f"🎲 Win chance: **{round(p * 100)}%** {_bar(p)}",
-        f"📊 Records: {cfg['name']} **{rec_text(rec_us)}** · {opp} **{rec_text(rec_them)}**",
+    def ready_text(r: dict[str, Any]) -> str:
+        n = r["players"]
+        return f"**{round(r['ready'] * 100)}%** (🔴 {r['bs']}/{n} · 🟡🟣 {r['support']}/{n})"
+
+    name = cfg["name"]
+    when = (f"Prep ends {_ts(battle)} · match ends {_ts(end, 'f')}" if now < battle
+            else f"Ends **{_ts(end)}** · {_ts(end, 'f')}")  # fmt: skip
+    head = [
+        f"# {name}  {us}  ⚔️  {them}  {opp}",
+        f"⏳ {when}",
+        "",
+        f"**Win chance  {round(p * 100)}%**",
+        f"{_bar(p)}",
+        "",
+        f"📊 **Records**   {name} {rec_text(rec_us)}  ┃  {opp} {rec_text(rec_them)}",
     ]
     if bs_us is not None and bs_them is not None:
-        lines.append(f"🚀 Avg battleship: {cfg['name']} **{bs_us:.1f}** · {opp} **{bs_them:.1f}**")
-    lines.append(f"💀 Ships out: {cfg['name']} **{out_us}** · {opp} **{out_them}**")
-    fields = _fields(f"{cfg['name']} ({len(ours_roster)})", roster_lines(ours_roster, out))
+        head.append(f"🚀 **Avg battleship**   {name} {bs_us:.1f}  ┃  {opp} {bs_them:.1f}")
+    head.append(f"🛡️ **Battle-ready**   {name} {ready_text(r_us)}")
+    if theirs_roster:
+        head.append(f"\u2003\u2003\u2003\u2003{opp} {ready_text(r_them)}")  # em spaces: Discord keeps them
+    header: dict[str, Any] = {
+        "author": {"name": f"Ф  {BRAND}"},
+        "title": f"{name.upper()} SCOREBOARD · WS#{state.get('number', '?')}",
+        "description": "\n".join(head),
+        "color": RED,
+    }
+    brand = asset_url("ws-brand.png")
+    if brand:
+        header["thumbnail"] = {"url": brand}
+        header["author"]["icon_url"] = brand
     theirs = (
         roster_lines(theirs_roster, out)
         if theirs_roster
-        else ["Ships show once the live White Star file has them."]
+        else ["*Ships show once the live White Star file has them.*"]
     )
-    fields += _fields(f"{opp} ({len(theirs_roster)})"[:250], theirs)
-    e = {
-        "title": f"{title} · WS#{state.get('number', '?')}",
-        "description": "\n".join(lines),
+    mine = {
+        "title": f"🔴 {name} · {len(ours_roster)} pilots",
+        "description": "\n".join(roster_lines(ours_roster, out))[:4000],
         "color": RED,
-        "fields": fields[:25],
-        "footer": {"text": "Updates every minute · BS battleship, TS transport, MN miner · "
-                           "the win chance is a rough guess from score, time, levels and records"},
-    }  # fmt: skip
-    return {"embeds": [e]}
+    }
+    enemy = {
+        "title": f"⚫ {opp} · {len(theirs_roster)} pilots"[:256],
+        "description": "\n".join(theirs)[:4000],
+        "color": GRAY,
+        "footer": {"text": LEGEND, **({"icon_url": brand} if brand else {})},
+    }
+    return {"embeds": [header, mine, enemy]}

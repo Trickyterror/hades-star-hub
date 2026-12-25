@@ -29,7 +29,7 @@ def test_destroyed_ships_show_struck_through_until_theyre_back() -> None:
     }
     lines = scoreboard.roster_lines(roster, out)
     back = int((NOW + timedelta(hours=5)).timestamp())
-    assert lines == [f"**Aurora** · ~~BS6~~ 💀 back <t:{back}:R> · TS6", "**Cygnus** · MN5"]
+    assert lines == [f"**Aurora** ┃ ~~🔴 BS6~~ 💀 <t:{back}:R>  🟡 TS6", "**Cygnus** ┃ 🟣 MN5"]
 
 
 def test_win_chance_follows_the_lead_and_the_clock() -> None:
@@ -52,3 +52,17 @@ def test_no_running_match_says_so() -> None:
     cfg = {"channel": "1", "corp": "c", "team": "A", "name": "Kronos"}
     body = scoreboard.build(Store(), cfg, NOW)
     assert "No Kronos White Star running right now" in body["embeds"][0]["description"]
+
+
+def test_ships_lost_or_never_sent_lower_the_win_chance() -> None:
+    full = {str(i): {"name": f"P{i}", "ships": [["Battleship", 6], ["Transport", 6]]} for i in range(10)}
+    lost = [["Miner", 6]]  # their battleship is out
+    short = {
+        str(i): {"name": f"P{i}", "ships": lost if i < 4 else [["Battleship", 6], ["Miner", 6]]}
+        for i in range(10)
+    }
+    r_full, r_short = scoreboard.readiness(full, 10), scoreboard.readiness(short, 10)
+    assert (r_full["bs"], r_full["support"], r_full["ready"]) == (10, 10, 1.0)
+    assert (r_short["bs"], r_short["support"]) == (6, 10) and round(r_short["ready"], 3) == 0.733
+    even = scoreboard.win_chance(10, 10, 0.5, 6.0, 6.0, 0.5, 0.5, r_full["ready"], r_short["ready"])
+    assert even > 0.6  # the other side is missing 4 battleships
