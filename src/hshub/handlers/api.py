@@ -9,7 +9,19 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from .. import corp_names, quantum, rse_board, runtime, search, settings, ws_activity, ws_match, ws_teams
+from .. import (
+    corp_names,
+    quantum,
+    rse_board,
+    runtime,
+    scoreboard,
+    search,
+    settings,
+    ws_activity,
+    ws_match,
+    ws_ops,
+    ws_teams,
+)
 from ..models import HEX64
 from ..store import name_key, rse_event_for_season, rse_season
 
@@ -790,7 +802,15 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             ]
             a_name, b_name = ws_teams.team_names(cid)
             team = {"A": a_name, "B": b_name}.get(str(match.get("team")))
-            return 200, {"match": ws_match.match_view(match, posts, team), "activity": posts[:300]}
+            out = {"match": ws_match.match_view(match, posts, team), "activity": posts[:300], "live": None}
+            state = store.ws_boards(ws_ops.STATE_PREFIX + wid)
+            if state and state.get("corporation_id") == cid and state.get("status") == "running":
+                try:  # a followed White Star still running: where it stands right now
+                    letter = str(match.get("team") or "")
+                    out["live"] = scoreboard.live_view(store, state, letter, team or "", now_utc())
+                except Exception:
+                    runtime.log.exception("live White Star view unavailable")
+            return 200, out
         if name == "ws_activity":
             return 200, {"activity": store.white_star_activity(_limit(qs, 100, 500))}
     return 404, {"message": "not found"}

@@ -136,6 +136,43 @@ def out_ships(
     return {k: v for k, v in destroyed_ships(activity, wid).items() if v[0] > now}
 
 
+def slots(
+    roster: dict[str, Any],
+    destroyed: dict[tuple[str, str], tuple[datetime, int]],
+    now: datetime | None = None,
+    end: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Each pilot's battleship and support ship, by name: {"player_id", "name", "battleship",
+    "support"}, each {"state", "type", "level", "back"}. state: "in" (in the star), "out"
+    (destroyed, back at "back"), "gone" (destroyed, can't come back before the end), "back"
+    (back but not put back in) or "none" (never sent). The live file lists only ships in the star."""
+    out = []
+    for pid, p in sorted(roster.items(), key=lambda x: x[1]["name"].casefold()):
+        here = {str(k): int(lv) for k, lv in p.get("ships") or []}
+        mine = {k: v for (who, k), v in destroyed.items() if who == pid}
+        row: dict[str, Any] = {"player_id": pid, "name": p["name"]}
+        for slot in ("battleship", "support"):
+            kinds = ["Battleship"] if slot == "battleship" else list(SUPPORT)
+            in_star = next((k for k in kinds if k in here), None)
+            lost = max(((k, mine[k]) for k in kinds if k in mine), key=lambda x: x[1][0], default=None)
+            if in_star:
+                row[slot] = {"state": "in", "type": in_star, "level": here[in_star], "back": None}
+            elif lost:
+                kind, (back, lvl) = lost
+                state = (
+                    "gone"
+                    if end is not None and back >= end
+                    else "out"
+                    if now is None or back > now
+                    else "back"
+                )
+                row[slot] = {"state": state, "type": kind, "level": lvl or None, "back": back.isoformat()}
+            else:
+                row[slot] = {"state": "none", "type": None, "level": None, "back": None}
+        out.append(row)
+    return out
+
+
 def roster_lines(
     roster: dict[str, Any],
     destroyed: dict[tuple[str, str], tuple[datetime, int]],
@@ -143,32 +180,27 @@ def roster_lines(
     end: datetime | None = None,
 ) -> list[str]:
     """Each pilot with a battleship and a support ship: in the star (🔴 BS6), destroyed and
-    counting down to its return (struck through), back but not put back in the star yet, or
-    never sent. The live file lists only ships in the star."""
+    counting down to its return (struck through), out for the match, back but not put back in
+    the star yet, or never sent."""
     lines = []
-    for pid, p in sorted(roster.items(), key=lambda x: x[1]["name"].casefold()):
-        here = {str(k): int(lv) for k, lv in p.get("ships") or []}
-        mine = {k: v for (who, k), v in destroyed.items() if who == pid}
+    for row in slots(roster, destroyed, now, end):
         bits = []
-        for slot in ("Battleship", "support"):
-            kinds = ["Battleship"] if slot == "Battleship" else list(SUPPORT)
-            in_star = next((k for k in kinds if k in here), None)
-            if in_star:
-                bits.append(f"{DOT[in_star]} {SHORT[in_star]}{here[in_star]}")
+        for slot in ("battleship", "support"):
+            x = row[slot]
+            if x["state"] == "none":
+                bits.append("🔴 ⏸️ not in" if slot == "battleship" else "🟡🟣 ⏸️ not in")
                 continue
-            lost = max(((k, mine[k]) for k in kinds if k in mine), key=lambda x: x[1][0], default=None)
-            if lost:
-                kind, (back, lvl) = lost
-                tag = f"{DOT[kind]} {SHORT[kind]}{lvl or ''}"
-                if end is not None and back >= end:
-                    bits.append(f"~~{tag}~~ 💀 out for the match")
-                elif now is None or back > now:
-                    bits.append(f"~~{tag}~~ 💀 {_ts(back)}")
-                else:
-                    bits.append(f"{tag} ⏸️ not back in")
-            else:
-                bits.append("🔴 ⏸️ not in" if slot == "Battleship" else "🟡🟣 ⏸️ not in")
-        lines.append(f"**{p['name'][:20]}** ┃ " + "  ".join(bits))
+            tag = f"{DOT[x['type']]} {SHORT[x['type']]}{x['level'] or ''}"
+            back = _t(x["back"])
+            bits.append(
+                {
+                    "in": tag,
+                    "gone": f"~~{tag}~~ 💀 out for the match",
+                    "out": f"~~{tag}~~ 💀 {_ts(back)}" if back else f"~~{tag}~~ 💀",
+                    "back": f"{tag} ⏸️ not back in",
+                }[x["state"]]
+            )
+        lines.append(f"**{row['name'][:20]}** ┃ " + "  ".join(bits))
     return lines
 
 
@@ -184,18 +216,13 @@ def _fields(title: str, lines: list[str]) -> list[dict[str, Any]]:
     return out
 
 
-def build(store: Any, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
-    """The scoreboard post for the team's running White Star (or a note that none is)."""
-    title = f"⚔️ {cfg['name']} scoreboard"
-    active = [r for r in store.corp_channel_active_white_stars(cfg["corp"]) if r.get("team") == cfg["team"]]
-    state = store.ws_boards(ws_ops.STATE_PREFIX + active[0]["white_star_id"]) if active else None
-    if not state or state.get("status") != "running":
-        e = {"title": title, "description": f"No {cfg['name']} White Star running right now. "
-             "This post comes alive when the next one starts.", "color": RED}  # fmt: skip
-        return {"embeds": [e]}
+def snapshot(store: Any, state: dict[str, Any], team: str, name: str, now: datetime) -> dict[str, Any]:
+    """Where a followed White Star stands now: score, times, both rosters and their ships, records,
+    average battleships, battle-ready and the win chance (shared by the post and the site)."""
+    cid = state["corporation_id"]
     wid, opp = state["white_star_id"], state.get("opponent") or "the enemy"
     start = _t(state["started_at"]) or now
-    board = store.ws_boards(SHIPS_PREFIX + cfg["corp"]) or {}
+    board = store.ws_boards(SHIPS_PREFIX + cid) or {}
     live = next((m for m in board.get("matches") or []
                  if (t := _t(m.get("start"))) and abs((t - start).total_seconds()) <= 600), None)  # fmt: skip
     end = _t((live or {}).get("end")) or start + timedelta(days=5)
@@ -206,8 +233,8 @@ def build(store: Any, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
     theirs_roster = (live or {}).get("theirs") or {}
     destroyed = destroyed_ships(store.white_star_activity(3000), wid)
     opp_id = state.get("opponent_id") or (live or {}).get("opponent_id") or ""
-    mine_rows = store.corp_white_stars(cfg["corp"], 300)
-    team_rows = [r for r in mine_rows if r.get("team") in (cfg["name"], cfg["team"])] or mine_rows
+    mine_rows = store.corp_white_stars(cid, 300)
+    team_rows = [r for r in mine_rows if r.get("team") in (name, team)] or mine_rows
     rec_us = record(team_rows, wid)
     rec_them = record(store.corp_white_stars(opp_id, 300), wid) if opp_id else (0, 0, 0)
     battle = start + PREP
@@ -218,6 +245,49 @@ def build(store: Any, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
     r_them = readiness(theirs_roster, len(theirs_roster))
     p = win_chance(us, them, left, bs_us, bs_them, _rate(rec_us), _rate(rec_them),
                    r_us["ready"], r_them["ready"] if theirs_roster else r_us["ready"])  # fmt: skip
+
+    return {
+        "opponent": opp, "start": start, "end": end, "battle": battle, "score": (us, them),
+        "ours_roster": ours_roster, "theirs_roster": theirs_roster, "destroyed": destroyed,
+        "rec_us": rec_us, "rec_them": rec_them, "bs_us": bs_us, "bs_them": bs_them,
+        "ready_us": r_us, "ready_them": r_them, "win": p,
+    }  # fmt: skip
+
+
+def live_view(store: Any, state: dict[str, Any], team: str, name: str, now: datetime) -> dict[str, Any]:
+    """The site's live section for a running followed White Star (plain values only)."""
+    snap = snapshot(store, state, team, name, now)
+    end = snap["end"]
+
+    def ready(r: dict[str, Any]) -> dict[str, Any]:
+        return {k: r[k] for k in ("bs", "support", "players", "ready")}
+
+    return {
+        "score": list(snap["score"]), "end": end.isoformat(), "battle_begins": snap["battle"].isoformat(),
+        "win_chance": round(snap["win"], 3), "record": list(snap["rec_us"]),
+        "opponent_record": list(snap["rec_them"]), "avg_battleship": snap["bs_us"],
+        "opponent_avg_battleship": snap["bs_them"], "ready": ready(snap["ready_us"]),
+        "opponent_ready": ready(snap["ready_them"]) if snap["theirs_roster"] else None,
+        "ours": slots(snap["ours_roster"], snap["destroyed"], now, end),
+        "theirs": slots(snap["theirs_roster"], snap["destroyed"], now, end),
+    }  # fmt: skip
+
+
+def build(store: Any, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """The scoreboard post for the team's running White Star (or a note that none is)."""
+    title = f"⚔️ {cfg['name']} scoreboard"
+    active = [r for r in store.corp_channel_active_white_stars(cfg["corp"]) if r.get("team") == cfg["team"]]
+    state = store.ws_boards(ws_ops.STATE_PREFIX + active[0]["white_star_id"]) if active else None
+    if not state or state.get("status") != "running":
+        e = {"title": title, "description": f"No {cfg['name']} White Star running right now. "
+             "This post comes alive when the next one starts.", "color": RED}  # fmt: skip
+        return {"embeds": [e]}
+    snap = snapshot(store, state, cfg["team"], cfg["name"], now)
+    opp, end, battle = snap["opponent"], snap["end"], snap["battle"]
+    us, them = snap["score"]
+    ours_roster, theirs_roster, destroyed = snap["ours_roster"], snap["theirs_roster"], snap["destroyed"]
+    rec_us, rec_them, bs_us, bs_them = snap["rec_us"], snap["rec_them"], snap["bs_us"], snap["bs_them"]
+    r_us, r_them, p = snap["ready_us"], snap["ready_them"], snap["win"]
 
     def rec_text(r: tuple[int, int, int]) -> str:
         return f"{r[0]}–{r[1]}" + (f"–{r[2]}" if r[2] else "")

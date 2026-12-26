@@ -742,6 +742,69 @@ function battleGrid(m) {
   ];
 }
 
+// ---- A running followed White Star, live: score, win chance, both sides' ships ----------------
+const SHIP_SHORT = { Battleship: "BS", Transport: "TS", Miner: "MN" };
+const SHIP_CLASS = { Battleship: "ship-bs", Transport: "ship-ts", Miner: "ship-mn" };
+
+function shipChip(x, slot) {
+  if (x.state === "none") return h("span", { class: "chip ship-none" }, slot === "battleship" ? "No battleship in" : "No support ship in");
+  const tag = `${SHIP_SHORT[x.type] || x.type}${x.level ? x.level : ""}`;
+  const cls = `chip ${SHIP_CLASS[x.type] || ""}`;
+  if (x.state === "in") return h("span", { class: cls, title: `${x.type} in the star` }, tag);
+  if (x.state === "gone") return h("span", { class: `${cls} ship-down` }, h("s", {}, tag), " 💀 out for the match");
+  if (x.state === "out") return h("span", { class: `${cls} ship-down`, title: fmtDate(x.back) }, h("s", {}, tag), ` 💀 back ${fmtRelative(x.back)}`);
+  return h("span", { class: `${cls} ship-idle`, title: "Back, but not put back in the star" }, tag, " · not back in");
+}
+
+function liveRoster(title, rows, cls) {
+  return h("div", { class: `panel live-side ${cls}` },
+    h("h3", {}, title),
+    rows.length
+      ? h("ul", { class: "live-roster" }, rows.map((r) => h("li", {},
+          h("span", { class: "live-name" }, playerLink(r.player_id, r.name)),
+          h("span", { class: "live-ships" }, shipChip(r.battleship, "battleship"), shipChip(r.support, "support")))))
+      : h("p", { class: "muted" }, "Ships show once the live White Star file has them."));
+}
+
+function liveSection(live, m) {
+  const pct = Math.round(live.win_chance * 100);
+  const rec = (r) => `${r[0]}–${r[1]}${r[2] ? `–${r[2]}` : ""}`;
+  const ready = (r) => (r ? `${Math.round(r.ready * 100)}% · battleships ${r.bs}/${r.players} · support ${r.support}/${r.players}` : "–");
+  const prep = new Date(live.battle_begins) > new Date();
+  const us = m.team_name || "Us";
+  return h("section", { class: "live", "aria-live": "polite" },
+    h("h2", {}, h("span", { class: "badge running" }, "Live"), " Right now"),
+    h("div", { class: "stats" },
+      h("div", {}, h("span", { class: "big" }, `${live.score[0]}–${live.score[1]}`), h("span", {}, "Score")),
+      h("div", {}, h("span", { class: "big" }, prep ? fmtRelative(live.battle_begins) : fmtRelative(live.end)), h("span", {}, prep ? "Battle begins" : "Ends")),
+      h("div", {}, h("span", { class: "big gold" }, `${pct}%`), h("span", {}, "Win chance (a rough guess)"),
+        h("div", { class: "winbar", role: "img", "aria-label": `Win chance ${pct}%` }, h("span", { style: `width:${pct}%` })))),
+    h("p", { class: "small muted" },
+      `Records: ${us} ${rec(live.record)} · ${m.opponent_name} ${rec(live.opponent_record)}`,
+      live.avg_battleship !== null && live.opponent_avg_battleship !== null
+        ? ` · Avg battleship: ${us} ${live.avg_battleship.toFixed(1)} · ${m.opponent_name} ${live.opponent_avg_battleship.toFixed(1)}` : ""),
+    h("p", { class: "small muted" }, `Battle-ready: ${us} ${ready(live.ready)} · ${m.opponent_name} ${ready(live.opponent_ready)}`),
+    h("div", { class: "live-grid" },
+      liveRoster(`${us} · ${live.ours.length} pilots`, live.ours, "ours"),
+      liveRoster(`${m.opponent_name} · ${live.theirs.length} pilots`, live.theirs, "theirs")),
+    h("p", { class: "small muted" }, "Updates every minute. Battleship red, transport yellow, miner purple. The win chance weighs the score, time left, ships in the fight, levels and records."));
+}
+
+let liveTimer = null;
+function keepLive(wid, cid, node, m) {
+  clearTimeout(liveTimer);
+  const here = location.hash;
+  liveTimer = setTimeout(async () => {
+    if (location.hash !== here || !node.isConnected) return;
+    const data = await api(`/api/whitestars/${wid}/${cid}`);
+    if (data && data.live) {
+      const fresh = liveSection(data.live, data.match);
+      node.replaceWith(fresh);
+      keepLive(wid, cid, fresh, data.match);
+    } else if (data) render(); // it just ended: show the final page
+  }, 60000);
+}
+
 async function viewMatch(wid, cid) {
   const data = await api(`/api/whitestars/${wid}/${cid}`);
   if (!data) return [h("h1", {}, "White Star not found"), h("p", { class: "muted" }, "Only White Stars posted in our corps' channels have a match page.")];
@@ -752,6 +815,8 @@ async function viewMatch(wid, cid) {
   // A kills column for each ship type: the usual four, plus any other the game names.
   const seenTypes = new Set(m.players.flatMap((p) => Object.keys(p.kill_ships || {})));
   const killTypes = [...new Set(["Battleship", "Transport", "Miner", "Flagship", ...seenTypes])];
+  const live = !done && data.live ? liveSection(data.live, m) : null;
+  if (live) keepLive(wid, cid, live, m);
   return [
     h("p", { class: "muted" }, corpLink(m.corporation_id, m.corporation_name), " › White Star"),
     h("h1", {}, `${m.team_name || "White Star"} vs `, m.opponent_id ? corpLink(m.opponent_id, m.opponent_name) : m.opponent_name),
@@ -760,6 +825,8 @@ async function viewMatch(wid, cid) {
         : [h("span", { class: "badge running" }, "In progress"), m.scheduled_end ? ` · ends ${fmtDate(m.scheduled_end)} (${fmtRelative(m.scheduled_end)})` : ""],
       m.started_at ? ` · started ${fmtDate(m.started_at)}` : "",
       m.is_underdog ? [" · ", h("span", { class: "badge" }, "Underdog")] : ""),
+    live,
+    live ? h("h2", {}, "Match so far") : null,
     h("div", { class: "stats" },
       h("div", {}, h("span", { class: "big" }, done ? `${m.score}–${m.opponent_score}` : "–"), h("span", {}, "Score")),
       h("div", {}, h("span", { class: "big" }, fmtNum(t.kills)), h("span", {}, "Enemy ships destroyed")),

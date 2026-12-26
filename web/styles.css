@@ -340,3 +340,24 @@ table.grid .grid-hit.bad { background: rgba(214, 40, 48, .22); }
 table.sortable tfoot td { border-top: 2px solid var(--line, #2a3442); background: rgba(255, 255, 255, 0.03); }
 ul.boosts { list-style: none; margin: 2px 0 0; padding: 0; font-size: .85em; white-space: nowrap; }
 ol.top-three { list-style: none; margin: 0; padding: 0; white-space: nowrap; font-size: .9em; }
+
+/* Live White Star */
+.live { margin: 1rem 0 1.5rem; }
+.winbar { margin-top: .45rem; height: 6px; border-radius: 3px; background: rgba(120, 140, 190, .2); overflow: hidden; }
+.winbar > span { display: block; height: 100%; background: var(--red); border-radius: 3px; }
+.live-grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); margin-top: .75rem; }
+.live-side { padding: .75rem 1rem; }
+.live-side.ours { border-top: 3px solid var(--red); }
+.live-side.theirs { border-top: 3px solid var(--muted); }
+.live-side h3 { margin: 0 0 .5rem; font-size: 1rem; }
+.live-roster { list-style: none; margin: 0; padding: 0; }
+.live-roster li { display: flex; justify-content: space-between; gap: .5rem; padding: .3rem 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.live-roster li:first-child { border-top: 0; }
+.live-ships { display: flex; gap: .35rem; flex-wrap: wrap; }
+.chip { font-size: .8rem; padding: .1rem .45rem; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ship-bs { border-color: #e5484d; color: #ff8a8d; }
+.ship-ts { border-color: #e2b93b; color: #f5d36b; }
+.ship-mn { border-color: #9b6cf0; color: #c4a6ff; }
+.ship-down { opacity: .85; background: rgba(0, 0, 0, .25); }
+.ship-idle { border-style: dashed; }
+.ship-none { color: var(--muted); border-style: dashed; }
