@@ -853,13 +853,19 @@ class MemoryStore:
         return self.ws_rows.pop((corp_id, slot, cycle, discord_id), None) is not None
 
     def record_quantum_star_event(self, ev: Any, part: int = 0) -> bool:
-        from .quantum import after_end, updates_state
+        from .quantum import after_end, qs_people, updates_state
 
         e = ev.entry()
         key = (e["corporation_id"], f"{e['at']}#{e['event_type']}" + (f"#{part}" if part else ""))
         if key in self.qs_events:
             return False
         self.qs_events[key] = json.loads(json.dumps(e))
+        for pid, name in qs_people(ev):  # new members often show up here first
+            cur = self.players.get(pid)
+            if cur is None or cur["_ts"] <= e["at"]:
+                self.players[pid] = {
+                    "player_id": pid, "name": name, "corporation_id": e["corporation_id"], "_ts": e["at"]
+                }  # fmt: skip
         cur = self.qs_states.get(e["corporation_id"])
         if updates_state(ev) and (cur is None or cur["updated"] < e["at"]):
             self.qs_states[e["corporation_id"]] = ev.state()

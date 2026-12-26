@@ -55,6 +55,17 @@ def players_in(raw: dict[str, Any]) -> tuple[dict[str, str], ...]:
     return tuple(out)
 
 
+def qs_people(ev: Any) -> list[tuple[str, str]]:
+    """The corp's own members a Quantum Star post names (whoever acted, whose gate, the gate
+    member list), once each: a Quantum Star holds no one from another corp."""
+    seen: dict[str, str] = {}
+    for p in ev.players:
+        seen.setdefault(p["player_id"], p["name"])
+    for m in ev.gate_members or ():
+        seen.setdefault(m.player_id, m.name)
+    return list(seen.items())
+
+
 def is_quantum_event(etype: str | None) -> bool:
     return bool(etype and _TYPE.match(etype))
 
