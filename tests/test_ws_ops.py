@@ -317,7 +317,9 @@ def test_game_return_time_and_who_got_the_kill(store: Any) -> None:
     )
     state = store.ws_boards(ws_ops.STATE_PREFIX + WID)
     assert state["killers"] == {"Pilot 1": 1}
-    assert "⚔️ Most kills: **Pilot 1** (1)" in ws_ops.highlights(state)
+    assert "⚔️ Top guns: 🥇 **Pilot 1** (1)" in ws_ops.highlights(state)
+    three = ws_ops.highlights({**state, "killers": {"a": 1, "b": 5, "c": 3, "d": 3}})
+    assert "🥇 **b** (5) · 🥈 **c** (3) · 🥉 **d** (3)" in three
 
 
 def test_transport_levels_from_the_live_file(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -520,9 +522,11 @@ def test_closing_post_record_and_runs() -> None:
         "our 2nd win in a row against them."
     )
     assert lines[2] == "🔥 Kronos's run: 2 wins in a row."  # Gaia's win on the 8th isn't Kronos's
+    assert lines[3] == "📈 Kronos's record now: **3–2–0** (won–lost–drawn)."  # A's rows only
     lost = ws_ops.result_lines({**state, "score": [9, 9]}, match, history[:-1])  # not recorded yet
     assert lost[0] == "🌟 **Nova!** **Kronos** drew with **Internationals** **9–9**."
-    assert len(lost) == 2
+    assert lost[-1] == "📈 Kronos's record now: **2–2–1** (won–lost–drawn)."  # counts this draw
+    assert len(lost) == 3
 
 
 def test_thread_name_has_the_year_and_the_opening_has_the_opponents_record() -> None:
