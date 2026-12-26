@@ -890,6 +890,7 @@ class DynamoStore:
         return "Attributes" in res
 
     def record_quantum_star_event(self, ev: Any, part: int = 0) -> bool:
+        from .quantum import qs_people
 
         e = ev.entry()
         cid, at = e["corporation_id"], e["at"]
@@ -911,6 +912,8 @@ class DynamoStore:
                 raise
             return False
         self.update_quantum_state(ev)
+        for pid, name in qs_people(ev):  # new members often show up here first
+            self._upsert_player(pid, name, cid, at)
         return True
 
     def update_quantum_state(self, ev: Any) -> None:

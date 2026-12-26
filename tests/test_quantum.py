@@ -145,6 +145,9 @@ def test_rushes_and_artifacts_keep_who(store: Any) -> None:
     pick = store.quantum_star_events(1)[0]
     assert [(p["role"], p["name"]) for p in pick["players"]] == [("Player", "ElGabe"), ("GateOwner", "Wags")]
     assert pick["details"] == {"ArtifactType": "Weapon", "ArtifactLevel": 10}
+    # a new member seen only in Quantum Star posts can be found (for /link) as one of ours
+    assert [p["corporation_id"] for p in store.find_player("ElGabe")] == [TITANS]
+    assert "Wags" in {m["name"] for m in store.corp_members(TITANS)}
     process(store, schedule("2026-12-15T03:00:00Z", "2026-12-19T17:22:51Z", rushed=96))
     _, body = route("/api/quantumstars", {}, store)
     (rush,) = body["corps"][0]["rushes"]
