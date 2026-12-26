@@ -359,6 +359,31 @@ def run_monthly_digest(store: Any, rest: Rest, cfg: dict[str, Any], now: datetim
     return 1
 
 
+def _gate_pings(store: Any, rest: Any, cfg: dict[str, str], mine: list[dict[str, Any]], now: datetime) -> int:
+    """Ping a member whose jump gate holds 8 quantum boosted artifacts to swap them out."""
+    gates = qs_alerts.full_gates(mine, now)
+    key = qs_alerts.GATES_PREFIX + cfg["corp"]
+    pinged = list((store.ws_boards(key) or {}).get("pinged") or [])
+    links = {g[0]: store.player_link_holder(g[0]) for g in gates or []}
+    due, keep = qs_alerts.gate_pings(pinged, gates, links)
+    done = [p for p in keep if p not in {m["key"] for m in due}]
+    posted = 0
+    for m in due:
+        status, body = rest.call(
+            "POST",
+            f"/channels/{cfg['channel']}/messages",
+            {"content": m["content"][:2000], "allowed_mentions": {"parse": [], "users": m["users"]}},
+        )
+        if status >= 300:
+            runtime.log_event("qs_gate_ping_failed", status=status, error=json.dumps(body)[:300])
+            continue
+        done.append(m["key"])
+        posted += 1
+    if sorted(done) != sorted(pinged):
+        store.ws_save_boards(key, {"pinged": sorted(done)})
+    return posted
+
+
 def _wrapup(
     store: Any,
     rest: Rest,
@@ -440,6 +465,8 @@ def run_qs_alerts(store: Any, rest: Rest, now: datetime, schedule: dict[str, Any
         if sorted(sent) != sorted(alert.get("sent") or []) or new.get("end") != alert.get("end"):
             store.ws_save_boards(key, {"end": new.get("end"), "sent": sorted(sent)})
         posted += _wrapup(store, rest, cfg, states.get(cfg["corp"]) or {}, mine, now)
+        if cfg["channel"] == first["channel"]:  # one ping per member, in the corp's first channel
+            posted += _gate_pings(store, rest, cfg, mine, now)
     for e in events or []:  # the game's base posts are new: log their shape as they arrive
         if (
             e["event_type"] == qs_alerts.BASE_DESTROYED

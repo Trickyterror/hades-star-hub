@@ -319,3 +319,40 @@ def wrapup(flare: dict[str, Any], corp_name: str, url: str | None) -> str:
         lines.append("No base, boost or shipment posts came in for this one.")
     lines += ["", "Well fought, Titans. ⚔️" + (f"\n{url}" if url else "")]
     return "\n".join(lines)
+
+
+GATE_FULL = 8  # quantum boosted artifacts a jump gate holds
+GATES_PREFIX = "qsgates:"
+GATES_FRESH = timedelta(days=2)  # a gate count older than this is too old to ping on
+
+
+def full_gates(events: list[dict[str, Any]], now: datetime, full: int = GATE_FULL) -> list[list[Any]] | None:
+    """The jump gates holding `full` quantum boosted artifacts, from the newest post that lists
+    the gates: [[player id, name, artifacts, boosted]]. None when no post lists them lately."""
+    newest = max(
+        (e for e in events if (e.get("details") or {}).get("Gates")), key=lambda e: e["at"], default=None
+    )
+    if newest is None or (_t(newest["at"]) or now) < now - GATES_FRESH:
+        return None
+    return [g for g in newest["details"]["Gates"] if int(g[3]) >= full]
+
+
+def gate_pings(
+    pinged: list[str], gates: list[list[Any]] | None, links: dict[str, str | None]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Who to ping now (once per time their gate fills up) and who's pinged: a member drops off
+    once their gate isn't full any more, so a later fill pings again."""
+    if gates is None:
+        return [], pinged
+    out, now_full = [], [g[0] for g in gates]
+    for pid, name, _arts, boosted in gates:
+        if pid in pinged:
+            continue
+        who = f"<@{links[pid]}>" if links.get(pid) else f"**{name}**"
+        out.append({
+            "key": pid,
+            "users": [links[pid]] if links.get(pid) else [],
+            "content": f"🔄 {who}, your jump gate has **{boosted}** quantum boosted artifacts. "
+            "Swap out your quantum boosted artifacts.",
+        })  # fmt: skip
+    return out, now_full

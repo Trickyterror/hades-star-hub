@@ -237,3 +237,27 @@ def test_qsstatus_shows_the_ice_planet_only_in_an_ice_planet_flare_up() -> None:
     assert commands.ice_flareup(Store(running), "c", now)
     assert not commands.ice_flareup(Store(later), "c", now)  # the ice planet is next time
     assert not commands.ice_flareup(Store(None), "c", now)
+
+
+def test_a_full_jump_gate_pings_its_owner_once_until_it_isnt_full() -> None:
+    from hshub import quantum
+
+    a, b = "a" * 64, "b" * 64
+    gates = quantum.gates_of([
+        {"GateOwner": {"PlayerID": a, "PlayerName": "Aurora"}, "Artifacts": 8, "BoostedArtifacts": 8},
+        {"GateOwner": {"PlayerID": b, "PlayerName": "Cygnus"}, "Artifacts": 8, "BoostedArtifacts": 2},
+        {"GateOwner": {"PlayerID": "not-an-id", "PlayerName": "x"}, "Artifacts": 8, "BoostedArtifacts": 8},
+    ])  # fmt: skip
+    assert gates == [[a, "Aurora", 8, 8], [b, "Cygnus", 8, 2]]
+    now = datetime(2026, 12, 26, 18, 0, tzinfo=UTC)
+    post = {"at": (now - timedelta(minutes=5)).isoformat(), "details": {"Gates": gates}}
+    full = qs_alerts.full_gates([post], now)
+    assert full == [[a, "Aurora", 8, 8]]
+    due, pinged = qs_alerts.gate_pings([], full, {a: "123"})
+    assert [m["users"] for m in due] == [["123"]] and "<@123>" in due[0]["content"]
+    assert qs_alerts.gate_pings(pinged, full, {a: "123"})[0] == []  # once
+    assert qs_alerts.gate_pings(pinged, [], {})[1] == []  # swapped out: pings again next time
+    unlinked, _ = qs_alerts.gate_pings([], full, {a: None})
+    assert unlinked[0]["users"] == [] and "**Aurora**" in unlinked[0]["content"]
+    old = {**post, "at": (now - timedelta(days=3)).isoformat()}
+    assert qs_alerts.full_gates([old], now) is None
