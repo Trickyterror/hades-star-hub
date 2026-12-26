@@ -195,15 +195,18 @@ def on_post(store: Any, raw: dict[str, Any]) -> int:
             back = parse_ts(raw["ReturnTime"]) if raw.get("ReturnTime") else back
         killer: dict[str, Any] = raw["LastDamagedBy"] if isinstance(raw.get("LastDamagedBy"), dict) else {}
         by = str(killer.get("PlayerName") or "")[:64]
+        ends = state.get("ends_at")
+        gone = bool(ends) and back >= datetime.fromisoformat(ends)  # it can't come back before the match ends
         side = "losses" if our_ship else "kills"
         state[side][name] = state[side].get(name, 0) + 1
         if by and not our_ship:  # one of ours got the kill
             state.setdefault("killers", {})[by] = state.get("killers", {}).get(by, 0) + 1
         if our_ship:
             hit = f" by enemy **{by}**" if by else ""
-            text = (
-                f"💥 **{name}**'s {what} was destroyed{hit}. "
-                f"It can return <t:{ts(back)}:R> (<t:{ts(back)}:t>)."
+            text = f"💥 **{name}**'s {what} was destroyed{hit}. " + (
+                "It's out for the rest of the match."
+                if gone
+                else f"It can return <t:{ts(back)}:R> (<t:{ts(back)}:t>)."
             )
             later = f"✅ **{name}**'s {ship} is ready to come back in."
         else:
@@ -212,11 +215,17 @@ def on_post(store: Any, raw: dict[str, Any]) -> int:
                 if by
                 else f"Enemy **{name}**'s {what} destroyed!"
             )
-            text = f"🎯 {hit} They can bring it back <t:{ts(back)}:R> (<t:{ts(back)}:t>)."
+            text = f"🎯 {hit} " + (
+                "It's out for the rest of the match."
+                if gone
+                else f"They can bring it back <t:{ts(back)}:R> (<t:{ts(back)}:t>)."
+            )
             later = f"⚠️ Enemy **{name}**'s {ship} can come back in now."
         store.ops_enqueue(when.isoformat(), "say", {"wid": wid, "text": text})
-        store.ops_enqueue(back.isoformat(), "say", {"wid": wid, "text": later, "only_running": True})
-        queued = 2
+        queued = 1
+        if not gone:
+            store.ops_enqueue(back.isoformat(), "say", {"wid": wid, "text": later, "only_running": True})
+            queued = 2
     elif etype == "WhiteStarShipWarpedOut":
         state["warps"] += 1
     elif etype == "WhiteStarRelicDelivered":

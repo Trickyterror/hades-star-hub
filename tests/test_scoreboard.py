@@ -31,6 +31,10 @@ def test_destroyed_ships_show_struck_through_until_theyre_back() -> None:
         "c": {"name": "Draco", "ships": []},
         "d": {"name": "Eris", "ships": [["Battleship", 6]]},
     }
+    late = scoreboard.roster_lines(
+        roster, scoreboard.destroyed_ships(posts, "w"), NOW, NOW + timedelta(hours=4)
+    )
+    assert late[0].startswith("**Aurora** ┃ ~~🔴 BS6~~ 💀 out for the match")  # back after the end
     lines = scoreboard.roster_lines(roster, scoreboard.destroyed_ships(posts, "w"), NOW)
     a_back = int((NOW + timedelta(hours=5)).timestamp())
     c_back = int((NOW + timedelta(hours=3)).timestamp())
