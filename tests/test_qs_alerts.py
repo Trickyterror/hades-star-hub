@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -261,3 +262,31 @@ def test_a_full_jump_gate_pings_its_owner_once_until_it_isnt_full() -> None:
     assert unlinked[0]["users"] == [] and "**Aurora**" in unlinked[0]["content"]
     old = {**post, "at": (now - timedelta(days=3)).isoformat()}
     assert qs_alerts.full_gates([old], now) is None
+
+
+def test_qsfull_lists_gates_with_no_unboosted_artifacts() -> None:
+    from hshub import commands
+
+    cid = "c" * 64
+    gates = [
+        ["a" * 64, "Zed", 8, 8],  # all boosted
+        ["b" * 64, "Aurora", 4, 4],  # only 4, all boosted
+        ["d" * 64, "Cygnus", 0, 0],  # empty
+        ["e" * 64, "Draco", 8, 7],  # one unboosted: not listed
+    ]
+
+    class Store:
+        def quantum_star_events(self, _n: int) -> list[dict[str, Any]]:
+            return [
+                {"corporation_id": cid, "at": "2026-12-26T19:00:00Z", "details": {"Gates": gates}},
+                {"corporation_id": cid, "at": "2026-12-25T19:00:00Z", "details": {"Gates": []}},
+            ]
+
+        def list_corps(self, *_a: Any, **_k: Any) -> list[dict[str, Any]]:
+            return []
+
+    assert [g[1] for g in commands.no_unboosted(gates)] == ["Aurora", "Cygnus", "Zed"]
+    e = commands.qsfull_reply(Store(), cid)
+    body = json.dumps(e, ensure_ascii=False)
+    assert "**Aurora** · 4 boosted · 0 unboosted" in body and "Draco" not in body
+    assert "*no artifacts*" in body and "3** of 4 gates" in body

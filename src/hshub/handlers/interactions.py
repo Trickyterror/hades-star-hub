@@ -289,8 +289,8 @@ def control_press(store: Any, interaction: dict[str, Any], custom_id: str) -> di
 # ---------------------------------------------------------------- slower commands
 
 DEFERRED = {"player", "corp", "me", "stats", "Titans stats", "compare", "whitestar", "flareup",
-            "rse", "vs", "tech", "inactive", "qsstatus"}  # fmt: skip
-PUBLIC = {"qsstatus"}  # everyone in the channel sees the answer
+            "rse", "vs", "tech", "inactive", "qsstatus", "qsfull"}  # fmt: skip
+PUBLIC = {"qsstatus", "qsfull"}  # everyone in the channel sees the answer
 SERVER_ONLY = {"me", "stats", "Titans stats", "rse", "tech", "inactive"}
 DEFERRED_REPLY = 5  # "thinking…", edited later
 
