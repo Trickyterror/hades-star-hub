@@ -289,9 +289,9 @@ def control_press(store: Any, interaction: dict[str, Any], custom_id: str) -> di
 # ---------------------------------------------------------------- slower commands
 
 DEFERRED = {"player", "corp", "me", "stats", "Titans stats", "compare", "whitestar", "flareup",
-            "rse", "vs", "tech", "inactive", "qsstatus", "qsfull"}  # fmt: skip
+            "rse", "vs", "tech", "inactive", "qsstatus", "qsfull", "unlinked"}  # fmt: skip
 PUBLIC = {"qsstatus", "qsfull"}  # everyone in the channel sees the answer
-SERVER_ONLY = {"me", "stats", "Titans stats", "rse", "tech", "inactive"}
+SERVER_ONLY = {"me", "stats", "Titans stats", "rse", "tech", "inactive", "unlinked"}
 DEFERRED_REPLY = 5  # "thinking…", edited later
 
 
@@ -303,6 +303,8 @@ def defer(name: str, interaction: dict[str, Any]) -> dict[str, Any]:
         return discord.message("Use this command in the corp's Discord server.", ephemeral=True)
     if name == "inactive" and not _is_officer(roles):
         return discord.message("Only officers can see the activity list.", ephemeral=True)
+    if name == "unlinked" and not _is_officer(roles):
+        return discord.message("Only officers can see who isn't linked.", ephemeral=True)
     data = interaction.get("data", {})
     target = str(data.get("target_id") or opts.get("member") or "")
     request = {
