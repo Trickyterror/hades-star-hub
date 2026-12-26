@@ -659,12 +659,14 @@ def current_members(store: Any, now: datetime) -> list[dict[str, Any]]:
         if gate and fresh:
             for g in gate:
                 m = known.get(g["player_id"]) or store.get_player(g["player_id"]) or {}
-                out.append({**m, "player_id": g["player_id"], "name": g["name"], "corp": label})
+                out.append(
+                    {**m, "player_id": g["player_id"], "name": g["name"], "corp": label, "corp_id": cid}
+                )
         else:
             for m in known.values():
                 last = _t(m.get("last_run_at"))
                 if last and now - last <= RECENT:
-                    out.append({**m, "corp": label})
+                    out.append({**m, "corp": label, "corp_id": cid})
     return out
 
 
@@ -729,6 +731,37 @@ def inactive_reply(store: Any, now: datetime | None = None) -> dict[str, Any]:
     return reply([e])
 
 
+def unlinked_reply(store: Any, cid: str | None = None, now: datetime | None = None) -> dict[str, Any]:
+    """Our members (or one corp's) who haven't linked a Discord account to their game account,
+    by corp, with how many have."""
+    now = now or datetime.now(UTC)
+    linked = store.linked_player_ids()
+    by_corp: dict[str, list[dict[str, Any]]] = {}
+    for m in current_members(store, now):
+        if cid and m["corp_id"] != cid:
+            continue
+        by_corp.setdefault(m["corp"], []).append(m)
+    total = sum(len(v) for v in by_corp.values())
+    missing = sum(1 for v in by_corp.values() for m in v if m["player_id"] not in linked)
+    e = embed(
+        "🔗 Members not linked yet",
+        GOLD if missing else GREEN,
+        f"**{missing}** of {total} members haven't linked. They can link with `/link`."
+        if total
+        else "No member list for that corp yet.",
+    )
+    fields = []
+    for corp, members in by_corp.items():
+        names = sorted((m["name"] for m in members if m["player_id"] not in linked), key=str.casefold)
+        done = len(members) - len(names)
+        fields += _chunks(
+            f"{corp} · {done}/{len(members)} linked",
+            [f"• {esc(n)}" for n in names] or ["Everyone's linked 🎉"],
+        )
+    e["fields"] = fields[:25]
+    return reply([e])
+
+
 HELP = [
     ("/me", "Your profile card (after /link)"),
     ("/stats @member", "A member's profile card (or right-click them → Apps → Titans stats)"),
@@ -743,6 +776,7 @@ HELP = [
     ("/qsstatus", "The Quantum Star flare-up now: phase, bases killed, who's still standing"),
     ("/qsfull", "Quantum Star jump gates with no unboosted artifacts on them"),
     ("/inactive", "Officers: who's been quiet lately"),
+    ("/unlinked", "Officers: members who haven't linked their game account"),
     ("/control", "4H: switch features on and off, set the Quantum Star schedule"),
     ("/link /unlink", "Link your Discord to your in-game player"),
     ("/site", "The website"),

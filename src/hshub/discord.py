@@ -161,6 +161,38 @@ COMMANDS: list[dict[str, Any]] = [
         ],
     },
     {
+        "name": "unlinked",
+        "description": "Officers: members who haven't linked their game account yet",
+        "default_member_permissions": "0",
+        "contexts": SERVER,
+        "options": [
+            {
+                "type": 3,
+                "name": "corp",
+                "description": "Which corporation (default: all of ours)",
+                "required": False,
+                "choices": [
+                    {
+                        "name": "Titans o Terror",
+                        "value": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+                    },
+                    {
+                        "name": "Three Kitties",
+                        "value": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+                    },
+                    {
+                        "name": "Nebulae Traders",
+                        "value": "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f",
+                    },
+                    {
+                        "name": "Raptor Armada",
+                        "value": "5964326e22b48ad60773cb2b0c3bc3650edca9d8e23962ec4ac9981c052d2b7b",
+                    },
+                ],
+            }
+        ],
+    },
+    {
         "name": "qsfull",
         "description": "Quantum Star: jump gates with no unboosted artifacts on them",
         "contexts": SERVER,

@@ -290,3 +290,25 @@ def test_qsfull_lists_gates_with_no_unboosted_artifacts() -> None:
     body = json.dumps(e, ensure_ascii=False)
     assert "**Aurora** · 4 boosted · 0 unboosted" in body and "Draco" not in body
     assert "*no artifacts*" in body and "3** of 4 gates" in body
+
+
+def test_unlinked_lists_members_without_a_link_by_corp(monkeypatch: Any) -> None:
+    from hshub import commands
+
+    members = [
+        {"player_id": "a", "name": "Zed", "corp": "Titans", "corp_id": "t"},
+        {"player_id": "b", "name": "aurora", "corp": "Titans", "corp_id": "t"},
+        {"player_id": "c", "name": "Cygnus", "corp": "Kitties", "corp_id": "k"},
+    ]
+    monkeypatch.setattr(commands, "current_members", lambda _s, _n: members)
+
+    class Store:
+        def linked_player_ids(self) -> set[str]:
+            return {"c"}
+
+    e = commands.unlinked_reply(Store())
+    body = json.dumps(e, ensure_ascii=False)
+    assert "**2** of 3 members" in body and "Titans · 0/2 linked" in body and "Kitties · 1/1 linked" in body
+    assert body.index("aurora") < body.index("Zed")  # by name, any case
+    only = json.dumps(commands.unlinked_reply(Store(), "k"), ensure_ascii=False)
+    assert "Zed" not in only and "Everyone's linked" in only
