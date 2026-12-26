@@ -26,7 +26,8 @@ SUPPORT = ("Transport", "Miner")
 RED, GRAY = 0xD62830, 0x4F545C
 BRAND = "TITANS OF TERROR · WHITE STAR COMMAND"
 LEGEND = (
-    "🔴 Battleship  🟡 Transport  🟣 Miner  💀 destroyed, back in …  ⏸️ not in the star  ·  "
+    "🔴 Battleship  🟡 Transport  🟣 Miner  💀 destroyed, back in … or out for the match  "
+    "⏸️ not in the star  ·  "
     "Updates every minute · the win "
     "chance is a rough guess from score, time, ships in the fight, levels and records"
 )
@@ -137,6 +138,7 @@ def roster_lines(
     roster: dict[str, Any],
     destroyed: dict[tuple[str, str], tuple[datetime, int]],
     now: datetime | None = None,
+    end: datetime | None = None,
 ) -> list[str]:
     """Each pilot with a battleship and a support ship: in the star (🔴 BS6), destroyed and
     counting down to its return (struck through), back but not put back in the star yet, or
@@ -156,7 +158,9 @@ def roster_lines(
             if lost:
                 kind, (back, lvl) = lost
                 tag = f"{DOT[kind]} {SHORT[kind]}{lvl or ''}"
-                if now is None or back > now:
+                if end is not None and back >= end:
+                    bits.append(f"~~{tag}~~ 💀 out for the match")
+                elif now is None or back > now:
                     bits.append(f"~~{tag}~~ 💀 {_ts(back)}")
                 else:
                     bits.append(f"{tag} ⏸️ not back in")
@@ -248,13 +252,13 @@ def build(store: Any, cfg: dict[str, Any], now: datetime) -> dict[str, Any]:
         header["thumbnail"] = {"url": brand}
         header["author"]["icon_url"] = brand
     theirs = (
-        roster_lines(theirs_roster, destroyed, now)
+        roster_lines(theirs_roster, destroyed, now, end)
         if theirs_roster
         else ["*Ships show once the live White Star file has them.*"]
     )
     mine = {
         "title": f"🔴 {name} · {len(ours_roster)} pilots",
-        "description": "\n".join(roster_lines(ours_roster, destroyed, now))[:4000],
+        "description": "\n".join(roster_lines(ours_roster, destroyed, now, end))[:4000],
         "color": RED,
     }
     enemy = {

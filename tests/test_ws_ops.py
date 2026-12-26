@@ -634,3 +634,14 @@ def test_no_warning_when_everyone_has_both_ships() -> None:
     full = [{"start": "2026-12-15T22:40:04+00:00", "players": {"a": ["Battleship", "Miner"]}}]
     assert ws_ops.missing_ships(state, full) == ([], 1, 1)
     assert ws_ops.missing_ships(state, []) is None  # the feed hasn't shown the match
+
+
+def test_a_ship_destroyed_too_late_to_return_is_out_for_the_match(store: Any) -> None:
+    process(store, started())
+    me = {"PlayerID": P[0][0], "PlayerName": "Pilot 1"}
+    process(store, live("WhiteStarShipDestroyed", "2026-12-20T10:00:00Z", IsOurShip=True, Player=me,
+                        ShipType="Battleship", ShipLevel=6, ReturnTime="2026-12-21T04:00:00Z"))  # fmt: skip
+    ops = [o for o in store.ops_due("2027-01-01T00:00:00Z", 50) if o["kind"] == "say"]
+    texts = [o["data"]["text"] for o in ops]
+    assert any("It's out for the rest of the match." in t for t in texts)
+    assert not any("ready to come back in" in t for t in texts)  # no return reminder
