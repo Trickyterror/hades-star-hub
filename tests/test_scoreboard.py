@@ -89,3 +89,17 @@ def test_ships_lost_or_never_sent_lower_the_win_chance() -> None:
     assert (r_short["bs"], r_short["support"]) == (6, 10) and round(r_short["ready"], 3) == 0.733
     even = scoreboard.win_chance(10, 10, 0.5, 6.0, 6.0, 0.5, 0.5, r_full["ready"], r_short["ready"])
     assert even > 0.6  # the other side is missing 4 battleships
+
+
+def test_slots_give_the_site_each_ships_state() -> None:
+    posts = [
+        destroyed("a", "Battleship", NOW + timedelta(hours=5)),
+        destroyed("b", "Miner", NOW - timedelta(hours=1)),
+    ]
+    roster = {"a": {"name": "Aurora", "ships": [["Transport", 6]]}, "b": {"name": "Cygnus", "ships": []}}
+    rows = scoreboard.slots(roster, scoreboard.destroyed_ships(posts, "w"), NOW, NOW + timedelta(hours=10))
+    assert [(r["name"], r["battleship"]["state"], r["support"]["state"]) for r in rows] == [
+        ("Aurora", "out", "in"),
+        ("Cygnus", "none", "back"),
+    ]
+    assert rows[0]["support"] == {"state": "in", "type": "Transport", "level": 6, "back": None}
