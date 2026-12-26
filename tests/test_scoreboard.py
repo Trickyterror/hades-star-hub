@@ -31,6 +31,15 @@ def test_destroyed_ships_show_struck_through_until_theyre_back() -> None:
         "c": {"name": "Draco", "ships": []},
         "d": {"name": "Eris", "ships": [["Battleship", 6]]},
     }
+    no_time = {**destroyed("a", "Miner", NOW), "at": (NOW - timedelta(hours=1)).isoformat()}
+    del no_time["details"]["ReturnTime"]  # the game's last 18 hours: no return time
+    gone = scoreboard.roster_lines(
+        {"a": {"name": "Aurora", "ships": [["Battleship", 6]]}},
+        scoreboard.destroyed_ships([no_time], "w"),
+        NOW,
+        NOW + timedelta(hours=10),
+    )
+    assert gone == ["**Aurora** ┃ 🔴 BS6  ~~🟣 MN6~~ 💀 out for the match"]
     late = scoreboard.roster_lines(
         roster, scoreboard.destroyed_ships(posts, "w"), NOW, NOW + timedelta(hours=4)
     )

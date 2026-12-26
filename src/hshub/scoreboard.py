@@ -116,7 +116,9 @@ def destroyed_ships(activity: list[dict[str, Any]], wid: str) -> dict[tuple[str,
     for e in activity:
         if e.get("white_star_id") != wid or e.get("event_type") != "WhiteStarShipDestroyed":
             continue
-        back = _t((e.get("details") or {}).get("ReturnTime"))
+        # In the last 18 hours the game posts no return time: the ship is out for the match.
+        at = _t(e.get("at"))
+        back = _t((e.get("details") or {}).get("ReturnTime")) or (at + ws_ops.RETURN_AFTER if at else None)
         who = next((p for p in e.get("players") or [] if p.get("role") == "Player"), None)
         kind = (e.get("details") or {}).get("ShipType")
         if back and who and kind:
