@@ -147,6 +147,26 @@ def _clean(s: str) -> str:
     return "".join(ch for ch in s if ch.isprintable()).strip()[:MAX_TEXT]
 
 
+def gates_of(stations: Any) -> list[list[Any]]:
+    """The artifact posts' Stations list (every jump gate in the star) as [player id, name,
+    artifacts on it, boosted artifacts on it]; [] if it isn't one."""
+    out: list[list[Any]] = []
+    for s in stations[:MAX_GATE_MEMBERS] if isinstance(stations, list) else []:
+        owner = s.get("GateOwner") if isinstance(s, dict) else None
+        if not isinstance(owner, dict):
+            continue
+        pid = owner.get("PlayerID")
+        try:
+            arts = _int(s.get("Artifacts", 0), "Artifacts", 0, 100)
+            boosted = _int(s.get("BoostedArtifacts", 0), "BoostedArtifacts", 0, 100)
+            name = _player_name(owner.get("PlayerName"))
+        except PayloadError:
+            continue
+        if isinstance(pid, str) and _HEX64.match(pid):
+            out.append([pid, _clean(name), arts, boosted])
+    return out
+
+
 def details_of(raw: dict[str, Any]) -> dict[str, Any]:
     """The simple fields of a post we don't read yet (see module docstring)."""
     out: dict[str, Any] = {}
@@ -212,7 +232,7 @@ def parse_quantum_star(raw: Any) -> QuantumStarEvent:
         if raw.get("HoursRushedThisRound") is None
         else _int(raw.get("HoursRushedThisRound"), "HoursRushedThisRound", 0, 10_000),
         gate_members=None if members is None else _players(members, "GateMembers", MAX_GATE_MEMBERS),
-        details=details_of(raw),
+        details={**details_of(raw), **({"Gates": g} if (g := gates_of(raw.get("Stations"))) else {})},
         players=players_in(raw),
         hydrogen=hydrogen_left(raw.get("HydrogenRemaining")),
     )
