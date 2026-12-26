@@ -11,7 +11,19 @@ import os
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from . import control, qs_alerts, quantum, rse_board, search, settings, welcome, ws_activity, ws_match, ws_ops
+from . import (
+    control,
+    iceboost,
+    qs_alerts,
+    quantum,
+    rse_board,
+    search,
+    settings,
+    welcome,
+    ws_activity,
+    ws_match,
+    ws_ops,
+)
 from .discord import esc
 from .store import name_key, rse_event_for_season
 
@@ -438,10 +450,25 @@ def _chunks(title: str, lines: list[str]) -> list[dict[str, Any]]:
     return out
 
 
+def ice_flareup(store: Any, cid: str, now: datetime) -> bool:
+    """Whether the flare-up running now has an ice planet, by the ice boost monitor's record
+    (kept for the corps it watches)."""
+    ice = (store.ws_boards(iceboost.KEY + cid) or {}).get("ice") or {}
+    start, end = _iso(ice.get("start")), _iso(ice.get("end"))
+    return bool(start and end and start <= now <= end)
+
+
+def _iso(v: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(v)) if v else None
+    except ValueError:
+        return None
+
+
 def qsstatus_reply(store: Any, cid: str, schedule: dict[str, Any]) -> dict[str, Any]:
     """The Titans' flare-up right now: the phase (combat, short break, long break), the minutes
     of break left or the bases to go before the next break, bases killed, and each gate member's
-    base and how many artifacts they've had boosted at the ice planet."""
+    base and, when this flare-up has an ice planet, how many artifacts they've had boosted there."""
     now = datetime.now(UTC)
     raw = next((s for s in store.quantum_star_states() if s["corporation_id"] == cid), None)
     url = f"{site()}/#/quantumstars" if site() else None
@@ -499,15 +526,20 @@ def qsstatus_reply(store: Any, cid: str, schedule: dict[str, Any]) -> dict[str, 
         standing = [m for m in members if m["base"] != "defeated"]
         beaten = sorted((m for m in members if m["base"] == "defeated"), key=lambda m: m["name"].casefold())
 
+        boosted = sum(m["boosted"] for m in members)
+        ice = boosted > 0 or ice_flareup(store, cid, now)
+
         def line(m: dict[str, Any], mark: str) -> str:
-            return f"{mark} {esc(m['name'])} · 🧊 {m['boosted']}"
+            return f"{mark} {esc(m['name'])}" + (f" · 🧊 {m['boosted']}" if ice else "")
 
         e["fields"] += _chunks(f"🛡️ Base still standing ({len(standing)})", [line(m, "🛡️") for m in standing])
         e["fields"] += _chunks(f"✅ Base defeated ({len(beaten)})", [line(m, "✅") for m in beaten])
-        boosted = sum(m["boosted"] for m in members)
-        e["fields"].append(
-            field("🧊 Ice planet", f"**{boosted}** artifacts boosted in all · 🧊 by a name: theirs", False)
-        )
+        if ice:
+            e["fields"].append(
+                field(
+                    "🧊 Ice planet", f"**{boosted}** artifacts boosted in all · 🧊 by a name: theirs", False
+                )
+            )
     e["fields"] = e["fields"][:25]
     return reply([e], url)
 

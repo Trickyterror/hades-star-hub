@@ -214,3 +214,26 @@ def test_wrapup_posts_corp_totals_once() -> None:
     text = qs_alerts.wrapup(flare, "Titans o Terror", "https://x/#/flareup/c/1")
     assert "**35/36** bases defeated" in text and "**76** ice planet boosts" in text
     assert "**72** red planet shipments delivered · **10.8M** credits" in text
+
+
+def test_qsstatus_shows_the_ice_planet_only_in_an_ice_planet_flare_up() -> None:
+    from hshub import commands, iceboost
+
+    now = datetime(2026, 12, 26, 18, 0, tzinfo=UTC)
+
+    class Store:
+        def __init__(self, ice: dict[str, Any] | None) -> None:
+            self.ice = ice
+
+        def ws_boards(self, key: str) -> dict[str, Any] | None:
+            assert key == iceboost.KEY + "c"
+            return {"ice": self.ice} if self.ice else None
+
+    running = {
+        "start": (now - timedelta(hours=2)).isoformat(),
+        "end": (now + timedelta(hours=20)).isoformat(),
+    }
+    later = {"start": (now + timedelta(days=9)).isoformat(), "end": (now + timedelta(days=10)).isoformat()}
+    assert commands.ice_flareup(Store(running), "c", now)
+    assert not commands.ice_flareup(Store(later), "c", now)  # the ice planet is next time
+    assert not commands.ice_flareup(Store(None), "c", now)
