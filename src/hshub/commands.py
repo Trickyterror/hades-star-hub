@@ -465,6 +465,43 @@ def _iso(v: Any) -> datetime | None:
         return None
 
 
+def no_unboosted(gates: list[list[Any]]) -> list[list[Any]]:
+    """The gates with no unboosted artifact on them (empty, or every artifact boosted), by name."""
+    return sorted((g for g in gates if int(g[2]) - int(g[3]) <= 0), key=lambda g: str(g[1]).casefold())
+
+
+def qsfull_reply(store: Any, cid: str) -> dict[str, Any]:
+    """Each jump gate with no unboosted artifacts on it, from the newest post that lists the gates."""
+    title = f"🌀 {corp_label(store, cid)} · Gates with no unboosted artifacts"
+    url = f"{site()}/#/quantumstars" if site() else None
+    events = [e for e in store.quantum_star_events(1000) if e["corporation_id"] == cid]
+    post = max(
+        (e for e in events if (e.get("details") or {}).get("Gates")), key=lambda e: e["at"], default=None
+    )
+    if post is None:
+        return reply(
+            [embed(title, GOLD, "No gate counts yet: they come with the artifact pick-up and drop posts.")],
+            url,
+        )
+    gates = post["details"]["Gates"]
+    shown = no_unboosted(gates)
+    lines = [
+        f"• **{esc(str(name))}** · {boosted} boosted · {arts - boosted} unboosted"
+        + (" · *no artifacts*" if arts == 0 else "")
+        for _pid, name, arts, boosted in shown
+    ]
+    asof = when(post["at"])
+    head = f"**{len(shown)}** of {len(gates)} gates have no unboosted artifacts. Counts as of {asof}."
+    e = embed(
+        title,
+        RED if shown else GREEN,
+        head if shown else f"Every gate has an unboosted artifact. Counts as of {asof}.",
+        url,
+    )
+    e["fields"] = _chunks(f"Gates ({len(shown)})", lines)[:25] if shown else []
+    return reply([e], url)
+
+
 def qsstatus_reply(store: Any, cid: str, schedule: dict[str, Any]) -> dict[str, Any]:
     """The Titans' flare-up right now: the phase (combat, short break, long break), the minutes
     of break left or the bases to go before the next break, bases killed, and each gate member's
@@ -704,6 +741,7 @@ HELP = [
     ("/rse [top]", "This Red Star Event season: your rank, or the top 10"),
     ("/tech @member", "A member's key modules and cargo slots"),
     ("/qsstatus", "The Quantum Star flare-up now: phase, bases killed, who's still standing"),
+    ("/qsfull", "Quantum Star jump gates with no unboosted artifacts on them"),
     ("/inactive", "Officers: who's been quiet lately"),
     ("/control", "4H: switch features on and off, set the Quantum Star schedule"),
     ("/link /unlink", "Link your Discord to your in-game player"),
