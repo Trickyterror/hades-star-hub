@@ -457,6 +457,8 @@ def result_lines(
         run = _run_of(mine, result)
         if run >= 2:
             lines.append(f"🔥 {team}'s run: {run} {RESULT_WORD[result][1]} in a row.")
+        w, lo, d = (sum(r.get("result") == x for r in mine) for x in ("win", "loss", "draw"))
+        lines.append(f"📈 {team}'s record now: **{w}–{lo}–{d}** (won–lost–drawn).")
     return lines
 
 
@@ -481,8 +483,11 @@ def highlights(
             f"({n} relic{'s' if n != 1 else ''}, +{courier['points']} points)"
         )
     if state.get("killers"):
-        name, n = max(state["killers"].items(), key=lambda kv: (kv[1], kv[0]))
-        lines.append(f"⚔️ Most kills: **{name}** ({n})")
+        top = sorted(state["killers"].items(), key=lambda kv: (-kv[1], kv[0].casefold()))[:3]
+        medals = ("🥇", "🥈", "🥉")
+        lines.append(
+            "⚔️ Top guns: " + " · ".join(f"{medals[i]} **{n}** ({k})" for i, (n, k) in enumerate(top))
+        )
     if state["kills"]:
         name, n = max(state["kills"].items(), key=lambda kv: (kv[1], kv[0]))
         lines.append(f"🔥 Most destroyed enemy: **{name}** ({n} time{'s' if n != 1 else ''})")
