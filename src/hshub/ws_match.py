@@ -195,13 +195,17 @@ KILL_TYPES = ["Battleship", "Transport", "Miner", "Flagship"]
 
 def combat_totals(activity: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Each player's White Star combat across every match: kills by the enemy ship type, total
-    kills, relics delivered (credited as in relic_credits) and ships lost. A kill is counted from
+    kills, relics delivered and the points they scored (credited as in relic_credits), ships lost,
+    and the same per match ("matches": White Star id -> counts). A kill is counted from
     the killer's own corp post (the enemy ship's IsOurShip is false there), so a match between
     two of our corps isn't counted twice."""
     out: dict[str, dict[str, Any]] = {}
 
-    def row(pid: str) -> dict[str, Any]:
-        return out.setdefault(pid, {"kills": 0, "kills_by": {}, "relics": 0, "lost": 0})
+    def row(pid: str, wid: str) -> tuple[dict[str, Any], dict[str, int]]:
+        r = out.setdefault(
+            pid, {"kills": 0, "kills_by": {}, "relics": 0, "points": 0, "lost": 0, "matches": {}}
+        )
+        return r, r["matches"].setdefault(wid, {"kills": 0, "relics": 0, "points": 0, "lost": 0})
 
     by_match: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for e in activity:
@@ -210,15 +214,22 @@ def combat_totals(activity: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if e["event_type"] != "WhiteStarShipDestroyed":
             continue
         owner, hit = _who(e, "Player"), _who(e, "LastDamagedBy")
+        wid = str(e.get("white_star_id") or "")
         if _ours(e) and owner:
-            row(owner["player_id"])["lost"] += 1
+            r, m = row(owner["player_id"], wid)
+            r["lost"] += 1
+            m["lost"] += 1
         elif not _ours(e) and hit:
-            r = row(hit["player_id"])
+            r, m = row(hit["player_id"], wid)
             ship = str((e.get("details") or {}).get("ShipType") or "Ship")
             r["kills"] += 1
+            m["kills"] += 1
             r["kills_by"][ship] = r["kills_by"].get(ship, 0) + 1
-    for posts in by_match.values():
+    for (wid, _cid), posts in by_match.items():
         for c in relic_credits(posts):
             if c["player"]:
-                row(c["player"]["player_id"])["relics"] += c["relics"]
+                r, m = row(c["player"]["player_id"], wid)
+                for k in ("relics", "points"):
+                    r[k] += c[k]
+                    m[k] += c[k]
     return out

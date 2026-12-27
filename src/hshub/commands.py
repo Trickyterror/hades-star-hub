@@ -120,7 +120,7 @@ def profile(store: Any, pid: str, activity: list[dict[str, Any]] | None = None) 
         return None
     acts = activity if activity is not None else store.white_star_activity(5000)
     ws = store.player_white_stars(pid)
-    combat = ws_match.combat_totals(acts).get(pid, {"kills": 0, "kills_by": {}, "relics": 0, "lost": 0})
+    combat = ws_match.combat_totals(acts).get(pid) or {"kills": 0, "kills_by": {}, "relics": 0, "lost": 0}
     season = rse_board.season_on(date.today())
     rows = sorted(
         store.red_star_event_players(rse_event_for_season(season), 2000), key=lambda r: -r["points"]
