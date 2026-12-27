@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from hshub import ws_match
 from hshub.channel_events import process
 from hshub.handlers.api import route, ws_member_stats
 from hshub.models import PayloadError
@@ -125,7 +126,11 @@ def test_member_stats(store: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     p1 = next(p for p in out["players"] if p["player_id"] == P1)
     assert (p1["played"], p1["win"], p1["loss"], p1["best_streak"], p1["streak"]) == (4, 3, 1, 2, 1)
     assert p1["teams"] == {"Kronos": 3, "Gaia": 1}
-    assert p1["combat"] == {"kills": 2, "kills_by": {"Battleship": 1, "Transport": 1}, "relics": 2, "lost": 1}
+    assert p1["combat"] == {
+        "kills": 2, "kills_by": {"Battleship": 1, "Transport": 1}, "relics": 2, "points": 2, "lost": 1
+    }  # fmt: skip
+    per = ws_match.combat_totals(store.white_star_activity(5000))[P1]["matches"]
+    assert sum(m["kills"] for m in per.values()) == 2 and sum(m["points"] for m in per.values()) == 2
     assert out["kill_types"] == ["Battleship", "Transport", "Miner", "Flagship"]
     assert out["team_names"] == ["Kronos", "Gaia"]
     assert out["players"][0]["player_id"] == P1  # most played first

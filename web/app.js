@@ -494,7 +494,7 @@ async function viewPlayer(id) {
     h("h1", {}, p.name),
     h("p", {}, "Corporation: ", corpLink(p.corporation_id, p.corporation_name || "view"), ` · ${fmtNum(p.total_runs)} Red Stars tracked`,
       p.solo_runs || p.shared_runs ? ` · ${fmtNum(p.solo_runs)} run solo (${Math.round((100 * p.solo_runs) / (p.solo_runs + p.shared_runs))}%)` : ""),
-    playerWhiteStars(data.white_stars),
+    playerWhiteStars(data.white_stars, data.ws_combat),
     playerModules(data.ws_modules),
     playerQuantum(data.quantum),
     h("h2", {}, "Red Stars"),
@@ -595,22 +595,32 @@ function playerModules(m) {
   ];
 }
 
-function playerWhiteStars(ws) {
+function playerWhiteStars(ws, combat) {
   if (!ws) return null;
   const r = ws.record;
+  const c = combat || { kills: 0, kills_by: {}, relics: 0, points: 0, lost: 0, matches: {} };
+  const byType = Object.entries(c.kills_by || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k.toLowerCase()}${n === 1 ? "" : "s"}`).join(" · ");
+  const per = (m) => (c.matches || {})[m.white_star_id];
   return [
     h("h2", {}, "White Stars"),
-    ws.matches.length
+    ws.matches.length || combat
       ? h("div", { class: "stats" },
           h("div", {}, h("span", { class: "big" }, wldText(r)), h("span", {}, "Won–lost–drawn")),
-          h("div", {}, h("span", { class: "big" }, winPct(r)), h("span", {}, "Won")))
+          h("div", {}, h("span", { class: "big" }, winPct(r)), h("span", {}, "Won")),
+          h("div", {}, h("span", { class: "big gold" }, fmtNum(c.points)), h("span", {}, "Total points"),
+            h("span", { class: "small" }, `${fmtNum(c.relics)} relic${c.relics === 1 ? "" : "s"} delivered`)),
+          h("div", {}, h("span", { class: "big" }, fmtNum(c.kills)), h("span", {}, "Ship kills"),
+            byType ? h("span", { class: "small" }, byType) : null),
+          h("div", {}, h("span", { class: "big" }, fmtNum(c.lost)), h("span", {}, "Ships lost")))
       : null,
-    table(["Ended", "Corporation", "Opponent", "Score", "Result"],
+    table(["Ended", "Corporation", "Opponent", "Score", "Result", "Points", "Kills"],
       ws.matches.map((m) => [
         m.ended_at ? fmtDay(m.ended_at) : h("span", { class: "muted", title: "From the tracking sheet; no date was recorded" }, m.period || "–"),
         m.corporation_name || "–", matchLink(m.white_star_id, m.corporation_id, m.opponent_name),
-        `${m.score}–${m.opponent_score}`, resultBadge(m.result)]),
+        `${m.score}–${m.opponent_score}`, resultBadge(m.result),
+        per(m) ? fmtNum(per(m).points) : "–", per(m) ? fmtNum(per(m).kills) : "–"]),
       "No White Stars recorded for this player."),
+    combat ? h("p", { class: "muted small" }, "Points and kills come from the game's posts in the corp channel, so matches from before the bot began reading them show –. Points are credited to the transport that delivered the relics.") : null,
   ];
 }
 

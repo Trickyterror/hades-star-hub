@@ -430,7 +430,7 @@ def ws_member_stats(store: Any) -> dict[str, Any]:
     activity = store.white_star_activity(5000)
     for pid, combat in ws_match.combat_totals(activity).items():
         if pid in players:
-            players[pid]["combat"] = combat
+            players[pid]["combat"] = {k: v for k, v in combat.items() if k != "matches"}  # kept small
     return {
         "players": sorted(players.values(), key=lambda p: (-p["played"], search.fold(p["name"]))),
         "kill_types": ws_match.KILL_TYPES,
@@ -748,11 +748,13 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
                 {**e, "corporation_name": names.get(e["corporation_id"] or "")}
                 for e in store.player_red_star_events(m.group(1))
             ]
+            acts = store.white_star_activity(5000)
             return 200, {
                 "player": {**p, "corporation_name": names.get(p["corporation_id"])},
                 "red_star_events": rse,
                 "white_stars": store.player_white_stars(m.group(1)),
-                "ws_modules": ws_activity.module_usage(store.white_star_activity(5000), m.group(1)),
+                "ws_modules": ws_activity.module_usage(acts, m.group(1)),
+                "ws_combat": ws_match.combat_totals(acts).get(m.group(1)),
                 "quantum": quantum.player_history(
                     store.quantum_star_events(2000), m.group(1), store.quantum_star_states(), now_utc()
                 ),
