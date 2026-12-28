@@ -212,7 +212,19 @@ class Sender:
             if op["data"].get("ping"):  # the team's role
                 text = f"<@&{state['role']}> {op['data']['text']}"
                 return self.post(state["thread"], text, {"parse": [], "roles": [state["role"]]})
-            return self.post(state["thread"], op["data"]["text"])
+            text = op["data"]["text"]
+            if op["data"].get("credit"):  # name the transport that delivered, when there is one
+                try:
+                    wid, cid = state["white_star_id"], state["corporation_id"]
+                    posts = [
+                        e
+                        for e in self.store.white_star_activity(3000)
+                        if e.get("white_star_id") == wid and e["corporation_id"] == cid
+                    ]
+                    text = ws_ops.credit_text(op["data"]["credit"], ws_match.relic_credits(posts)) or text
+                except Exception:
+                    runtime.log.exception("relic credit lookup failed")
+            return self.post(state["thread"], text)
         if kind == "nova":
             return self.nova(state)
         return True
