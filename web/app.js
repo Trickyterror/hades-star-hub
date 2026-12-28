@@ -815,6 +815,90 @@ function keepLive(wid, cid, node, m) {
   }, 60000);
 }
 
+// ---- History and Charter: the corp's own posts from their Discord channels -------------------
+// Discord's markdown, drawn as elements (never as HTML): headings, quotes, bullets, bold,
+// italics, strike-through, code and https links.
+function mdInline(text) {
+  const out = [];
+  const re = /(\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|`[^`]+`|\*[^*\s][^*]*\*|(?<![\w])_[^_\s][^_]*_(?![\w])|https:\/\/[^\s<>()]+)/g;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const t = m[0];
+    if (t.startsWith("**")) out.push(h("strong", {}, ...mdInline(t.slice(2, -2))));
+    else if (t.startsWith("__")) out.push(h("strong", {}, ...mdInline(t.slice(2, -2))));
+    else if (t.startsWith("~~")) out.push(h("s", {}, ...mdInline(t.slice(2, -2))));
+    else if (t.startsWith("`")) out.push(h("code", {}, t.slice(1, -1)));
+    else if (t.startsWith("https://")) out.push(h("span", { class: "lore-url" }, t)); // shown, not linked
+    else out.push(h("em", {}, ...mdInline(t.slice(1, -1))));
+    last = m.index + t.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+function mdBlocks(text) {
+  const out = [];
+  let list = null;
+  let para = [];
+  const flush = () => {
+    if (para.length) out.push(h("p", {}, ...para.flatMap((l, i) => (i ? [h("br"), ...mdInline(l)] : mdInline(l)))));
+    para = [];
+  };
+  for (const raw of text.split("\n")) {
+    const line = raw.trimEnd();
+    const bullet = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line);
+    if (bullet) {
+      flush();
+      if (!list) { list = h("ul", {}); out.push(list); }
+      list.append(h("li", {}, ...mdInline(bullet[1].replace(/\s*•\s*$/, ""))));
+      continue;
+    }
+    list = null;
+    const head = /^(#{1,3})\s+(.*)$/.exec(line);
+    if (head) { flush(); out.push(h(head[1].length === 1 ? "h3" : "h4", {}, ...mdInline(head[2]))); continue; }
+    if (/^-#\s+/.test(line)) { flush(); out.push(h("p", { class: "small muted" }, ...mdInline(line.replace(/^-#\s+/, "")))); continue; }
+    if (/^>\s?/.test(line)) { flush(); out.push(h("blockquote", {}, ...mdInline(line.replace(/^>\s?/, "")))); continue; }
+    if (!line.trim()) { flush(); continue; }
+    para.push(line);
+  }
+  flush();
+  return out;
+}
+
+const LORE = {
+  history: { title: "History", intro: "The story of Ƭitans Ф ᴛɛʀʀօƦ, told by its First Officers: each one's report from their term, newest first." },
+  charter: { title: "Charter", intro: "How the corp is run: the charter all Titans agree to, and its amendments as voted by the Council of the Four Horsemen." },
+};
+
+async function viewLore(page) {
+  const data = await api(`/api/pages/${page}`);
+  const meta = LORE[page];
+  if (!data || !data.entries.length) return [h("h1", {}, meta.title), h("p", { class: "muted" }, "Not loaded yet: the bot reads it from Discord every few hours.")];
+  // The charter reads top to bottom: the charter first, then each amendment in order.
+  const list = page === "charter" ? [...data.entries].reverse() : data.entries;
+  return [
+    h("h1", {}, meta.title),
+    h("p", { class: "muted" }, meta.intro),
+    page === "history"
+      ? h("nav", { class: "lore-toc", "aria-label": "Entries" }, h("ol", {}, list.map((e, i) => {
+          const a = h("a", { href: `#/${page}` }, e.title);
+          a.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            document.getElementById(`lore-${i}`).scrollIntoView({ behavior: "smooth" });
+          });
+          return h("li", {}, a, " ", h("span", { class: "muted small" }, fmtDay(e.at)));
+        })))
+      : null,
+    list.map((e, i) => h("article", { class: "panel lore-entry", id: `lore-${i}` },
+      h("h2", {}, e.title),
+      h("p", { class: "muted small" }, `Posted ${fmtDay(e.at)}`),
+      // The first line is the heading, unless it was too long and the heading is cut from it.
+      e.posts.map((p, j) => h("div", { class: "lore-post" }, mdBlocks(j === 0 && e.whole ? p.split("\n").slice(1).join("\n") : p))))),
+    h("p", { class: "muted small" }, `Copied from the corp's Discord ${page} channel${data.updated ? `, last read ${fmtRelative(data.updated)}` : ""}.`),
+  ];
+}
+
 async function viewMatch(wid, cid) {
   const data = await api(`/api/whitestars/${wid}/${cid}`);
   if (!data) return [h("h1", {}, "White Star not found"), h("p", { class: "muted" }, "Only White Stars posted in our corps' channels have a match page.")];
@@ -1385,13 +1469,14 @@ async function render() {
       nodes = await viewMembers(sv, cv);
     }
     else if (parts[0] === "tools") nodes = viewTools(parts[1] || "");
+    else if (parts[0] === "history" || parts[0] === "charter") nodes = await viewLore(parts[0]);
     else if (parts[0] === "search" && parts[1]) nodes = await viewSearch(decodeURIComponent(parts[1]).slice(0, 64));
     else nodes = await viewHome();
     app.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
     const title = nodes[0] && nodes[0].textContent;
     document.title = title && parts[0] ? `${title} · Titans Star Hub` : "Titans Star Hub";
     document.querySelectorAll("[data-nav]").forEach((a) => {
-      const on = a.dataset.nav === (["whitestars", "redstars", "quantumstars", "members", "tools"].includes(parts[0]) ? parts[0] : "");
+      const on = a.dataset.nav === (["whitestars", "redstars", "quantumstars", "members", "tools", "history", "charter"].includes(parts[0]) ? parts[0] : "");
       a.classList.toggle("on", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });

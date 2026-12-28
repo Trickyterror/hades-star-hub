@@ -361,3 +361,13 @@ ol.top-three { list-style: none; margin: 0; padding: 0; white-space: nowrap; fon
 .ship-down { opacity: .85; background: rgba(0, 0, 0, .25); }
 .ship-idle { border-style: dashed; }
 .ship-none { color: var(--muted); border-style: dashed; }
+
+/* History and Charter */
+.lore-entry { padding: 1rem 1.25rem; margin: 1rem 0; line-height: 1.6; }
+.lore-entry h2 { margin-top: 0; }
+.lore-entry h3, .lore-entry h4 { margin: 1rem 0 .35rem; color: var(--gold); }
+.lore-entry blockquote { margin: .5rem 0; padding-left: .75rem; border-left: 3px solid var(--line); color: var(--muted); }
+.lore-entry ul { padding-left: 1.25rem; }
+.lore-post + .lore-post { border-top: 1px solid var(--line); margin-top: .75rem; padding-top: .25rem; }
+.lore-toc ol { columns: 2 320px; padding-left: 1.5rem; margin: .5rem 0 1rem; }
+.lore-toc li { margin: .15rem 0; break-inside: avoid; }

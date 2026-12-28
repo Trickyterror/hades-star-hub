@@ -17,6 +17,7 @@ from .. import (
     corp_names,
     digest,
     iceboost,
+    lore,
     qs_alerts,
     quantum,
     runtime,
@@ -300,6 +301,30 @@ def keep_post(store: Any, rest: Rest, key: str, channel: str, body: dict[str, An
     return 0
 
 
+def run_lore(store: Any, rest: Rest, now: datetime) -> int:
+    """Read the History and Charter channels every few hours and save their posts for the site."""
+    done = 0
+    for page, channel in lore.config().items():
+        key = lore.KEY + page
+        if not lore.due(store.ws_boards(key), now):
+            continue
+        messages: list[dict[str, Any]] = []
+        before, status = "", 0
+        while len(messages) < lore.MAX_POSTS:
+            status, batch = rest.call("GET", f"/channels/{channel}/messages?limit=100{before}", None)
+            if status >= 300 or not isinstance(batch, list):
+                runtime.log_event("lore_read_failed", page=page, status=status)
+                break
+            messages += batch
+            if len(batch) < 100:
+                break
+            before = f"&before={batch[-1]['id']}"
+        if status < 300:
+            store.ws_save_boards(key, {"at": now.isoformat(), "posts": lore.posts_of(page, messages[::-1])})
+            done += 1
+    return done
+
+
 def run_scoreboard(store: Any, rest: Rest, cfg: dict[str, Any], now: datetime) -> int:
     """Keep the live White Star scoreboard post current."""
     body = scoreboard.build(store, cfg, now)
@@ -544,6 +569,11 @@ def tick(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
                 stats["digest"] = run_digest(store, Rest(token), dcfg, datetime.now(UTC))
             except Exception as exc:  # never let the digest stop the other jobs
                 runtime.log_event("digest_error", error=str(exc)[:300])
+        if lore.config():  # the site's History and Charter pages, from their channels
+            try:
+                stats["lore"] = run_lore(store, Rest(token), datetime.now(UTC))
+            except Exception as exc:  # never let it stop the other jobs
+                runtime.log_event("lore_error", error=str(exc)[:300])
         if qs_alerts.configs() and control.enabled(store, "qs_alerts", settings):  # flare-up alerts
             try:
                 stats["qs_alerts"] = run_qs_alerts(

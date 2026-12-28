@@ -128,6 +128,7 @@ class Config:
     digest_json: str = "{}"  # the weekly digest: channel, weekday (0 = Monday), UTC hour
     monthly_digest_json: str = "{}"  # the monthly digest: channel, day of the month, UTC hour
     ice_boost_json: str = "{}"  # the ice planet boost monitor: corp, channel, start_planets
+    lore_pages_json: str = "{}"  # the site's History and Charter pages: their Discord channels
     scoreboard_json: str = "{}"  # the live White Star scoreboard: channel, corp, team, name
     alert_channel_id: str = ""  # Discord channel for alarm alerts
     control_role_ids: tuple[str, ...] = ()  # roles allowed on the /control panel (4H)
@@ -172,6 +173,7 @@ def load_config(scope: Construct) -> Config:
         digest_json=json.dumps(c.get("digest", {}), separators=(",", ":")),
         monthly_digest_json=json.dumps(c.get("monthlyDigest", {}), separators=(",", ":")),
         ice_boost_json=json.dumps(c.get("iceBoost", {}), separators=(",", ":")),
+        lore_pages_json=json.dumps(c.get("lorePages", {}), separators=(",", ":")),
         scoreboard_json=json.dumps(c.get("scoreboard", {}), separators=(",", ":")),
     )
     for a in json.loads(cfg.qs_alerts_json):
@@ -333,6 +335,7 @@ class HsHubStack(cdk.Stack):
             "DIGEST": cfg.digest_json,  # the weekly digest: channel, weekday, UTC hour
             "MONTHLY_DIGEST": cfg.monthly_digest_json,  # the monthly digest: channel, day, UTC hour
             "ICE_BOOST": cfg.ice_boost_json,  # the ice planet boost monitor: corp, channel
+            "LORE_PAGES": cfg.lore_pages_json,  # History and Charter: the channels they're read from
             "SCOREBOARD": cfg.scoreboard_json,  # the live White Star scoreboard: channel, corp, team
             "FEATURED_CORP_IDS": ",".join(cfg.featured_corp_ids),  # our corps, in order
         }

@@ -11,6 +11,7 @@ from typing import Any
 
 from .. import (
     corp_names,
+    lore,
     quantum,
     rse_board,
     runtime,
@@ -44,6 +45,7 @@ _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/redstars$"), "redstars"),
     (re.compile(r"^/api/members$"), "members"),
     (re.compile(r"^/api/redstars/events/(\d{4}-\d{2}-\d{2})$"), "redstar_event"),
+    (re.compile(r"^/api/pages/(history|charter)$"), "lore"),
 ]
 RS_EVENT_EVERY = timedelta(days=28)  # every Red Star Event in the channel so far was 4 weeks apart
 
@@ -718,6 +720,13 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             continue
         if name == "corps":
             return 200, {"corporations": corp_names.ordered(store.list_corps(), featured_ids())}
+        if name == "lore":  # the History and Charter pages, as read from their Discord channels
+            saved = store.ws_boards(lore.KEY + m.group(1)) or {}
+            return 200, {
+                "page": m.group(1),
+                "updated": saved.get("at"),
+                "entries": lore.entries(m.group(1), saved.get("posts") or []),
+            }
         if name == "corp_whitestars":
             rows = corp_white_stars_with_teams(store, m.group(1))
             return 200, {"whitestars": _public_ws(rows[: _limit(qs, 1000, 2000)])}
