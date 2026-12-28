@@ -213,6 +213,10 @@
         "corp": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
         "team": "A",
         "name": "Kronos"
+      },
+      "lorePages": {
+        "history": "1219303223538487377",
+        "charter": "1219303034903855114"
       }
     },
     "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
