@@ -124,6 +124,41 @@ def cut(s: Any, n: int = 2500) -> Any:
     return s[:n] if isinstance(s, str) else s
 
 
+def read_channel(channel_id: str, token: str, limit: int = 300) -> dict[str, Any]:
+    """Every message in a channel (up to `limit`), oldest first: id, time, full text, and its
+    attachments and embeds. No author IDs. Invoke with {"read_channel": true, "channel_id": "..."}."""
+    if not channel_id.isdigit():
+        return {"error": "channel_id must be numeric"}
+    out: list[dict[str, Any]] = []
+    before = ""
+    while len(out) < max(1, min(limit, 1000)):
+        page = _get(f"/channels/{channel_id}/messages?limit=100{before}", token)
+        if not isinstance(page, list):
+            return {"error": page, "messages": out[::-1]}
+        if not page:
+            break
+        for m in page:
+            out.append({
+                "id": m.get("id"),
+                "at": m.get("timestamp"),
+                "content": m.get("content") or "",
+                "attachments": [
+                    {"name": a.get("filename"), "type": a.get("content_type"), "url": a.get("url"),
+                     "width": a.get("width"), "height": a.get("height")}
+                    for a in m.get("attachments") or []
+                ],
+                "embeds": [
+                    {"title": e.get("title"), "description": e.get("description"),
+                     "image": (e.get("image") or {}).get("url")}
+                    for e in m.get("embeds") or []
+                ],
+            })  # fmt: skip
+        before = f"&before={page[-1]['id']}"
+        if len(page) < 100:
+            break
+    return {"messages": out[::-1]}
+
+
 def peek_layout(channel_id: str, token: str, limit: int) -> dict[str, Any]:
     """How a channel's latest messages are laid out (to match another bot's look): text, embed
     titles, descriptions, fields and whether they have images; no authors' ids.
@@ -252,6 +287,11 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
         if token is None:
             return {"error": "bot token not set"}
         return peek_layout(str(event.get("channel_id", "")), token, int(event.get("limit", 3)))
+    if event.get("read_channel"):  # a whole text channel, oldest first, for copying onto the site
+        token = runtime.secret("BOT_TOKEN_SECRET_ARN")
+        if token is None:
+            return {"error": "bot token not set"}
+        return read_channel(str(event.get("channel_id", "")), token, int(event.get("limit", 300)))
     if event.get("emojis"):  # the server's custom emoji names, and which modules they match
         token = runtime.secret("BOT_TOKEN_SECRET_ARN")
         if token is None:
