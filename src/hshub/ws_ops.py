@@ -233,9 +233,15 @@ def on_post(store: Any, raw: dict[str, Any]) -> int:
         rel = [int(raw.get("OurRelicsDelivered") or 0), int(raw.get("OpponentRelicsDelivered") or 0)]
         old = state["score"]
         score = f"**{max(ours, old[0])}–{max(theirs, old[1])}**"
-        if ours > old[0]:
+        if ours > old[0]:  # sent a little later, to credit the transport that warped out with it
             store.ops_enqueue(
-                when.isoformat(), "say", {"wid": wid, "text": f"🎉 We scored! Great work, team: {score}."}
+                (when + CREDIT_WAIT).isoformat(),
+                "say",
+                {
+                    "wid": wid,
+                    "text": f"🎉 We scored! Great work, team: {score}.",
+                    "credit": {"at": when.isoformat(), "points": ours - old[0], "score": score},
+                },
             )
             queued += 1
         if theirs > old[1]:
@@ -256,6 +262,26 @@ def on_post(store: Any, raw: dict[str, Any]) -> int:
 
 
 # ---- Message content (used by the sender) ---------------------------------------------------
+
+
+CREDIT_WAIT = timedelta(minutes=2)  # the transport's warp-out post can come in just after the score's
+
+
+def credit_text(credit: dict[str, Any], credits: list[dict[str, Any]]) -> str | None:
+    """Our score post naming the transport that delivered: the one that warped out with that
+    relic delivery (ws_match.relic_credits). None when no transport warped out with it."""
+
+    def t(v: str) -> datetime:
+        return datetime.strptime(v[:19], "%Y-%m-%dT%H:%M:%S")
+
+    at = t(credit["at"])
+    hit = next((c for c in credits if c["player"] and abs((t(c["at"]) - at).total_seconds()) <= 2), None)
+    if hit is None:
+        return None
+    pts = int(credit.get("points") or hit["points"] or 0)
+    plus = f" for **+{pts}**" if pts else ""
+    who = hit["player"]["name"]
+    return f"🎉 We scored! **{who}**'s transport delivered{plus}. Great work, team: {credit['score']}."
 
 
 BATTLE_AFTER = timedelta(hours=12)  # a White Star's battle begins 12 hours after its start

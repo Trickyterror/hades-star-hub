@@ -212,7 +212,7 @@ def test_messages_wait_for_the_thread_and_failures_retry(store: Any) -> None:
     process(store, started())
     process(store, live("WhiteStarRelicDelivered", "2026-12-15T23:00:00Z", OurScore=1, OpponentScore=0))
     rest = FakeRest(fail={"/threads"})  # e.g. no permission to create threads yet
-    stats = send(store, rest, "2026-12-15T23:01:00+00:00")
+    stats = send(store, rest, "2026-12-15T23:03:00+00:00")  # the score post waits 2 minutes
     assert stats == {"done": 0, "retry": 2, "dropped": 0}
     rest = FakeRest()
     stats = send(store, rest, "2026-12-16T00:00:00+00:00")
@@ -649,3 +649,16 @@ def test_a_ship_destroyed_too_late_to_return_is_out_for_the_match(store: Any) ->
     texts = [o["data"]["text"] for o in ops]
     assert any("It's out for the rest of the match." in t for t in texts)
     assert not any("ready to come back in" in t for t in texts)  # no return reminder
+
+
+def test_the_score_post_credits_the_transport_that_warped_out_with_it(store: Any) -> None:
+    process(store, started())
+    pilot = {"PlayerID": P[0][0], "PlayerName": "Pilot 1"}
+    process(store, live("WhiteStarRelicDelivered", "2026-12-16T12:00:00Z", OurScore=3, OpponentScore=0,
+                        OurRelicsDelivered=1, OpponentRelicsDelivered=0))  # fmt: skip
+    process(store, live("WhiteStarShipWarpedOut", "2026-12-16T12:00:00Z", IsOurShip=True, Player=pilot,
+                        ShipType="Transport", ShipLevel=6))  # fmt: skip
+    rest = FakeRest()
+    send(store, rest, "2026-12-16T12:05:00+00:00")
+    said = [p.get("content") for p in rest.posts()]
+    assert "🎉 We scored! **Pilot 1**'s transport delivered for **+3**. Great work, team: **3–0**." in said
