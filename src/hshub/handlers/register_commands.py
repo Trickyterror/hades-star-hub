@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.parse
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .. import discord, runtime
@@ -159,6 +160,83 @@ def read_channel(channel_id: str, token: str, limit: int = 300) -> dict[str, Any
     return {"messages": out[::-1]}
 
 
+def role_members(guild_id: str, role: str, token: str) -> dict[str, Any]:
+    """The server's members holding a role, named or by ID: user ID, display name, join date.
+    For officers' activity reports. Invoke with {"role_members": true, "guild_id", "role"}."""
+    if not guild_id.isdigit():
+        return {"error": "guild_id must be numeric"}
+    roles = _get(f"/guilds/{guild_id}/roles", token)
+    if not isinstance(roles, list):
+        return {"error": roles}
+    want = next((r for r in roles if r["id"] == role or r["name"].casefold() == role.casefold()), None)
+    if want is None:
+        return {"error": "no such role", "roles": sorted(r["name"] for r in roles)}
+    out, after = [], "0"
+    while True:
+        page = _get(f"/guilds/{guild_id}/members?limit=1000&after={after}", token)
+        if not isinstance(page, list):
+            return {"error": page}
+        for m in page:
+            if want["id"] in m.get("roles", []):
+                u = m.get("user") or {}
+                name = m.get("nick") or u.get("global_name") or u.get("username")
+                out.append(
+                    {
+                        "user_id": u.get("id"),
+                        "name": name,
+                        "joined_at": m.get("joined_at"),
+                        "bot": bool(u.get("bot")),
+                    }
+                )
+        if len(page) < 1000:
+            break
+        after = page[-1]["user"]["id"]
+    return {"role": want["name"], "members": out}
+
+
+def text_channels(guild_id: str, token: str) -> dict[str, Any]:
+    """The server's text channels and active threads (id, name), for channel_authors."""
+    chans = _get(f"/guilds/{guild_id}/channels", token)
+    threads = _get(f"/guilds/{guild_id}/threads/active", token)
+    if not isinstance(chans, list):
+        return {"error": chans}
+    out = [{"id": c["id"], "name": c.get("name")} for c in chans if c.get("type") in (0, 5, 15)]
+    out += [{"id": t["id"], "name": t.get("name")} for t in (threads or {}).get("threads", [])]
+    return {"channels": out}
+
+
+def channel_authors(channels: list[str], days: int, token: str) -> dict[str, Any]:
+    """Who posted in these channels in the last `days` days: user ID -> [messages, last post time].
+    Channels the bot can't read are listed apart. Keep each call to a handful of channels."""
+    cutoff = (datetime.now(UTC) - timedelta(days=max(1, min(days, 90)))).isoformat()
+    tally: dict[str, list[Any]] = {}
+    unreadable = []
+    for ch in channels[:15]:
+        if not ch.isdigit():
+            continue
+        before = ""
+        while True:
+            page = _get(f"/channels/{ch}/messages?limit=100{before}", token)
+            if not isinstance(page, list):
+                unreadable.append(ch)
+                break
+            old = False
+            for m in page:
+                if m.get("timestamp", "") < cutoff:
+                    old = True
+                    break
+                a = m.get("author") or {}
+                if a.get("bot") or not a.get("id"):
+                    continue
+                t = tally.setdefault(a["id"], [0, ""])
+                t[0] += 1
+                t[1] = max(t[1], m.get("timestamp", ""))
+            if old or len(page) < 100:
+                break
+            before = f"&before={page[-1]['id']}"
+    return {"authors": tally, "unreadable": unreadable}
+
+
 def peek_layout(channel_id: str, token: str, limit: int) -> dict[str, Any]:
     """How a channel's latest messages are laid out (to match another bot's look): text, embed
     titles, descriptions, fields and whether they have images; no authors' ids.
@@ -292,6 +370,17 @@ def handler(event: dict[str, Any], _ctx: Any) -> dict[str, Any]:
         if token is None:
             return {"error": "bot token not set"}
         return read_channel(str(event.get("channel_id", "")), token, int(event.get("limit", 300)))
+    if event.get("role_members") or event.get("text_channels") or event.get("channel_authors"):
+        token = runtime.secret("BOT_TOKEN_SECRET_ARN")
+        if token is None:
+            return {"error": "bot token not set"}
+        if event.get("role_members"):
+            return role_members(str(event.get("guild_id", "")), str(event.get("role", "")), token)
+        if event.get("text_channels"):
+            return text_channels(str(event.get("guild_id", "")), token)
+        return channel_authors(
+            [str(c) for c in event.get("channels") or []], int(event.get("days", 30)), token
+        )
     if event.get("emojis"):  # the server's custom emoji names, and which modules they match
         token = runtime.secret("BOT_TOKEN_SECRET_ARN")
         if token is None:
