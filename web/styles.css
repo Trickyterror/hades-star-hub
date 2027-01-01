@@ -371,3 +371,9 @@ ol.top-three { list-style: none; margin: 0; padding: 0; white-space: nowrap; fon
 .lore-post + .lore-post { border-top: 1px solid var(--line); margin-top: .75rem; padding-top: .25rem; }
 .lore-toc ol { columns: 2 320px; padding-left: 1.5rem; margin: .5rem 0 1rem; }
 .lore-toc li { margin: .15rem 0; break-inside: avoid; }
+
+/* Sub-page tabs (About: History | Charter) */
+.subtabs { display: flex; gap: .25rem; margin: .25rem 0 1rem; border-bottom: 1px solid var(--line); }
+.subtabs a { padding: .45rem .9rem; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.subtabs a:hover { color: var(--text); }
+.subtabs a.on { color: var(--gold); border-bottom-color: var(--gold); font-weight: 600; }

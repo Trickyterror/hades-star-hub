@@ -776,6 +776,12 @@ function liveRoster(title, rows, cls) {
       : h("p", { class: "muted" }, "Ships show once the live White Star file has them."));
 }
 
+function barFill(pct) {
+  const fill = h("span", {});
+  fill.style.width = `${pct}%`; // through the CSSOM: the site's CSP blocks inline style attributes
+  return fill;
+}
+
 function liveSection(live, m) {
   const pct = Math.round(live.win_chance * 100);
   const rec = (r) => `${r[0]}–${r[1]}${r[2] ? `–${r[2]}` : ""}`;
@@ -788,7 +794,7 @@ function liveSection(live, m) {
       h("div", {}, h("span", { class: "big" }, `${live.score[0]}–${live.score[1]}`), h("span", {}, "Score")),
       h("div", {}, h("span", { class: "big" }, prep ? fmtRelative(live.battle_begins) : fmtRelative(live.end)), h("span", {}, prep ? "Battle begins" : "Ends")),
       h("div", {}, h("span", { class: "big gold" }, `${pct}%`), h("span", {}, "Win chance (a rough guess)"),
-        h("div", { class: "winbar", role: "img", "aria-label": `Win chance ${pct}%` }, h("span", { style: `width:${pct}%` })))),
+        h("div", { class: "winbar", role: "img", "aria-label": `Win chance ${pct}%` }, barFill(pct)))),
     h("p", { class: "small muted" },
       `Records: ${us} ${rec(live.record)} · ${m.opponent_name} ${rec(live.opponent_record)}`,
       live.avg_battleship !== null && live.opponent_avg_battleship !== null
@@ -874,15 +880,19 @@ const LORE = {
 async function viewLore(page) {
   const data = await api(`/api/pages/${page}`);
   const meta = LORE[page];
-  if (!data || !data.entries.length) return [h("h1", {}, meta.title), h("p", { class: "muted" }, "Not loaded yet: the bot reads it from Discord every few hours.")];
+  const tabs = h("nav", { class: "subtabs", "aria-label": "About" }, ["history", "charter"].map((p) =>
+    h("a", { href: `#/about/${p}`, class: p === page ? "on" : "", "aria-current": p === page ? "page" : null }, LORE[p].title)));
+  if (!data || !data.entries.length) return [tabs, h("h1", {}, meta.title), h("p", { class: "muted" }, "Not loaded yet: the bot reads it from Discord every few hours.")];
+
   // The charter reads top to bottom: the charter first, then each amendment in order.
   const list = page === "charter" ? [...data.entries].reverse() : data.entries;
   return [
+    tabs,
     h("h1", {}, meta.title),
     h("p", { class: "muted" }, meta.intro),
     page === "history"
       ? h("nav", { class: "lore-toc", "aria-label": "Entries" }, h("ol", {}, list.map((e, i) => {
-          const a = h("a", { href: `#/${page}` }, e.title);
+          const a = h("a", { href: `#/about/${page}` }, e.title);
           a.addEventListener("click", (ev) => {
             ev.preventDefault();
             document.getElementById(`lore-${i}`).scrollIntoView({ behavior: "smooth" });
@@ -1065,6 +1075,7 @@ setInterval(() => document.querySelectorAll(".countdown").forEach(tickCountdown)
 // One Quantum Star post as a sentence where we know its shape, plus anything else it said.
 function qsDetails(e) {
   const d = { ...(e.details || {}) };
+  delete d.Gates; // the gate counts: for the bot, not for reading
   const who = (role) => (e.players || []).find((p) => p.role === role);
   const person = (p) => (p ? h("b", {}, playerLink(p.player_id, p.name)) : "Someone");
   const take = (...keys) => keys.map((k) => { const v = d[k]; delete d[k]; return v; });
@@ -1075,14 +1086,20 @@ function qsDetails(e) {
     out.push(person(who("Player")), ` rushed the flare-up ${hours || 0}h`,
       crystals ? ` (${fmtNum(crystals)} crystals)` : "", e.hours_rushed ? ` · ${e.hours_rushed}h rushed this round` : "");
   } else if (/^QuantumStarArtifact/.test(t)) {
-    const [type, level] = take("ArtifactType", "ArtifactLevel");
+    const [type, level, boosted] = take("ArtifactType", "ArtifactLevel", "Boosted");
     const verb = { QuantumStarArtifactPickedUp: "picked up", QuantumStarArtifactDropped: "dropped",
       QuantumStarArtifactBoosted: "boosted" }[t] || splitWords(t.replace(/^QuantumStarArtifact/, "")).toLowerCase();
     const gate = who("GateOwner");
     const [before, after] = take("YieldBonusBefore", "YieldBonusAfter");
-    out.push(person(who("Player")), ` ${verb} a ${type || ""} ${level || ""} artifact`.replace(/ +/g, " "),
+    out.push(person(who("Player")), ` ${verb} a ${boosted ? "boosted " : ""}${type || ""} ${level || ""} artifact`.replace(/ +/g, " "),
       gate ? [" at ", person(gate), "'s gate"] : "",
       after != null ? ` · yield bonus ${before != null ? `${before}% → ` : ""}${after}%` : "");
+  } else if (t === "QuantumStarBaseDestroyed") {
+    const [made] = take("ArtifactsMadeQuantum");
+    out.push(person(who("Player")), " destroyed their base", made ? ` · ${fmtNum(made)} artifact${made === 1 ? "" : "s"} made quantum` : "");
+  } else if (t === "QuantumStarShipmentLoaded") {
+    const [credits] = take("Credits");
+    out.push(person(who("Player")), " loaded a red planet shipment", credits ? ` · ${fmtNum(credits)} credits` : "");
   } else if (t === "QuantumStarFlareupEnded") {
     const [, bases] = take("FlareupEnd", "BasesNotDestroyed");
     const hyd = e.hydrogen || [];
@@ -1336,13 +1353,27 @@ async function viewRedStarEvent(id) {
   ];
 }
 
-// #/members/<season event date | all>/<corp id | all>
-async function viewMembers(seasonSel, corpSel) {
-  const data = await api("/api/members");
+// #/members/<season event date | all>/<corp id | all>/<general | redstar | whitestar | quantumstar>
+const MEMBER_VIEWS = [
+  { id: "general", label: "General" },
+  { id: "redstar", label: "Red Star" },
+  { id: "whitestar", label: "White Star" },
+  { id: "quantumstar", label: "Quantum Star" },
+];
+
+async function viewMembers(seasonSel, corpSel, view = "general") {
+  const [data, ws, qs] = await Promise.all([
+    api("/api/members"),
+    view === "general" || view === "whitestar" ? api("/api/whitestars/members") : null,
+    view === "general" || view === "quantumstar" ? api("/api/quantumstars/members") : null,
+  ]);
   if (!data) return [h("h1", {}, "Members")];
-  const season = data.seasons.find((x) => x.event === seasonSel) || null;
+  const season = view === "redstar" ? data.seasons.find((x) => x.event === seasonSel) || null : null;
   const corp = data.corporations.find((c) => c.corporation_id === corpSel) || null;
-  const go = (sv, cv) => { location.hash = `#/members/${sv || "all"}/${cv || "all"}`; };
+  const go = (sv, cv, vv = view) => { location.hash = `#/members/${sv || "all"}/${cv || "all"}/${vv}`; };
+  const viewPick = h("select", { id: "view-pick", "aria-label": "Stats" },
+    MEMBER_VIEWS.map((v) => h("option", { value: v.id, selected: v.id === view }, v.label)));
+  viewPick.addEventListener("change", () => go(viewPick.value === "redstar" && season ? season.event : null, corp && corp.corporation_id, viewPick.value));
   const seasonPick = h("select", { id: "season-pick", "aria-label": "Season" },
     h("option", { value: "all" }, "All seasons"),
     data.seasons.map((x) => h("option", { value: x.event, selected: season && x.event === season.event },
@@ -1350,7 +1381,7 @@ async function viewMembers(seasonSel, corpSel) {
   const corpPick = h("select", { id: "corp-pick", "aria-label": "Corporation" },
     h("option", { value: "all" }, "All our corps"),
     data.corporations.map((c) => h("option", { value: c.corporation_id, selected: corp && c.corporation_id === corp.corporation_id }, c.name)));
-  seasonPick.addEventListener("change", () => go(seasonPick.value === "all" ? null : seasonPick.value, corp && corp.corporation_id));
+  seasonPick.addEventListener("change", () => go(seasonPick.value === "all" ? null : seasonPick.value, corp && corp.corporation_id, "redstar"));
   corpPick.addEventListener("change", () => go(season && season.event, corpPick.value === "all" ? null : corpPick.value));
   // Corps sort in the hub's order (Titans o Terror, Three Kitties, ...), not alphabetically.
   const corpRank = (name) => {
@@ -1359,7 +1390,14 @@ async function viewMembers(seasonSel, corpSel) {
   };
   const nameCell = (p) => (p.player_id ? playerLink(p.player_id, p.name) : h("span", { title: "Seen only in the tracking sheet" }, p.name));
   let body;
-  if (season) {
+  const current = data.players.filter((p) => p.member && (!corp || p.corporation_id === corp.corporation_id));
+  const wsBy = new Map(((ws && ws.players) || []).map((p) => [p.player_id, p]));
+  const qsBy = new Map(((qs && qs.players) || []).map((p) => [p.player_id, p]));
+  const pct = (w) => (w && w.played ? Math.round((100 * w.win) / w.played) : null);
+  if (view === "general") body = membersGeneral(current, wsBy, qsBy, nameCell, corpRank, pct);
+  else if (view === "whitestar") body = membersWhiteStar(current, wsBy, nameCell, corpRank, pct);
+  else if (view === "quantumstar") body = membersQuantum(current, qsBy, nameCell, corpRank);
+  else if (season) {
     // Everyone who scored that season, with the corp they scored for then.
     const rows = data.players
       .filter((p) => p.rse[season.event])
@@ -1372,7 +1410,7 @@ async function viewMembers(seasonSel, corpSel) {
     body = [
       later
         ? h("p", {}, `Player points for ${seasonText(season)} were recorded together with ${seasonText(later)}: `,
-            h("a", { href: `#/members/${later.event}/${corp ? corp.corporation_id : "all"}` }, `see seasons ${later.players_from_season}–${later.season}`), ".")
+            h("a", { href: `#/members/${later.event}/${corp ? corp.corporation_id : "all"}/redstar` }, `see seasons ${later.players_from_season}–${later.season}`), ".")
         : h("p", { class: "muted" }, `${rows.length} players scored ${fmtNum(total)} points in ${label} (${season.players_from_season ? "through " : ""}${eventName(season)}).`),
       sortableTable("members-season", [
         { label: "#", cell: (r) => r.rank, sort: (r) => r.rank },
@@ -1431,8 +1469,114 @@ async function viewMembers(seasonSel, corpSel) {
   }
   return [
     h("h1", {}, "Members"),
-    h("div", { class: "filters" }, seasonPick, corpPick),
+    h("div", { class: "filters" }, viewPick, view === "redstar" ? seasonPick : null, corpPick),
     body,
+  ];
+}
+
+// The member with the most of something, for a highlight tile.
+function leader(rows, value, label, fmt = fmtNum) {
+  const vals = rows.map((r) => ({ r, v: value(r) || 0 })).sort((a, b) => b.v - a.v);
+  const best = vals[0];
+  if (!best || !best.v) return null;
+  const tied = vals.filter((x) => x.v === best.v).length;
+  return h("div", {}, h("span", { class: "big" }, fmt(best.v)), h("span", {}, label),
+    h("span", { class: "small" }, tied > 1 ? `${fmtNum(tied)} members tied`
+      : best.r.p.player_id ? playerLink(best.r.p.player_id, best.r.p.name) : best.r.p.name));
+}
+
+// General: each member's key numbers from every part of the game, and who leads in each.
+function membersGeneral(current, wsBy, qsBy, nameCell, corpRank, pct) {
+  const rows = current.map((p) => {
+    const w = wsBy.get(p.player_id), q = qsBy.get(p.player_id);
+    const rse = Object.values(p.rse).reduce((t, v) => t + v.points, 0);
+    const last = [p.last_red_star, w && w.last_played, q && q.last].filter(Boolean).sort().pop() || null;
+    return { p, w, q, rse, last, kills: (w && w.combat && w.combat.kills) || 0 };
+  });
+  const linked = rows.filter((r) => r.p.discord_linked).length;
+  const quiet = rows.filter((r) => !r.last || Date.now() - new Date(r.last) >= 30 * 864e5).length;
+  return [
+    h("div", { class: "stats" },
+      h("div", {}, h("span", { class: "big" }, fmtNum(rows.length)), h("span", {}, "Members"),
+        quiet ? h("span", { class: "small" }, `${fmtNum(quiet)} not seen in 30+ days`) : null),
+      h("div", {}, h("span", { class: "big" }, rows.length ? `${Math.round((100 * linked) / rows.length)}%` : "–"), h("span", {}, "Linked to Discord"),
+        h("span", { class: "small" }, `${fmtNum(linked)} of ${fmtNum(rows.length)}`)),
+      leader(rows, (r) => r.rse, "Most RSE points"),
+      leader(rows, (r) => r.p.red_stars, "Most Red Stars"),
+      leader(rows, (r) => r.w && r.w.win, "Most White Star wins"),
+      leader(rows, (r) => r.kills, "Most ship kills")),
+    h("p", { class: "muted" }, `${rows.length} current members: the key numbers from each part of the game. Pick Red Star, White Star or Quantum Star above for the full stats. Click a column heading to sort.`),
+    sortableTable("members-general", [
+      { label: "Player", cell: (r) => nameCell(r.p), sort: (r) => r.p.name },
+      { label: "Corporation", cell: (r) => r.p.corporation_name || "–", sort: (r) => corpRank(r.p.corporation_name) },
+      { label: "Discord", cell: (r) => (r.p.discord_linked ? h("span", { title: "Linked with /link", "aria-label": "Linked" }, "✓") : ""), sort: (r) => (r.p.discord_linked ? 1 : null), desc: true },
+      { label: "Last active", cell: (r) => (r.last ? h("span", { title: fmtDate(r.last) }, fmtRelative(r.last)) : "–"), sort: (r) => r.last, desc: true },
+      { label: "Red Stars", cell: (r) => fmtNum(r.p.red_stars), sort: (r) => r.p.red_stars, desc: true },
+      { label: "RSE points", cell: (r) => h("b", {}, fmtNum(r.rse)), sort: (r) => r.rse || null, desc: true },
+      { label: "White Stars", cell: (r) => (r.w ? fmtNum(r.w.played) : "–"), sort: (r) => (r.w ? r.w.played : null), desc: true },
+      { label: "Won", cell: (r) => (pct(r.w) !== null ? `${pct(r.w)}%` : "–"), sort: (r) => pct(r.w), desc: true },
+      { label: "Kills", cell: (r) => (r.kills ? fmtNum(r.kills) : "–"), sort: (r) => r.kills || null, desc: true },
+      { label: "Flare-ups", cell: (r) => (r.q ? fmtNum(r.q.flareups) : "–"), sort: (r) => (r.q ? r.q.flareups : null), desc: true },
+      { label: "Bases defeated", cell: (r) => (r.q ? fmtNum(r.q.defeated) : "–"), sort: (r) => (r.q ? r.q.defeated : null), desc: true },
+    ], rows, "No members found.", { col: 3, dir: -1 }),
+  ];
+}
+
+function membersWhiteStar(current, wsBy, nameCell, corpRank, pct) {
+  const rows = current.map((p) => ({ p, w: wsBy.get(p.player_id) })).filter((r) => r.w);
+  const c = (r, k) => (r.w.combat ? r.w.combat[k] || 0 : null);
+  const num = (v) => (v ? fmtNum(v) : "–");
+  return [
+    h("div", { class: "stats" },
+      leader(rows, (r) => r.w.played, "Most White Stars"),
+      leader(rows, (r) => r.w.win, "Most wins"),
+      leader(rows, (r) => r.w.best_streak, "Longest win streak"),
+      leader(rows, (r) => c(r, "kills"), "Most ship kills"),
+      leader(rows, (r) => c(r, "points"), "Most points delivered")),
+    h("p", { class: "muted" }, `${rows.length} current members have flown a White Star. Kills, points and ships lost come from the game's posts, which the bot has read since December 2026; older matches count toward played and won only.`),
+    sortableTable("members-ws", [
+      { label: "Player", cell: (r) => nameCell(r.p), sort: (r) => r.p.name },
+      { label: "Corporation", cell: (r) => r.p.corporation_name || "–", sort: (r) => corpRank(r.p.corporation_name) },
+      { label: "Played", cell: (r) => fmtNum(r.w.played), sort: (r) => r.w.played, desc: true },
+      { label: "W–L–D", cell: (r) => `${r.w.win}–${r.w.loss}–${r.w.draw}`, sort: (r) => r.w.win, desc: true },
+      { label: "Won", cell: (r) => `${pct(r.w)}%`, sort: (r) => pct(r.w), desc: true },
+      { label: "Best streak", cell: (r) => num(r.w.best_streak), sort: (r) => r.w.best_streak || null, desc: true },
+      { label: "Teams", cell: (r) => Object.entries(r.w.teams || {}).sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} ${n}`).join(" · ") || "–", sort: (r) => Object.keys(r.w.teams || {}).join() },
+      { label: "Kills", cell: (r) => num(c(r, "kills")), sort: (r) => c(r, "kills"), desc: true },
+      { label: "Points", cell: (r) => num(c(r, "points")), sort: (r) => c(r, "points"), desc: true },
+      { label: "Relics", cell: (r) => num(c(r, "relics")), sort: (r) => c(r, "relics"), desc: true },
+      { label: "Ships lost", cell: (r) => num(c(r, "lost")), sort: (r) => c(r, "lost"), desc: true },
+      { label: "Last played", cell: (r) => (r.w.last_played ? fmtDay(r.w.last_played) : "–"), sort: (r) => r.w.last_played, desc: true },
+    ], rows, "No current member has a White Star recorded.", { col: 2, dir: -1 }),
+  ];
+}
+
+function membersQuantum(current, qsBy, nameCell, corpRank) {
+  const rows = current.map((p) => ({ p, q: qsBy.get(p.player_id) })).filter((r) => r.q);
+  const num = (v) => (v ? fmtNum(v) : "–");
+  return [
+    h("div", { class: "stats" },
+      leader(rows, (r) => r.q.flareups, "Most flare-ups"),
+      leader(rows, (r) => r.q.defeated, "Most bases defeated"),
+      leader(rows, (r) => r.q.shipments, "Most red planet shipments"),
+      leader(rows, (r) => r.q.made_quantum, "Most artifacts made quantum"),
+      leader(rows, (r) => r.q.rushed_hours, "Most hours rushed", (v) => `${fmtNum(v)}h`)),
+    h("p", { class: "muted" }, `${rows.length} current members have flown a Quantum Star flare-up since the bot began reading the game's posts.`),
+    sortableTable("members-qs", [
+      { label: "Player", cell: (r) => nameCell(r.p), sort: (r) => r.p.name },
+      { label: "Corporation", cell: (r) => r.p.corporation_name || "–", sort: (r) => corpRank(r.p.corporation_name) },
+      { label: "Flare-ups", cell: (r) => fmtNum(r.q.flareups), sort: (r) => r.q.flareups, desc: true },
+      { label: "Bases defeated", cell: (r) => fmtNum(r.q.defeated), sort: (r) => r.q.defeated, desc: true },
+      { label: "Left standing", cell: (r) => num(r.q.standing), sort: (r) => r.q.standing || null, desc: true },
+      { label: "Made quantum", cell: (r) => num(r.q.made_quantum), sort: (r) => r.q.made_quantum || null, desc: true },
+      { label: "Ice boosts", cell: (r) => num(r.q.boosted), sort: (r) => r.q.boosted || null, desc: true },
+      { label: "Shipments", cell: (r) => num(r.q.shipments), sort: (r) => r.q.shipments || null, desc: true },
+      { label: "Credits", cell: (r) => num(r.q.credits), sort: (r) => r.q.credits || null, desc: true },
+      { label: "Picked up", cell: (r) => num(r.q.picked_up), sort: (r) => r.q.picked_up || null, desc: true },
+      { label: "Dropped", cell: (r) => num(r.q.dropped), sort: (r) => r.q.dropped || null, desc: true },
+      { label: "Hours rushed", cell: (r) => (r.q.rushed_hours ? `${fmtNum(r.q.rushed_hours)}h` : "–"), sort: (r) => r.q.rushed_hours || null, desc: true },
+      { label: "Last flare-up", cell: (r) => fmtDay(r.q.last), sort: (r) => r.q.last, desc: true },
+    ], rows, "No current member has a Quantum Star flare-up recorded.", { col: 2, dir: -1 }),
   ];
 }
 
@@ -1466,17 +1610,19 @@ async function render() {
     else if (parts[0] === "members") {
       const sv = /^\d{4}-\d{2}-\d{2}$/.test(parts[1] || "") ? parts[1] : null;
       const cv = HEX64.test(parts[2] || "") ? parts[2] : null;
-      nodes = await viewMembers(sv, cv);
+      const vv = MEMBER_VIEWS.some((v) => v.id === parts[3]) ? parts[3] : (sv ? "redstar" : "general");
+      nodes = await viewMembers(sv, cv, vv);
     }
     else if (parts[0] === "tools") nodes = viewTools(parts[1] || "");
-    else if (parts[0] === "history" || parts[0] === "charter") nodes = await viewLore(parts[0]);
+    else if (parts[0] === "about") nodes = await viewLore(parts[1] === "charter" ? "charter" : "history");
+    else if (parts[0] === "history" || parts[0] === "charter") nodes = await viewLore(parts[0]); // old links
     else if (parts[0] === "search" && parts[1]) nodes = await viewSearch(decodeURIComponent(parts[1]).slice(0, 64));
     else nodes = await viewHome();
     app.replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
     const title = nodes[0] && nodes[0].textContent;
     document.title = title && parts[0] ? `${title} · Titans Star Hub` : "Titans Star Hub";
     document.querySelectorAll("[data-nav]").forEach((a) => {
-      const on = a.dataset.nav === (["whitestars", "redstars", "quantumstars", "members", "tools", "history", "charter"].includes(parts[0]) ? parts[0] : "");
+      const on = a.dataset.nav === (["whitestars", "redstars", "quantumstars", "members", "tools", "about"].includes(parts[0]) ? parts[0] : "");
       a.classList.toggle("on", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
