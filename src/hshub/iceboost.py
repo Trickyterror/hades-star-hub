@@ -84,6 +84,17 @@ def advance(data: dict[str, Any], state: dict[str, Any] | None, flares: list[dic
             )
             ice = {"start": start.isoformat(), "end": (start + span).isoformat(), "gates": None}
             total -= cfg["per_ice"]
+    # Boosts in a running flare-up mean it has the ice planet, whatever the count said: the count
+    # can drift (bases missed, a wrong count entered), and the game is the final word.
+    running = next(
+        (f for f in flares if f.get("status") == "running" and (f.get("totals") or {}).get("boosted")), None
+    )
+    i_start, i_end = (_t(ice.get("start")), _t(ice.get("end"))) if ice else (None, None)
+    covers = bool(i_start and i_end and i_start <= now <= i_end)
+    if running and not covers and (f_start := _t(running.get("start"))) and (f_end := _t(running.get("end"))):
+        if ice is None:
+            total = max(0, total - cfg["per_ice"])  # this one used up the count
+        ice = {"start": f_start.isoformat(), "end": f_end.isoformat(), "gates": None, "seen": "boosts"}
     if ice and ice.get("gates") is None and (start := _t(ice["start"])) and now >= start and state:
         ice["gates"] = len(state.get("gate_members") or [])  # locked in when the flare-up starts
     d.update(planets=total, since=now.isoformat(), ice=ice)
@@ -193,7 +204,9 @@ def render(v: dict[str, Any]) -> dict[str, Any]:
         f"🎟️ Assigned: **{v['gates']}/{v['gate_slots']}** gates × {v['each']} = **{v['default_total']}**"
         f" + **{v['extra_total']}** extra"
         f" = **{v['default_total'] + v['extra_total']}/{v['capacity']}** ({lock})",
-        f"🧮 Left for 4H to assign: **{v['assignable']}**",
+        f"🧮 Left for 4H to assign: **{v['assignable']}**"
+        if v["assignable"] >= 0
+        else f"⚠️ Assigned **{-v['assignable']}** more than the ice planet has: take some away with ➖",
     ]
     over = [r for r in v["rows"] if r["over"]]
     fields = [{
