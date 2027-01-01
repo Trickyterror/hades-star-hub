@@ -37,6 +37,7 @@ _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/api/players$"), "player_search"),
     (re.compile(r"^/api/whitestars$"), "whitestars"),
     (re.compile(r"^/api/whitestars/members$"), "ws_members"),
+    (re.compile(r"^/api/quantumstars/members$"), "qs_members"),
     (re.compile(r"^/api/whitestars/activity$"), "ws_activity"),
     (re.compile(r"^/api/quantumstars/([0-9a-f]{64})/flareups/(\d{12})$"), "qs_flareup"),
     (re.compile(r"^/api/whitestars/([0-9a-f]{64})/([0-9a-f]{64})$"), "ws_match"),
@@ -390,6 +391,34 @@ def _member_highlights(store: Any, ws_rows: list[dict[str, Any]], events: list[s
     return {k: v and {f: v.get(f) for f in (*trim, *vals) if f in v} for k, v in out.items()}
 
 
+def qs_member_stats(store: Any) -> dict[str, Any]:
+    """Every member's Quantum Star totals across our corps' flare-ups: flare-ups flown, bases
+    defeated or left standing, ice boosts, red planet shipments and credits, artifacts."""
+    names, now = _corp_names(store), now_utc()
+    events = store.quantum_star_events(3000)
+    states = {s["corporation_id"]: s for s in store.quantum_star_states()}
+    players: dict[str, dict[str, Any]] = {}
+    for cid in featured_ids():
+        mine = [e for e in events if e["corporation_id"] == cid]
+        for f in quantum.flareups(mine, cid, now, states.get(cid)):
+            for m in f.get("members") or []:
+                p = players.setdefault(
+                    m["player_id"],
+                    {"player_id": m["player_id"], "flareups": 0, "defeated": 0, "standing": 0, "last": ""}
+                    | {k: 0 for k in quantum.HISTORY_KEYS},
+                )
+                if f["end"] >= p["last"]:
+                    p.update(
+                        name=m["name"], corporation_id=cid, corporation_name=names.get(cid), last=f["end"]
+                    )
+                p["flareups"] += 1
+                p["defeated"] += m.get("base") == "defeated"
+                p["standing"] += m.get("base") == "standing" and f["status"] == "ended"
+                for k in quantum.HISTORY_KEYS:
+                    p[k] += int(m.get(k) or 0)
+    return {"players": sorted(players.values(), key=lambda p: (-p["flareups"], search.fold(p["name"])))}
+
+
 def ws_member_stats(store: Any) -> dict[str, Any]:
     """Every member's White Stars across our corps (from each match's player list), plus counts
     of the live posts that name them, by post type and the field that named them."""
@@ -517,7 +546,14 @@ def quantum_stars(store: Any) -> dict[str, Any]:
         }
         for cid in order
     ]
-    return {"corps": corps, "events": events[:100]}
+    return {"corps": corps, "events": [shown(e) for e in events[:100]]}
+
+
+def shown(e: dict[str, Any]) -> dict[str, Any]:
+    """A Quantum Star post for an activity list: without the gate counts every artifact post
+    carries (every gate in the star), which only the bot uses."""
+    d = e.get("details") or {}
+    return {**e, "details": {k: v for k, v in d.items() if k != "Gates"}} if "Gates" in d else e
 
 
 def flareup_list(
@@ -545,7 +581,11 @@ def corp_quantum_star(store: Any, cid: str) -> dict[str, Any] | None:
         return None
     known = {p["player_id"] for p in searchable_players(store)}
     status = _qs_corp(state, names, _ws_art(), known, events) if state else None
-    return {"status": status, "events": events[:30], "flareups": flareup_list(events, cid, state)}
+    return {
+        "status": status,
+        "events": [shown(e) for e in events[:30]],
+        "flareups": flareup_list(events, cid, state),
+    }
 
 
 def with_opponent_records(
@@ -652,9 +692,24 @@ def members(store: Any) -> dict[str, Any]:
                 "last_red_star": m.get("last_run_at"),
                 "solo_red_stars": m.get("solo_runs", 0),
                 "shared_red_stars": m.get("shared_runs", 0),
-                "member": True,
+                "member": False,
                 "rse": {},
             }
+    # Who is in our corps now: the game's gate-member roster (or the recently seen), as the
+    # bot's /inactive and /unlinked use; everyone else here is a past member or RSE scorer.
+    from ..commands import current_members
+
+    for m in current_members(store, now_utc()):
+        cid = m["corp_id"]
+        row = players.setdefault(
+            m["player_id"],
+            {
+                "player_id": m["player_id"], "name": m["name"], "red_stars": m.get("total_runs", 0),
+                "last_red_star": m.get("last_run_at"), "solo_red_stars": m.get("solo_runs", 0),
+                "shared_red_stars": m.get("shared_runs", 0), "rse": {},
+            },
+        )  # fmt: skip
+        row.update(member=True, corporation_id=cid, corporation_name=names.get(cid))
     events = sorted(_merged_events(store, names), reverse=True)
     covers: dict[str, int] = {}  # event -> first season its imported player rows cover
     for ev in events:
@@ -791,6 +846,8 @@ def _route(path: str, qs: dict[str, str], store: Any) -> tuple[int, Any]:
             return 200, overview(store)
         if name == "quantumstars":
             return 200, quantum_stars(store)
+        if name == "qs_members":
+            return 200, qs_member_stats(store)
         if name == "ws_members":
             return 200, ws_member_stats(store)
         if name == "qs_flareup":
