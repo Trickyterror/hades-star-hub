@@ -165,7 +165,11 @@ def build(
                 continue
             mine_ev = next((c for c in ev.get("corps") or [] if c["corporation_id"] == cid), None)
             if mine_ev and mine_ev.get("points"):
-                place = f" · **#{mine_ev['place']}** on the leaderboard" if mine_ev.get("place") else ""
+                place = (
+                    f" · **#{mine_ev['place']}** on the leaderboard"
+                    if mine_ev.get("place")
+                    else " · place not entered yet (officers: `/rseplace`)"
+                )
                 season = ev.get("season") or "?"
                 lines.append(
                     f"🏅 Red Star Event season {season}: **{_big(mine_ev['points'])}** points{place}"

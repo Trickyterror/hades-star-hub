@@ -77,6 +77,8 @@ def answer(store: Any, req: dict[str, Any], tech: Any = None) -> dict[str, Any]:
         return commands.tech_reply(store, who, (tech or fetch_tech)(), req.get("target_name") or "you")
     if name == "inactive":
         return commands.inactive_reply(store)
+    if name == "rseplace":
+        return commands.rseplace_reply(store, opts)
     if name == "unlinked":
         picked = str(opts.get("corp") or "")
         return commands.unlinked_reply(store, picked if HEX64.match(picked) else None)

@@ -312,3 +312,45 @@ def test_unlinked_lists_members_without_a_link_by_corp(monkeypatch: Any) -> None
     assert body.index("aurora") < body.index("Zed")  # by name, any case
     only = json.dumps(commands.unlinked_reply(Store(), "k"), ensure_ascii=False)
     assert "Zed" not in only and "Everyone's linked" in only
+
+
+def test_rseplace_saves_a_corps_place_and_keeps_its_score() -> None:
+    from datetime import date
+
+    from hshub import commands
+    from hshub.store import rse_event_for_season
+
+    class Store:
+        def __init__(self) -> None:
+            self.ranks: list[dict[str, Any]] = [
+                {
+                    "event": rse_event_for_season(58),
+                    "name": "Titans",
+                    "corporation_id": "t",
+                    "place": None,
+                    "score": 7,
+                }
+            ]
+
+        def red_star_ranks(self, _n: int) -> list[dict[str, Any]]:
+            return self.ranks
+
+        def record_red_star_rank(self, rank: dict[str, Any]) -> None:
+            self.ranks = [rank]
+
+        def list_corps(self, *_a: Any, **_k: Any) -> list[dict[str, Any]]:
+            return []
+
+    st = Store()
+    today = date(2027, 1, 1)
+    assert commands.latest_season(today) == 58
+    commands.rseplace_reply(st, {"corp": "t", "place": 21}, today)
+    assert st.ranks[0] == {
+        "event": rse_event_for_season(58),
+        "name": "Titans",
+        "corporation_id": "t",
+        "place": 21,
+        "score": 7,
+    }
+    e = commands.rseplace_reply(st, {"corp": "t", "place": 3, "season": 60}, today)
+    assert "hasn't started" in json.dumps(e) and st.ranks[0]["place"] == 21
