@@ -137,3 +137,20 @@ def test_button_picker_pages_then_form_gives_extras(monkeypatch: Any) -> None:
     assert [r["components"][0].get("value") for r in again["data"]["components"]] == ["2", "Top courier"]
     no = interactions.ice_press(store, {**who, "member": {"roles": []}, "data": {}}, "ice:a")
     assert "Only 4H" in no["data"]["content"]
+
+
+def test_removing_and_resetting_extra_boosts() -> None:
+    data = {
+        "extras": {"a": {"n": 2, "name": "Zed", "note": "carried the gate"}, "b": {"n": 1, "name": "Aurora"}}
+    }
+    pick = iceboost.removal_picker(data)
+    opts = pick["components"][0]["components"][0]["options"]
+    assert [o["label"] for o in opts] == ["Aurora · +1", "Zed · +2"] and opts[1][
+        "description"
+    ] == "carried the gate"
+    assert "**2** members have **3** extra boosts" in pick["content"]
+    assert pick["components"][1]["components"][0]["custom_id"] == "ice:ra"
+    assert iceboost.removal_picker({})["content"] == "No one has extra boosts right now."
+    ask = iceboost.reset_confirm(data)
+    assert "all **3** extra boosts from **2** members" in ask["content"]
+    assert [b["custom_id"] for b in ask["components"][0]["components"]] == ["ice:ray", "ice:rn"]

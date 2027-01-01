@@ -214,6 +214,52 @@ def ice_press(store: Any, interaction: dict[str, Any], custom_id: str) -> dict[s
             {"custom_id": "note", "label": "Why they earned it", "style": 2, "max_length": 200,
              "required": False, **({"value": cur["note"]} if cur.get("note") else {})},
         ])  # fmt: skip
+    if action == "r":  # pick whose extra boosts to take away
+        data = store.ws_boards(iceboost.KEY + cfg["corp"]) or {}
+        return {
+            "type": discord.CHANNEL_MESSAGE,
+            "data": {**iceboost.removal_picker(data), "flags": discord.EPHEMERAL},
+        }
+    if action == "ra":  # reset everyone: ask first
+        data = store.ws_boards(iceboost.KEY + cfg["corp"]) or {}
+        return {"type": discord.UPDATE_MESSAGE, "data": iceboost.reset_confirm(data)}
+    if action == "rn":
+        return {"type": discord.UPDATE_MESSAGE, "data": {"content": "Nothing changed.", "components": []}}
+    if action == "ray":
+        now = iceboost.parse_now()
+        data, _v, _body = iceboost.build(store, cfg, now)
+        n = len(data.get("extras") or {})
+        new = {**data, "extras": {}}
+        new.pop("shown", None)
+        store.ws_save_boards(iceboost.KEY + cfg["corp"], new)
+        runtime.log_event("ice_boost_reset", by=uid, members=n)
+        return {
+            "type": discord.UPDATE_MESSAGE,
+            "data": {
+                "content": f"✅ Reset {n} member{'s' * (n != 1)} to the default 2. "
+                "The ice boost post updates within a minute.",
+                "components": [],
+            },
+        }
+    if action == "rm":
+        values = interaction.get("data", {}).get("values") or []
+        now = iceboost.parse_now()
+        data, v, _body = iceboost.build(store, cfg, now)
+        extra = (data.get("extras") or {}).get(values[0] if values else "")
+        if not extra:
+            return {
+                "type": discord.UPDATE_MESSAGE,
+                "data": {"content": "They have no extra boosts now.", "components": []},
+            }
+        member = {"player_id": values[0], "name": extra.get("name") or "That member"}
+        new, reply = iceboost.assign(data, v, member, 0, "", uid, now)
+        new.pop("shown", None)
+        store.ws_save_boards(iceboost.KEY + cfg["corp"], new)
+        runtime.log_event("ice_boost_remove", by=uid)
+        return {
+            "type": discord.UPDATE_MESSAGE,
+            "data": {"content": f"✅ {reply} The ice boost post updates within a minute.", "components": []},
+        }
     if action == "p":
         return _modal("ice:pm", "Set the base count", [
             {"custom_id": "count", "label": f"Bases destroyed toward the ice planet (of {cfg['per_ice']})",

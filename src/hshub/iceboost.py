@@ -231,6 +231,13 @@ def render(v: dict[str, Any]) -> dict[str, Any]:
     }
     buttons = [
         {"type": 2, "style": 1, "label": "Give extra boosts", "emoji": {"name": "➕"}, "custom_id": "ice:a"},
+        {
+            "type": 2,
+            "style": 4,
+            "label": "Remove extra boosts",
+            "emoji": {"name": "➖"},
+            "custom_id": "ice:r",
+        },
         {"type": 2, "style": 2, "label": "Set base count", "emoji": {"name": "💥"}, "custom_id": "ice:p"},
     ]
     return {"embeds": [embed], "components": [{"type": 1, "components": buttons}]}
@@ -270,6 +277,52 @@ def assign(data: dict[str, Any], v: dict[str, Any], member: dict[str, Any], n: i
                                        "name": member["name"]}  # fmt: skip
         msg = f"**{member['name']}** now has **{n}** extra boost{'s' * (n != 1)}."
     return {**data, "extras": extras}, msg
+
+
+def removal_picker(data: dict[str, Any]) -> dict[str, Any]:
+    """A private list of the members who have extra boosts, to pick one to take them away from."""
+    extras = sorted(
+        (data.get("extras") or {}).items(), key=lambda kv: str(kv[1].get("name") or "").casefold()
+    )
+    if not extras:
+        return {"content": "No one has extra boosts right now.", "components": []}
+    options = [
+        {
+            "label": f"{x.get('name') or 'Someone'} · +{x.get('n', 0)}"[:100],
+            "value": pid,
+            **({"description": str(x["note"])[:100]} if x.get("note") else {}),
+        }
+        for pid, x in extras[:25]
+    ]
+    total = sum(int(x.get("n") or 0) for _pid, x in extras)
+    people = f"**{len(extras)}** member{'s' * (len(extras) != 1)}"
+    pick = {"type": 3, "custom_id": "ice:rm", "placeholder": "Member with extra boosts", "options": options}
+    reset = {
+        "type": 2,
+        "style": 4,
+        "label": "Reset everyone to 2",
+        "emoji": {"name": "♻️"},
+        "custom_id": "ice:ra",
+    }
+    return {
+        "content": f"{people} have **{total}** extra boosts. Pick one to take theirs away, "
+        "or reset everyone to the default 2.",
+        "components": [{"type": 1, "components": [pick]}, {"type": 1, "components": [reset]}],
+    }
+
+
+def reset_confirm(data: dict[str, Any]) -> dict[str, Any]:
+    """Ask before taking every extra boost away: it can't be undone."""
+    extras = data.get("extras") or {}
+    total = sum(int(x.get("n") or 0) for x in extras.values())
+    return {
+        "content": f"Take away all **{total}** extra boosts from **{len(extras)}** member"
+        f"{'s' * (len(extras) != 1)}, notes included? Everyone goes back to 2. This can't be undone.",
+        "components": [{"type": 1, "components": [
+            {"type": 2, "style": 4, "label": "Yes, reset everyone to 2", "custom_id": "ice:ray"},
+            {"type": 2, "style": 2, "label": "Cancel", "custom_id": "ice:rn"},
+        ]}],
+    }  # fmt: skip
 
 
 def parse_now() -> datetime:
