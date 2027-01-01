@@ -289,9 +289,9 @@ def control_press(store: Any, interaction: dict[str, Any], custom_id: str) -> di
 # ---------------------------------------------------------------- slower commands
 
 DEFERRED = {"player", "corp", "me", "stats", "Titans stats", "compare", "whitestar", "flareup",
-            "rse", "vs", "tech", "inactive", "qsstatus", "qsfull", "unlinked"}  # fmt: skip
+            "rse", "vs", "tech", "inactive", "qsstatus", "qsfull", "unlinked", "rseplace"}  # fmt: skip
 PUBLIC = {"qsstatus", "qsfull"}  # everyone in the channel sees the answer
-SERVER_ONLY = {"me", "stats", "Titans stats", "rse", "tech", "inactive", "unlinked"}
+SERVER_ONLY = {"me", "stats", "Titans stats", "rse", "tech", "inactive", "unlinked", "rseplace"}
 DEFERRED_REPLY = 5  # "thinking…", edited later
 
 
@@ -303,6 +303,8 @@ def defer(name: str, interaction: dict[str, Any]) -> dict[str, Any]:
         return discord.message("Use this command in the corp's Discord server.", ephemeral=True)
     if name == "inactive" and not _is_officer(roles):
         return discord.message("Only officers can see the activity list.", ephemeral=True)
+    if name == "rseplace" and not _is_officer(roles):
+        return discord.message("Only officers can record Red Star Event places.", ephemeral=True)
     if name == "unlinked" and not _is_officer(roles):
         return discord.message("Only officers can see who isn't linked.", ephemeral=True)
     data = interaction.get("data", {})
@@ -321,7 +323,7 @@ def defer(name: str, interaction: dict[str, Any]) -> dict[str, Any]:
         return discord.message(
             "I couldn't look that up right now. Please try again in a minute.", ephemeral=True
         )
-    private = (not opts.get("share") or name == "inactive") and name not in PUBLIC
+    private = (not opts.get("share") or name in ("inactive", "unlinked", "rseplace")) and name not in PUBLIC
     return {"type": DEFERRED_REPLY, "data": {"flags": discord.EPHEMERAL} if private else {}}
 
 

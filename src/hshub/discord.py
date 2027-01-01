@@ -161,6 +161,61 @@ COMMANDS: list[dict[str, Any]] = [
         ],
     },
     {
+        "name": "rseplace",
+        "description": "Officers: record a corp's leaderboard place in a Red Star Event",
+        "contexts": SERVER,
+        "default_member_permissions": "0",
+        "options": [
+            {
+                "type": 3,
+                "name": "corp",
+                "description": "Which corporation",
+                "required": True,
+                "choices": [
+                    {
+                        "name": "Titans o Terror",
+                        "value": "61696db57416971a365d3034c85eb5815c9ff04c0fbe5fa4be99689883df54af",
+                    },
+                    {
+                        "name": "Three Kitties",
+                        "value": "04ae72b5736fbdc80a2fe9e4c2baaad3258a1e0ef0acc8122295fb64d6b3d292",
+                    },
+                    {
+                        "name": "Nebulae Traders",
+                        "value": "bf2f9c50afbe2077dd734f484504f5167ee53a4c7f5315b9ab1cb0ee5620a39f",
+                    },
+                    {
+                        "name": "Raptor Armada",
+                        "value": "5964326e22b48ad60773cb2b0c3bc3650edca9d8e23962ec4ac9981c052d2b7b",
+                    },
+                ],
+            },
+            {
+                "type": 4,
+                "name": "place",
+                "description": "Its place on the leaderboard",
+                "required": True,
+                "min_value": 1,
+                "max_value": 5000,
+            },
+            {
+                "type": 4,
+                "name": "season",
+                "description": "Which season (default: the latest)",
+                "required": False,
+                "min_value": 1,
+                "max_value": 999,
+            },
+            {
+                "type": 4,
+                "name": "score",
+                "description": "Its official score, if you have it",
+                "required": False,
+                "min_value": 0,
+            },
+        ],
+    },
+    {
         "name": "unlinked",
         "description": "Officers: members who haven't linked their game account yet",
         "default_member_permissions": "0",

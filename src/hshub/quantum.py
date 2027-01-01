@@ -348,7 +348,8 @@ def flareup_members(
             r = rows[pid] = {
                 "player_id": pid, "name": name, "gate": False, "base": "unknown", "base_down_at": None,
                 "made_quantum": 0, "picked_up": 0, "dropped": 0, "boosted": 0, "yield_gain": 0,
-                "shipments": 0, "credits": 0, "rushed_hours": 0, "hydrogen": None, "boosts": [],
+                "shipments": 0, "credits": 0, "rushed_hours": 0, "rushes": 0, "rush_crystals": 0,
+                "hydrogen": None, "boosts": [],
             }  # fmt: skip
         return r
 
@@ -382,7 +383,8 @@ def flareup_members(
         row(h["player_id"], h["name"])["hydrogen"] = h["hydrogen"]
     for x in rushes:
         if x.get("player_id"):
-            row(x["player_id"], x["name"])["rushed_hours"] = x["hours"]
+            r = row(x["player_id"], x["name"])
+            r.update(rushed_hours=x["hours"], rushes=x.get("times", 0), rush_crystals=x.get("crystals", 0))
     left = {n.casefold() for n in bases_left}
     for r in rows.values():
         if r["base_down_at"]:
@@ -473,9 +475,11 @@ def flareups(
                         "name": who["name"] if who else "Someone",
                         "hours": 0,
                         "crystals": 0,
+                        "times": 0,
                     },
                 )
                 d = e.get("details") or {}
+                r["times"] += 1
                 r["hours"] += int(d.get("Hours") or 0)
                 r["crystals"] += int(d.get("CrystalsSpent") or 0)
             elif (
@@ -515,7 +519,10 @@ def flareups(
     return list(reversed(out))
 
 
-HISTORY_KEYS = ("boosted", "shipments", "credits", "made_quantum", "picked_up", "dropped", "rushed_hours")
+HISTORY_KEYS = (
+    "boosted", "shipments", "credits", "made_quantum", "picked_up", "dropped",
+    "rushed_hours", "rushes", "rush_crystals",
+)  # fmt: skip
 
 
 def player_history(

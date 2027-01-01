@@ -25,7 +25,7 @@ from . import (
     ws_ops,
 )
 from .discord import esc
-from .store import name_key, rse_event_for_season
+from .store import RSE_SEASON_28, name_key, rse_event_for_season
 
 RED, GOLD, GREEN, BLUE, GREY = 0xD62830, 0xF0B232, 0x3BA55D, 0x5B8DEF, 0x6B7280
 BRAND = "Titans Star Hub"
@@ -731,6 +731,36 @@ def inactive_reply(store: Any, now: datetime | None = None) -> dict[str, Any]:
     return reply([e])
 
 
+def latest_season(today: date) -> int:
+    """The newest Red Star Event season that has started by `today`."""
+    return 28 + (today - RSE_SEASON_28).days // 28
+
+
+def rseplace_reply(store: Any, opts: dict[str, Any], today: date | None = None) -> dict[str, Any]:
+    """Record a corp's leaderboard place (and official score) in one Red Star Event: the game
+    doesn't post it, and the monthly digest and the Red Stars page show it."""
+    today = today or datetime.now(UTC).date()
+    cid = str(opts.get("corp") or "")
+    season = int(opts.get("season") or latest_season(today))
+    event = rse_event_for_season(season)
+    if date.fromisoformat(event) > today:
+        return reply([embed("🏅 Not yet", RED, f"Season {season} hasn't started yet.")])
+    old: dict[str, Any] = next(
+        (r for r in store.red_star_ranks(5000) if r["event"] == event and r.get("corporation_id") == cid), {}
+    )
+    rank = {
+        "event": event,
+        "name": old.get("name") or corp_label(store, cid),
+        "corporation_id": cid,
+        "place": int(opts["place"]),
+        "score": int(opts["score"]) if opts.get("score") is not None else old.get("score"),
+    }
+    store.record_red_star_rank(rank)
+    score = f" with **{rank['score']:,}** points" if rank.get("score") else ""
+    text = f"{corp_label(store, cid)}: **#{rank['place']}** in season {season}{score}. Saved."
+    return reply([embed("🏅 Red Star Event place saved", GREEN, text)])
+
+
 def unlinked_reply(store: Any, cid: str | None = None, now: datetime | None = None) -> dict[str, Any]:
     """Our members (or one corp's) who haven't linked a Discord account to their game account,
     by corp, with how many have."""
@@ -777,6 +807,7 @@ HELP = [
     ("/qsfull", "Quantum Star jump gates with no unboosted artifacts on them"),
     ("/inactive", "Officers: who's been quiet lately"),
     ("/unlinked", "Officers: members who haven't linked their game account"),
+    ("/rseplace", "Officers: record a corp's Red Star Event leaderboard place"),
     ("/control", "4H: switch features on and off, set the Quantum Star schedule"),
     ("/link /unlink", "Link your Discord to your in-game player"),
     ("/site", "The website"),

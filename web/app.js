@@ -1560,7 +1560,8 @@ function membersQuantum(current, qsBy, nameCell, corpRank) {
       leader(rows, (r) => r.q.defeated, "Most bases defeated"),
       leader(rows, (r) => r.q.shipments, "Most red planet shipments"),
       leader(rows, (r) => r.q.made_quantum, "Most artifacts made quantum"),
-      leader(rows, (r) => r.q.rushed_hours, "Most hours rushed", (v) => `${fmtNum(v)}h`)),
+      leader(rows, (r) => r.q.rushed_hours, "Most hours rushed", (v) => `${fmtNum(v)}h`),
+      leader(rows, (r) => r.q.rush_crystals, "Most crystals spent rushing")),
     h("p", { class: "muted" }, `${rows.length} current members have flown a Quantum Star flare-up since the bot began reading the game's posts.`),
     sortableTable("members-qs", [
       { label: "Player", cell: (r) => nameCell(r.p), sort: (r) => r.p.name },
@@ -1571,10 +1572,12 @@ function membersQuantum(current, qsBy, nameCell, corpRank) {
       { label: "Made quantum", cell: (r) => num(r.q.made_quantum), sort: (r) => r.q.made_quantum || null, desc: true },
       { label: "Ice boosts", cell: (r) => num(r.q.boosted), sort: (r) => r.q.boosted || null, desc: true },
       { label: "Shipments", cell: (r) => num(r.q.shipments), sort: (r) => r.q.shipments || null, desc: true },
-      { label: "Credits", cell: (r) => num(r.q.credits), sort: (r) => r.q.credits || null, desc: true },
+      { label: "Red planet credits", cell: (r) => num(r.q.credits), sort: (r) => r.q.credits || null, desc: true },
       { label: "Picked up", cell: (r) => num(r.q.picked_up), sort: (r) => r.q.picked_up || null, desc: true },
       { label: "Dropped", cell: (r) => num(r.q.dropped), sort: (r) => r.q.dropped || null, desc: true },
+      { label: "Rushes", cell: (r) => num(r.q.rushes), sort: (r) => r.q.rushes || null, desc: true },
       { label: "Hours rushed", cell: (r) => (r.q.rushed_hours ? `${fmtNum(r.q.rushed_hours)}h` : "–"), sort: (r) => r.q.rushed_hours || null, desc: true },
+      { label: "Crystals spent rushing", cell: (r) => num(r.q.rush_crystals), sort: (r) => r.q.rush_crystals || null, desc: true },
       { label: "Last flare-up", cell: (r) => fmtDay(r.q.last), sort: (r) => r.q.last, desc: true },
     ], rows, "No current member has a Quantum Star flare-up recorded.", { col: 2, dir: -1 }),
   ];
