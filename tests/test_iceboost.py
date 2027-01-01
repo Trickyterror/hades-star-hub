@@ -154,3 +154,25 @@ def test_removing_and_resetting_extra_boosts() -> None:
     ask = iceboost.reset_confirm(data)
     assert "all **3** extra boosts from **2** members" in ask["content"]
     assert [b["custom_id"] for b in ask["components"][0]["components"]] == ["ice:ray", "ice:rn"]
+
+
+def test_boosts_in_a_running_flare_up_make_it_the_ice_planet_one() -> None:
+    now = datetime(2027, 1, 1, 20, 0, tzinfo=UTC)
+    start, end = now - timedelta(hours=4), now + timedelta(hours=20)
+    running = [
+        {"status": "running", "start": start.isoformat(), "end": end.isoformat(), "totals": {"boosted": 18}}
+    ]
+    wrong = {
+        "start": (now + timedelta(days=5)).isoformat(),
+        "end": (now + timedelta(days=6)).isoformat(),
+        "gates": None,
+    }
+    d = iceboost.advance({"planets": 21, "since": now.isoformat(), "ice": wrong}, state(), running, CFG, now)
+    assert (d["ice"]["start"], d["ice"]["end"], d["ice"]["gates"]) == (start.isoformat(), end.isoformat(), 35)
+    assert d["planets"] == 21  # the count was already used up when next week was picked
+    d = iceboost.advance({"planets": 63, "since": now.isoformat()}, state(), running, CFG, now)
+    assert d["ice"]["start"] == start.isoformat() and d["planets"] == 0  # found by the boosts
+    quiet = [{**running[0], "totals": {"boosted": 0}}]
+    assert (
+        iceboost.advance({"planets": 63, "since": now.isoformat()}, state(), quiet, CFG, now)["ice"] is None
+    )
