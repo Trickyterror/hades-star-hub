@@ -938,18 +938,12 @@ async function viewMatch(wid, cid) {
       h("div", {}, h("span", { class: "big" }, t.relics.ours !== null && t.relics.ours !== undefined ? `${t.relics.ours}–${t.relics.theirs}` : "–"), h("span", {}, "Relics delivered")),
       m.xp_gained ? h("div", {}, h("span", { class: "big" }, `+${fmtNum(m.xp_gained)}`), h("span", {}, "XP")) : null),
     h("h2", {}, `Our pilots (${m.players.filter((p) => p.in_roster).length})`),
-    table(["Pilot", "Points", ...killTypes.map((t) => `${moduleName(t)} kills`), "Ships lost", "Ships and modules"],
+    table(["Pilot", "Points", ...killTypes.map((t) => `${moduleName(t)} kills`), "Ships lost"],
       m.players.map((p) => [
         [playerLink(p.player_id, p.name), p.in_roster ? "" : h("span", { class: "muted" }, " (not on the start roster)")],
         p.points ? h("b", {}, String(p.points)) : h("span", { class: "muted" }, "0"),
         ...killTypes.map((t) => ((p.kill_ships || {})[t] ? String(p.kill_ships[t]) : h("span", { class: "muted" }, "0"))),
-        shipCount(p.lost, p.lost_ships, false),
-        (p.ships || []).length
-          ? h("div", { class: "fits" }, p.ships.map((f) => h("div", {},
-              h("b", {}, `${moduleName(f.ship)}${f.level ? ` L${f.level}` : ""}: `),
-              h("span", { class: "mod-list" }, f.modules.map((x) => h("span", { class: "mod" }, moduleIcon(x.name),
-                h("span", { class: "muted" }, `${moduleName(x.name)} ${x.level}${x.quantum ? ` (${x.quantum} ${x.quantum_level})` : ""}`)))))))
-          : h("span", { class: "muted" }, "–")]),
+        shipCount(p.lost, p.lost_ships, false)]),
       "No roster was posted for this White Star."),
     m.unclaimed_relics
       ? h("p", { class: "muted small" }, `${m.unclaimed_relics} relic${m.unclaimed_relics === 1 ? "" : "s"} delivered with no transport warping out at the same moment, so not credited to a pilot.`)
